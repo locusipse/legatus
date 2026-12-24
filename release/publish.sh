@@ -5,8 +5,8 @@
 #
 #   1. each component's archives to the GitHub release of its own tag in its
 #      own repository (created if missing; the tag must already be pushed);
-#   2. release.txt, install.sh, lgts for each platform (lgts-PLATFORM) and
-#      SHA256SUMS to release vRELEASE of the legatus repository, created at
+#   2. release.txt, install.sh, lgts for each platform (lgts-PLATFORM), the
+#      archives of Legatus's workflows and SHA256SUMS to release vRELEASE of the legatus repository, created at
 #      this checkout's current commit.
 #
 # A dry run unless PUBLISH=1: it reads GitHub to check what exists and prints
@@ -85,13 +85,18 @@ publish_to() {
 }
 
 # 1. Component archives, one release per repository and tag.
-awk '$1 == "asset" { print $5, $6, $2, $3 }' "$manifest" | sort -u >"$tmp/releases"
+# verified NAME: the archive in $dist, checked against release.txt.
+verified() {
+	[ -f "$dist/$1" ] || die "$dist/$1 is listed in release.txt but missing"
+	want=$(awk -v n="$1" '$1 == "asset" && $7 == n { print $8 }' "$manifest")
+	[ "$(sha256 "$dist/$1")" = "$want" ] || die "$1 does not match release.txt"
+}
+
+awk '$1 == "asset" && $2 != "legatus" { print $5, $6, $2, $3 }' "$manifest" | sort -u >"$tmp/releases"
 while read -r repo tag component version; do
 	files=$(awk -v r="$repo" -v t="$tag" -v d="$dist" '$1 == "asset" && $5 == r && $6 == t { print d "/" $7 }' "$manifest")
 	for f in $files; do
-		[ -f "$f" ] || die "$f is listed in release.txt but missing"
-		want=$(awk -v n="${f##*/}" '$1 == "asset" && $7 == n { print $8 }' "$manifest")
-		[ "$(sha256 "$f")" = "$want" ] || die "${f##*/} does not match release.txt"
+		verified "${f##*/}"
 	done
 	# shellcheck disable=SC2086
 	publish_to "$repo" "$tag" "$component $version" "" $files
@@ -115,6 +120,11 @@ for p in $PLATFORMS; do
 	[ "$(sha256 "$f")" = "$want" ] || die "lgts-$p does not match SHA256SUMS; rerun manifest.sh"
 	programs="$programs $f"
 done
+awk '$1 == "asset" && $2 == "legatus" { print $7 }' "$manifest" >"$tmp/workflows"
+while read -r name; do
+	verified "$name"
+	programs="$programs $dist/$name"
+done <"$tmp/workflows"
 # shellcheck disable=SC2086
 publish_to "$LEGATUS_REPO" "v$release" "Legatus $release" "$head" \
 	"$dist/release.txt" "$dist/install.sh" $programs "$dist/SHA256SUMS"

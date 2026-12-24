@@ -1,0 +1,438 @@
+package links
+
+// A change made of several commands is made whole or not at all, though the
+// process that makes it may be stopped or killed at any point. What it is
+// about to change is written down first. A change that fails is put back at
+// once; one that was cut short is put back by the next command that looks at
+// the project.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+
+	"github.com/locusipse/legatus/internal/atomicfile"
+)
+
+// An apply is what the commands of a change in progress share: run gives each
+// a process group of its own, so that a stop sent to this process does not end
+// it half way, and the lock, so that the lock is held while it lives.
+type applying struct {
+	lock *os.File
+	stop chan os.Signal
+}
+
+type applyingKey struct{}
+
+// stopped reports, once, that this process was asked to stop.
+func stopped(ctx context.Context) bool {
+	a, ok := ctx.Value(applyingKey{}).(*applying)
+	if !ok {
+		return false
+	}
+	select {
+	case <-a.stop:
+		return true
+	default:
+		return false
+	}
+}
+
+// exclusive runs change while no other lgts changes a project, so that what it
+// reads stays true until it has written. An interrupt waits for its end.
+func (t Tools) exclusive(ctx context.Context, change func(context.Context) error) error {
+	held := make(chan os.Signal, 1)
+	signal.Notify(held, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(held)
+
+	dir := filepath.Join(t.Home, "work")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "apply.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return fmt.Errorf("lock %s: %w", lock.Name(), err)
+	}
+	a := &applying{lock, held}
+	return change(context.WithValue(context.WithoutCancel(ctx), applyingKey{}, a))
+}
+
+// A journal is what is known of a change that has not ended.
+type journal struct {
+	Project Project  `json:"project"`
+	Branch  string   `json:"branch"`
+	Start   string   `json:"start"`   // HEAD before the change
+	Commits []string `json:"commits"` // that its commands made
+	Asked   string   `json:"asked"`   // names the file that says it was made
+	// Nodes are those the change edits. Folders are the node folders of the
+	// graph, and Ignored the files of it git ignored, before the change.
+	Nodes   []string `json:"nodes"`
+	Folders []string `json:"folders"`
+	Ignored []string `json:"ignored"`
+}
+
+// The folder is below work/, whose files are the records of runs.
+func (t Tools) journalFile(project string) string {
+	return filepath.Join(t.Home, "work", "applying", digest(project)+".json")
+}
+
+func (t Tools) save(j journal) error {
+	data, err := json.Marshal(j)
+	if err != nil {
+		return err
+	}
+	file := t.journalFile(j.Project.ID)
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	return atomicfile.Write(file, data, 0o600)
+}
+
+type transaction struct {
+	t Tools
+	j journal
+}
+
+// transact runs change on the project's folder, whose graph has no
+// uncommitted change. When it fails, the graph and HEAD are put back. It is
+// called under exclusive. made is what a whole change leaves behind.
+func (t Tools) transact(ctx context.Context, p Project, asked any, made done, change func(context.Context, *transaction) error) error {
+	if err := clean(ctx, p); err != nil {
+		return err
+	}
+	start, err := head(ctx, p)
+	if err != nil {
+		return err
+	}
+	tx := &transaction{t: t, j: journal{Project: p, Branch: branch(ctx, p), Start: start, Commits: []string{}, Asked: digest(asked)}}
+	for _, x := range append(slices.Clone(made.Removed), made.Moved...) {
+		tx.j.Nodes = append(tx.j.Nodes, x.Node)
+	}
+	before, err := files(ctx, p.Folder, "--cached", "--others")
+	if err != nil {
+		return err
+	}
+	for _, f := range before {
+		tx.j.Folders = append(tx.j.Folders, nodeOf(f))
+	}
+	slices.Sort(tx.j.Folders)
+	tx.j.Folders = slices.Compact(tx.j.Folders)
+	if tx.j.Ignored, err = ignored(ctx, p.Folder); err != nil {
+		return err
+	}
+	// Such a file could not be put back.
+	for _, f := range tx.j.Ignored {
+		if slices.Contains(tx.j.Nodes, nodeOf(f)) && slices.Contains(formaFiles, filepath.Base(f)) {
+			return fmt.Errorf("git ignores %s in %s and no commit holds it: commit it with 'git add --force', then run this again", quoted(f), p.Folder)
+		}
+	}
+	// From here on the file says that the change was made to its end.
+	if err := os.Remove(t.doneFile(digest(asked))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := t.save(tx.j); err != nil {
+		return fmt.Errorf("write down what is about to change: %w", err)
+	}
+	if err := change(ctx, tx); err != nil {
+		if _, back := tx.j.restore(ctx, false); back != nil {
+			return fmt.Errorf("%w; and %s could not be put back: %v", err, p.Folder, back)
+		}
+		return errors.Join(err, os.Remove(t.journalFile(p.ID)))
+	}
+	t.remember(ctx, p, asked, made)
+	// One that stays is found to be made, or put back and said.
+	_ = os.Remove(t.journalFile(p.ID))
+	return nil
+}
+
+// step notes the commit a command of the change made, and ends the change when
+// this process was asked to stop.
+func (tx *transaction) step(ctx context.Context) error {
+	now, err := head(ctx, tx.j.Project)
+	if err != nil {
+		return err
+	}
+	last := tx.j.Start
+	if n := len(tx.j.Commits); n > 0 {
+		last = tx.j.Commits[n-1]
+	}
+	if now != last {
+		tx.j.Commits = append(tx.j.Commits, now)
+		if err := tx.t.save(tx.j); err != nil {
+			return err
+		}
+	}
+	if stopped(ctx) {
+		return errors.New("it was stopped")
+	}
+	return nil
+}
+
+func branch(ctx context.Context, p Project) string {
+	name, err := git(ctx, p.Folder, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil {
+		return "" // detached
+	}
+	return name
+}
+
+// The messages of the commits a change makes: forma's for a link, and the two
+// of this package.
+var ourMessage = regexp.MustCompile(`^(Link .+ to .+ of .+|Move a link record|Move [0-9]+ link records|` +
+	`Remove the broken link of .+ to .+|` + catchUpMessage + `)$`)
+
+// ours reports whether a commit that was not noted reads as one of a change.
+func ours(ctx context.Context, p Project, commit string) bool {
+	subject, err := git(ctx, p.Folder, "log", "-1", "--format=%s", commit)
+	if err != nil || !ourMessage.MatchString(subject) {
+		return false
+	}
+	files, err := git(ctx, p.Folder, "diff-tree", "--no-commit-id", "--name-only", "-r", commit)
+	if err != nil || files == "" {
+		return false
+	}
+	for _, f := range strings.Split(files, "\n") {
+		if !strings.HasPrefix(f, graph+"/") {
+			return false
+		}
+	}
+	return true
+}
+
+var errForeign = errors.New("another commit was made there meanwhile")
+
+// What restore did.
+type restored struct {
+	changed, stashed bool
+	// kept is the ref that holds a removed commit that was not noted.
+	kept string
+}
+
+// removed is where the refs of such commits are.
+const removed = "refs/lgts/removed/"
+
+// restore puts the graph and HEAD back to where the change began. Done at once,
+// it touches only what the change covers. later means that the process which
+// made the change is gone: what is not committed may then be a person's, so it
+// is stashed and not thrown away, and a history that holds nothing of the
+// change is left alone. A commit that was not noted may
+// then be a person's too, made by the same command: it is kept under a ref.
+func (j journal) restore(ctx context.Context, later bool) (done restored, err error) {
+	p := j.Project
+	if now := branch(ctx, p); now != j.Branch {
+		return done, fmt.Errorf("the change began on %q, and the folder is on %q", j.Branch, now)
+	}
+	at, err := head(ctx, p)
+	if err != nil {
+		return done, err
+	}
+	unnoted := ""
+	if at != j.Start {
+		if _, err := git(ctx, p.Folder, "merge-base", "--is-ancestor", j.Start, at); err != nil {
+			if later {
+				return done, nil
+			}
+			return done, errForeign
+		}
+		list, err := git(ctx, p.Folder, "rev-list", "--reverse", j.Start+".."+at)
+		if err != nil {
+			return done, err
+		}
+		all, n := strings.Fields(list), 0
+		for i, c := range all {
+			noted := i < len(j.Commits) && c == j.Commits[i]
+			// The last command may have committed and not returned.
+			if !noted {
+				if i != len(j.Commits) || !ours(ctx, p, c) {
+					break
+				}
+				unnoted = c
+			}
+			n++
+		}
+		if n != len(all) {
+			if n == 0 && later {
+				return done, nil
+			}
+			return done, errForeign
+		}
+	}
+	added, err := j.added(ctx)
+	if err != nil {
+		return done, err
+	}
+	left, err := j.left(ctx, added)
+	if err != nil {
+		return done, err
+	}
+	// Staged, new files are stashed with the rest, whatever git ignores.
+	if later {
+		fresh, err := files(ctx, p.Folder, "--others", "--exclude-standard")
+		if err != nil {
+			return done, err
+		}
+		if fresh = append(fresh, left...); len(fresh) > 0 {
+			if _, err := git(ctx, p.Folder, append([]string{"add", "--force", "--"}, literal(fresh)...)...); err != nil {
+				return done, err
+			}
+		}
+	}
+	dirty, err := git(ctx, p.Folder, "status", "--porcelain", "--untracked-files=all", "--", graph)
+	if err != nil {
+		return done, err
+	}
+	if at == j.Start && dirty == "" && len(left) == 0 {
+		return done, nil
+	}
+	if later && dirty != "" {
+		if _, err := git(ctx, p.Folder, "stash", "push", "--quiet",
+			"-m", "lgts: what an interrupted change left", "--", graph); err != nil {
+			return done, err
+		}
+		done.stashed = true
+	}
+	if later && unnoted != "" {
+		if _, err := git(ctx, p.Folder, "update-ref", removed+unnoted, unnoted); err != nil {
+			return done, err
+		}
+		done.kept = removed + unnoted
+	}
+	var committed []string
+	if at != j.Start {
+		out, err := git(ctx, p.Folder, "diff", "--name-only", "--no-renames", "-z", j.Start, at, "--", graph)
+		if err != nil {
+			return done, err
+		}
+		committed = split(out)
+		if _, err := git(ctx, p.Folder, "reset", "--quiet", "--soft", j.Start); err != nil {
+			return done, err
+		}
+	}
+	if err := j.checkout(ctx, added, committed, later); err != nil {
+		return done, err
+	}
+	// git clean leaves what git ignores, and a commit taken off leaves it too.
+	if err := j.remove(ctx, added); err != nil {
+		return done, err
+	}
+	done.changed = true
+	return done, nil
+}
+
+// checkout makes the graph what it was at the start: all of it when what was
+// not committed is stashed, else the folders of the nodes the change edits and
+// added, and the files its commits changed.
+func (j journal) checkout(ctx context.Context, added, committed []string, all bool) error {
+	touched := []string{graph}
+	if !all {
+		touched = committed
+		for _, node := range slices.Concat(j.Nodes, added) {
+			touched = append(touched, graph+"/"+node)
+		}
+	}
+	if len(touched) == 0 {
+		return nil
+	}
+	folder, paths := j.Project.Folder, literal(touched)
+	if _, err := git(ctx, folder, append([]string{"reset", "--quiet", j.Start, "--"}, paths...)...); err != nil {
+		return err
+	}
+	// git checkout refuses a path that the start does not hold.
+	held, err := git(ctx, folder, append([]string{"ls-files", "-z", "--"}, paths...)...)
+	if err != nil {
+		return err
+	}
+	if held != "" {
+		if _, err := git(ctx, folder, append([]string{"checkout", "--quiet", "--"}, literal(split(held))...)...); err != nil {
+			return err
+		}
+	}
+	_, err = git(ctx, folder, append([]string{"clean", "--quiet", "-fd", "--"}, paths...)...)
+	return err
+}
+
+// remove takes away the ignored files of the change, with the folders that
+// this empties.
+func (j journal) remove(ctx context.Context, added []string) error {
+	left, err := j.left(ctx, added)
+	if err != nil {
+		return err
+	}
+	root := filepath.Join(j.Project.Folder, graph)
+	for _, f := range left {
+		file := filepath.Join(j.Project.Folder, filepath.FromSlash(f))
+		if err := os.Remove(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		// Removing a folder that holds something fails.
+		for dir := filepath.Dir(file); dir != root && os.Remove(dir) == nil; dir = filepath.Dir(dir) {
+		}
+	}
+	return nil
+}
+
+// Recover puts back what a change to the project with the ID left half made
+// when its process was killed. It returns what to tell the person, "" when
+// there was nothing to put back, and waits for a change that still runs.
+func (t Tools) Recover(ctx context.Context, id string) (string, error) {
+	if _, err := os.Stat(t.journalFile(id)); errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	var note string
+	err := t.exclusive(ctx, func(ctx context.Context) (err error) {
+		note, err = t.recovered(ctx, id)
+		return err
+	})
+	return note, err
+}
+
+// recovered is Recover under exclusive.
+func (t Tools) recovered(ctx context.Context, id string) (string, error) {
+	file := t.journalFile(id)
+	data, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var j journal
+	if err := json.Unmarshal(data, &j); err != nil {
+		return "", fmt.Errorf("unrecognized record of a change, %s: %w", file, err)
+	}
+	if _, err := os.Stat(t.doneFile(j.Asked)); err == nil {
+		return "", os.Remove(file)
+	}
+	back, err := j.restore(ctx, true)
+	if err != nil {
+		return "", fmt.Errorf("a change to project %s was cut short and cannot be put back (%w): look at what follows commit %s in %s, then delete %s",
+			quoted(j.Project.Name), err, short(j.Start), j.Project.Folder, file)
+	}
+	if err := os.Remove(file); err != nil {
+		return "", err
+	}
+	if !back.changed {
+		return "", nil
+	}
+	note := fmt.Sprintf("a change to project %s was cut short: it is as it was before the change", quoted(j.Project.Name))
+	if back.kept != "" {
+		note += fmt.Sprintf("; a commit not noted as the change's was taken off and is kept at %s ('git cherry-pick %s' brings it back)", back.kept, back.kept)
+	}
+	if back.stashed {
+		note += "; what was not committed in its graph is kept in 'git stash list' in " + j.Project.Folder
+	}
+	return note, nil
+}

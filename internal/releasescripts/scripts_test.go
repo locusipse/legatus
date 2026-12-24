@@ -97,7 +97,7 @@ func newRepo(t *testing.T) *repo {
 			t.Fatal(err)
 		}
 	}
-	for _, pattern := range []string{"../../release/*", "../../release/toolchain/*", "../../install.sh"} {
+	for _, pattern := range []string{"../../release/*", "../../release/toolchain/*", "../../install.sh", "../../workflows/*", "../../workflows/*/*"} {
 		files, err := filepath.Glob(pattern)
 		if err != nil || len(files) == 0 {
 			t.Fatal(pattern, err)
@@ -173,6 +173,7 @@ func (r *repo) archives(program []byte) {
 		write(r.t, filepath.Join(r.dist, "lgts-"+p), body)
 	}
 	write(r.t, filepath.Join(r.dist, "forma-explorer.version"), "0.2.0\n")
+	r.script("build-workflows.sh", append([]string{"2027.1.0", r.dist}, platforms...)...)
 }
 
 func host() string {
@@ -201,6 +202,7 @@ func TestTheManifestListsEveryArchiveAndInstalls(t *testing.T) {
 	manifest := read(t, filepath.Join(r.dist, "release.txt"))
 	for _, want := range []string{
 		"format 1\n", "release 2027.1.0\n", "forma-explorer 0.2.0\n",
+		"asset legatus 2027.1.0 linux-arm64 locusipse/legatus v2027.1.0 legatus-2027.1.0-linux-arm64.tar.gz ",
 		"asset planar 0.2.0 linux-x86_64 locusipse/planar v0.2.0 planar-0.2.0-linux-x86_64.tar.gz ",
 		"asset centurion-explorer 0.4.0 darwin-arm64 locusipse/centurion-explorer v0.4.0 ",
 	} {
@@ -208,7 +210,7 @@ func TestTheManifestListsEveryArchiveAndInstalls(t *testing.T) {
 			t.Errorf("no %q in\n%s", want, manifest)
 		}
 	}
-	if n := strings.Count(manifest, "\nasset "); n != 12 {
+	if n := strings.Count(manifest, "\nasset "); n != 15 {
 		t.Errorf("%d assets", n)
 	}
 	sums := read(t, filepath.Join(r.dist, "SHA256SUMS"))
@@ -263,6 +265,11 @@ func TestPublishing(t *testing.T) {
 		}
 		if n := strings.Count(out, "would run:"); n != 5 {
 			t.Errorf("%d commands", n)
+		}
+		for _, line := range strings.Split(out, "\n") {
+			if strings.Contains(line, "release create v2027.1.0") && !strings.Contains(line, "/legatus-2027.1.0-linux-arm64.tar.gz") {
+				t.Errorf("the workflows are not in %s", line)
+			}
 		}
 		log := read(t, filepath.Join(r.root, "gh.log"))
 		if strings.Contains(log, "release create") || strings.Contains(log, "release upload") {
@@ -349,6 +356,26 @@ echo "$GOOS-$GOARCH" > "$2"
 	for _, p := range platforms {
 		if got := entries(t, filepath.Join(r.dist, "forma-1.1-"+p+".tar.gz")); !slices.Equal(got, []string{"bin", "bin/forma"}) {
 			t.Error(got)
+		}
+	}
+}
+
+func TestBuildWorkflows(t *testing.T) {
+	r := newRepo(t)
+	r.script("build-workflows.sh", "2027.1.0", r.dist, "linux-arm64")
+	want := []string{"share", "share/legatus", "share/legatus/workflows", "share/legatus/workflows/workflows.json"}
+	got := entries(t, filepath.Join(r.dist, "legatus-2027.1.0-linux-arm64.tar.gz"))
+	for _, name := range want {
+		if !slices.Contains(got, name) {
+			t.Errorf("no %s in %v", name, got)
+		}
+	}
+	if !slices.Contains(got, "share/legatus/workflows/repair/main.lua") {
+		t.Errorf("no workflow in %v", got)
+	}
+	for _, name := range got {
+		if strings.Contains(name, "/._") || strings.HasPrefix(name, "bin") || strings.Contains(name, "_eval.lua") || strings.Contains(name, "testdata") {
+			t.Errorf("%s is in the archive", name)
 		}
 	}
 }

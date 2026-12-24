@@ -31,6 +31,7 @@ import (
 	"github.com/locusipse/legatus/internal/archive"
 	"github.com/locusipse/legatus/internal/atomicfile"
 	"github.com/locusipse/legatus/internal/fetch"
+	"github.com/locusipse/legatus/internal/folders"
 	"github.com/locusipse/legatus/internal/home"
 	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/release"
@@ -486,11 +487,18 @@ func (in *Installer) stage(ctx context.Context, rel string, assets []release.Ass
 		if err := unpackFile(p, dir); err != nil {
 			return "", fmt.Errorf("could not unpack %s: %w", a.File, err)
 		}
-		if st, err := os.Stat(filepath.Join(dir, "bin")); err != nil || !st.IsDir() {
-			return "", fmt.Errorf("%s has no bin/ directory", a.File)
+		want := "bin"
+		if a.Component == release.Workflows {
+			want = "share"
+		}
+		if st, err := os.Stat(filepath.Join(dir, want)); err != nil || !st.IsDir() {
+			return "", fmt.Errorf("%s has no %s/ directory", a.File, want)
 		}
 	}
 	if err := atomicfile.Copy(program, filepath.Join(staging, cachedName), 0o755); err != nil {
+		return "", err
+	}
+	if err := in.renderGrants(filepath.Join(staging, release.Workflows, "share", folders.Share(release.Workflows))); err != nil {
 		return "", err
 	}
 	if err := writeFiles(staging); err != nil {
@@ -545,14 +553,15 @@ port = 4317
 
 // makeHomes creates each tool's home and writes Centurion's configuration
 // once. It never changes what is there.
-//
-// The list of folders Centurion reads workflows from belongs here. It is not
-// written: Centurion has no setting for it yet.
 func (in *Installer) makeHomes() error {
 	for _, t := range home.Tools {
 		if err := os.MkdirAll(in.path(t.Name), 0o755); err != nil {
 			return fmt.Errorf("create the %s home: %w", t.Name, err)
 		}
+	}
+	// The folder the workflows of Legatus are granted to run lgts in.
+	if err := os.MkdirAll(in.path("work"), 0o700); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(in.path("centurion", "data"), 0o755); err != nil {
 		return err

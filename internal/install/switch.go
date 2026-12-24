@@ -12,6 +12,7 @@ import (
 
 	"github.com/locusipse/legatus/internal/atomicfile"
 	"github.com/locusipse/legatus/internal/fetch"
+	"github.com/locusipse/legatus/internal/folders"
 	"github.com/locusipse/legatus/internal/home"
 	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/release"
@@ -30,6 +31,8 @@ type plan struct {
 	shareDir string
 	// hadShare says whether share/ existed before this run.
 	hadShare bool
+	// folders are the tools whose share/ entry holds a folder of workflows.
+	folders map[string]bool
 	// journal is what killed runs left, and program the checksum of the lgts
 	// this run puts in bin/.
 	journal journal
@@ -43,6 +46,7 @@ func (in *Installer) plan(root string, assets []release.Asset, old manifest.Mani
 	n := &plan{
 		bins: map[string][]string{}, shares: map[string][]string{}, launchers: map[string][]byte{},
 		owned: map[string]bool{}, known: map[string]bool{}, shareDir: in.path("share"),
+		folders: map[string]bool{},
 	}
 	j, err := in.readJournal()
 	if err != nil {
@@ -66,6 +70,9 @@ func (in *Installer) plan(root string, assets []release.Asset, old manifest.Mani
 	for _, a := range assets {
 		dir := filepath.Join(root, a.Component, "bin")
 		entries, err := os.ReadDir(dir)
+		if a.Component == release.Workflows && errors.Is(err, fs.ErrNotExist) {
+			err = nil
+		}
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", dir, err)
 		}
@@ -103,6 +110,9 @@ func (in *Installer) plan(root string, assets []release.Asset, old manifest.Mani
 			shareOwner[name] = a.Component
 			n.shares[a.Component] = append(n.shares[a.Component], name)
 			n.known[name] = true
+			if slices.Contains(folders.Tools, name) && isFile(filepath.Join(sdir, folders.Share(name), folders.File)) {
+				n.folders[name] = true
+			}
 			if p := in.path("share", name); !n.owned[name] {
 				if _, err := os.Lstat(p); err == nil {
 					return nil, fmt.Errorf("%s exists and was not installed here", p)
@@ -242,9 +252,13 @@ func (in *Installer) switchTo(m release.Manifest, assets []release.Asset, p *pla
 	// moved to .<name>.old, placed those moved from .<name>.new to <name>.
 	var written, aside, placed []string
 	programWritten := false
+	// config puts Centurion's config.toml back, once its tables are written.
+	config := func() error { return nil }
 
 	rollback := func(cause error) (string, error) {
 		errs := []error{cause}
+		// Before an import is undone, which moves the Centurion home.
+		errs = append(errs, config())
 		if in.Import != nil {
 			errs = append(errs, in.Import.Undo())
 		}
@@ -363,6 +377,12 @@ func (in *Installer) switchTo(m release.Manifest, assets []release.Asset, p *pla
 		return rollback(err)
 	}
 	if err := reached("homes"); err != nil {
+		return rollback(err)
+	}
+	if config, err = in.listFolders(p.folders); err != nil {
+		return rollback(err)
+	}
+	if err := reached("folders"); err != nil {
 		return rollback(err)
 	}
 	if !sameContent(program, dst) {

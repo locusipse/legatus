@@ -1,0 +1,464 @@
+// Package fakedaemon stands in for Centurion's daemon in tests. It speaks the
+// daemon protocol and keeps to the run contract: starts are idempotent by
+// their request key, events have sequences a follow resumes from, a gate is
+// answered once, and a repeated answer is replayed. It runs no workflow: a
+// test says what happens.
+package fakedaemon
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"slices"
+	"sync"
+	"testing"
+)
+
+// Gate is a pending gate.
+type Gate struct {
+	ID      string
+	Kind    string // question, approval or one a client does not know
+	Prompt  string
+	Choices []string
+}
+
+// Answer is an answer a gate accepted.
+type Answer struct {
+	Gate, Answer, Decision, Reason, Key string
+}
+
+type gate struct {
+	Gate
+	run    string
+	answer *Answer
+}
+
+type run struct {
+	id, parent, bundle, status string
+	input, result, failure     json.RawMessage
+	events                     []event
+	gates                      []*gate
+}
+
+type event struct {
+	Sequence int     `json:"sequence"`
+	Type     string  `json:"type"`
+	Command  *string `json:"command_key"`
+}
+
+type follow struct {
+	c     *client
+	id    uint64
+	run   string
+	after int
+}
+
+type client struct {
+	c  net.Conn
+	mu sync.Mutex // one frame at a time
+}
+
+// Daemon is one stand-in.
+type Daemon struct {
+	Socket string
+
+	mu      sync.Mutex
+	l       net.Listener
+	clients map[*client]bool
+	follows []*follow
+	runs    map[string]*run
+	keys    map[string]string // run id by start key
+	order   []string
+	// Calls counts the requests by operation.
+	calls map[string]int
+	// Keys are the request keys of every answer sent, in order.
+	answerKeys []string
+	answered   []Answer
+	holds      int
+	// Without names operations the welcome leaves out.
+	without []string
+	// loseReplies drops the connection instead of answering this many answers.
+	loseReplies int
+	// OnStart runs after a new run is made, OnAnswer after a gate accepts an
+	// answer; both with the lock free.
+	OnStart  func(id string)
+	OnAnswer func(run string, a Answer)
+}
+
+// New starts a stand-in on socket, and stops it when the test does.
+func New(t testing.TB, socket string) *Daemon {
+	t.Helper()
+	d := &Daemon{Socket: socket, clients: map[*client]bool{}, runs: map[string]*run{}, keys: map[string]string{}, calls: map[string]int{}}
+	if err := d.Up(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Down)
+	return d
+}
+
+// Up listens again after Down; the runs are kept, as a restarted daemon does.
+func (d *Daemon) Up() error {
+	_ = os.Remove(d.Socket)
+	l, err := net.Listen("unix", d.Socket)
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
+	d.l = l
+	d.mu.Unlock()
+	go d.accept(l)
+	return nil
+}
+
+// Down closes the listener and every connection.
+func (d *Daemon) Down() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.l != nil {
+		d.l.Close()
+		d.l = nil
+	}
+	d.drop()
+}
+
+// Drop closes every connection.
+func (d *Daemon) Drop() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.drop()
+}
+
+func (d *Daemon) drop() {
+	for c := range d.clients {
+		c.c.Close()
+	}
+	d.clients, d.follows, d.holds = map[*client]bool{}, nil, 0
+}
+
+// Script sets OnStart and OnAnswer of a stand-in that already listens.
+func (d *Daemon) Script(start func(id string), answer func(run string, a Answer)) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.OnStart, d.OnAnswer = start, answer
+}
+
+// LoseReplies makes the next n accepted answers go unanswered.
+func (d *Daemon) LoseReplies(n int) { d.mu.Lock(); d.loseReplies = n; d.mu.Unlock() }
+
+// Without leaves operations out of the welcome.
+func (d *Daemon) Without(ops ...string) { d.mu.Lock(); d.without = ops; d.mu.Unlock() }
+
+// Calls returns how often op was asked for.
+func (d *Daemon) Calls(op string) int { d.mu.Lock(); defer d.mu.Unlock(); return d.calls[op] }
+
+// Holds returns how many holds the open connections have.
+func (d *Daemon) Holds() int { d.mu.Lock(); defer d.mu.Unlock(); return d.holds }
+
+// Runs returns the ids of the runs, oldest first.
+func (d *Daemon) Runs() []string { d.mu.Lock(); defer d.mu.Unlock(); return slices.Clone(d.order) }
+
+// Answers returns the accepted answers, and AnswerKeys the key of every
+// answer sent.
+func (d *Daemon) Answers() []Answer {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.answered)
+}
+func (d *Daemon) AnswerKeys() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.answerKeys)
+}
+
+// Input returns what the run was started with.
+func (d *Daemon) Input(id string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return string(d.runs[id].input)
+}
+
+// Add makes a run, a child of parent when that is not "".
+func (d *Daemon) Add(id, parent string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.add(id, parent, "", nil)
+	if parent != "" {
+		d.event(parent, "children.requested", "")
+	}
+}
+
+func (d *Daemon) add(id, parent, bundle string, input json.RawMessage) {
+	d.runs[id] = &run{id: id, parent: parent, bundle: bundle, status: "running", input: input}
+	d.order = append(d.order, id)
+}
+
+func (d *Daemon) event(id, kind, key string) {
+	r := d.runs[id]
+	e := event{Sequence: len(r.events) + 1, Type: kind}
+	if key != "" {
+		e.Command = &key
+	}
+	r.events = append(r.events, e)
+	for _, f := range d.follows {
+		if f.run == id && e.Sequence > f.after {
+			f.after = e.Sequence
+			f.c.send(map[string]any{"type": "event", "id": f.id, "data": e})
+		}
+	}
+}
+
+// Step records an event of the run that names a step.
+func (d *Daemon) Step(id, key string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.event(id, "activity.completed", key)
+}
+
+// Open opens a gate of the run.
+func (d *Daemon) Open(id string, g Gate) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.runs[id].gates = append(d.runs[id].gates, &gate{Gate: g, run: id})
+	d.runs[id].status = "waiting_user"
+	d.event(id, "interaction.requested", g.ID)
+}
+
+// Settle answers a gate as somebody else did.
+func (d *Daemon) Settle(gateID, answer string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if g := d.gate(gateID); g != nil {
+		g.answer = &Answer{Gate: gateID, Answer: answer}
+		d.runs[g.run].status = "running"
+		d.event(g.run, "interaction.answered", gateID)
+	}
+}
+
+// End ends the run: completed with result, failed with failure, cancelled.
+func (d *Daemon) End(id, status, value string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.end(id, status, value)
+}
+
+func (d *Daemon) end(id, status, value string) {
+	r := d.runs[id]
+	r.status = status
+	switch status {
+	case "completed":
+		r.result = json.RawMessage(`{"result":` + value + `,"logs":[],"phase":0}`)
+	case "failed":
+		r.failure = json.RawMessage(value)
+	}
+	d.event(id, "workflow."+status, "")
+}
+
+func (d *Daemon) gate(id string) *gate {
+	for _, r := range d.runs {
+		for _, g := range r.gates {
+			if g.ID == id {
+				return g
+			}
+		}
+	}
+	return nil
+}
+
+func ended(status string) bool {
+	return status == "completed" || status == "failed" || status == "cancelled"
+}
+
+func (c *client) send(v any) {
+	body, _ := json.Marshal(v)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, _ = c.c.Write(append(binary.BigEndian.AppendUint32(nil, uint32(len(body))), body...))
+}
+
+func receive(r io.Reader, v any) error {
+	var size [4]byte
+	if _, err := io.ReadFull(r, size[:]); err != nil {
+		return err
+	}
+	body := make([]byte, binary.BigEndian.Uint32(size[:]))
+	if _, err := io.ReadFull(r, body); err != nil {
+		return err
+	}
+	return json.Unmarshal(body, v)
+}
+
+func (d *Daemon) accept(l net.Listener) {
+	for {
+		nc, err := l.Accept()
+		if err != nil {
+			return
+		}
+		go d.serve(&client{c: nc})
+	}
+}
+
+var ops = []string{"run.start_bundle", "run.follow", "run.cancel", "daemon.hold", "centurion.run.get", "centurion.gate.answer"}
+
+func (d *Daemon) serve(c *client) {
+	defer c.c.Close()
+	var hello struct {
+		Type, Scope string
+	}
+	if receive(c.c, &hello) != nil || hello.Type != "hello" || hello.Scope != "local" {
+		return
+	}
+	d.mu.Lock()
+	d.clients[c] = true
+	offered := slices.DeleteFunc(slices.Clone(ops), func(op string) bool { return slices.Contains(d.without, op) })
+	d.mu.Unlock()
+	c.send(map[string]any{"type": "welcome", "protocol": 1, "ops": offered})
+	held := 0
+	defer func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if d.clients[c] {
+			delete(d.clients, c)
+			d.holds -= held
+			d.follows = slices.DeleteFunc(d.follows, func(f *follow) bool { return f.c == c })
+		}
+	}()
+	for {
+		var req struct {
+			ID   uint64
+			Op   string
+			Args struct {
+				Bundle   string          `json:"bundle"`
+				Input    json.RawMessage `json:"input"`
+				Key      string          `json:"request_key"`
+				Run      string          `json:"run_id"`
+				After    int             `json:"after_sequence"`
+				Target   string          `json:"target"`
+				Answer   string          `json:"answer"`
+				Decision string          `json:"decision"`
+				Reason   string          `json:"reason"`
+			}
+		}
+		if receive(c.c, &req) != nil {
+			return
+		}
+		a := req.Args
+		reply := func(result any) { c.send(map[string]any{"type": "response", "id": req.ID, "result": result}) }
+		refuse := func(code, reason string) {
+			c.send(map[string]any{"type": "response", "id": req.ID, "error": map[string]any{
+				"code": code, "message": code + " " + reason, "details": map[string]string{"reason": reason}}})
+		}
+		d.mu.Lock()
+		d.calls[req.Op]++
+		var after func()
+		switch req.Op {
+		case "daemon.hold":
+			d.holds++
+			held++
+			reply(map[string]string{"hold_id": fmt.Sprint("hold-", d.holds)})
+		case "run.start_bundle":
+			id, ok := d.keys[a.Key]
+			if !ok {
+				id = fmt.Sprintf("run-%d", len(d.order)+1)
+				d.keys[a.Key] = id
+				d.add(id, "", a.Bundle, a.Input)
+				if start := d.OnStart; start != nil {
+					after = func() { start(id) }
+				}
+			} else if string(d.runs[id].input) != string(a.Input) {
+				refuse("conflict", "record_conflict")
+				break
+			}
+			reply(map[string]any{"run": map[string]string{"id": id}})
+		case "centurion.run.get":
+			if r := d.runs[a.Run]; r != nil {
+				reply(d.view(r))
+			} else {
+				refuse("not_found", "")
+			}
+		case "run.follow":
+			r := d.runs[a.Run]
+			if r == nil {
+				refuse("not_found", "")
+				break
+			}
+			f := &follow{c: c, id: req.ID, run: a.Run, after: a.After}
+			for _, e := range r.events {
+				if e.Sequence > f.after {
+					f.after = e.Sequence
+					c.send(map[string]any{"type": "event", "id": req.ID, "data": e})
+				}
+			}
+			d.follows = append(d.follows, f)
+		case "run.cancel":
+			if r := d.runs[a.Run]; r != nil && !ended(r.status) {
+				d.end(a.Run, "cancelled", "")
+				reply(map[string]any{"run": map[string]string{"id": a.Run}})
+			} else {
+				refuse("not_found", "")
+			}
+		case "centurion.gate.answer":
+			d.answerKeys = append(d.answerKeys, a.Key)
+			g := d.gate(a.Target)
+			got := Answer{Gate: a.Target, Answer: a.Answer, Decision: a.Decision, Reason: a.Reason, Key: a.Key}
+			switch {
+			case g == nil:
+				refuse("invalid", "not_a_gate")
+			case g.answer != nil && *g.answer == got:
+				reply(map[string]string{"outcome": "replayed"})
+			case g.answer != nil:
+				refuse("conflict", "already_answered")
+			case ended(d.runs[g.run].status):
+				refuse("conflict", "run_ended")
+			case (g.Kind == "question") != (a.Decision == ""):
+				refuse("invalid", "wrong_kind")
+			default:
+				g.answer = &got
+				d.answered = append(d.answered, got)
+				d.runs[g.run].status = "running"
+				if d.loseReplies > 0 {
+					d.loseReplies--
+					c.c.Close()
+				} else {
+					reply(map[string]string{"outcome": "answered"})
+				}
+				d.event(g.run, "interaction.answered", g.ID)
+				if on := d.OnAnswer; on != nil {
+					after = func() { on(g.run, got) }
+				}
+			}
+		default:
+			refuse("unsupported", "")
+		}
+		d.mu.Unlock()
+		if after != nil {
+			after()
+		}
+	}
+}
+
+// view is centurion.run.v1 for r and its children.
+func (d *Daemon) view(r *run) map[string]any {
+	runs, gates := []map[string]any{}, []map[string]any{}
+	tree := []string{r.id}
+	for _, id := range d.order {
+		if slices.Contains(tree, d.runs[id].parent) {
+			tree = append(tree, id)
+		}
+	}
+	for _, id := range tree {
+		x := d.runs[id]
+		runs = append(runs, map[string]any{"run_id": id, "status": x.status, "last_event_sequence": len(x.events)})
+		for _, g := range x.gates {
+			if g.answer == nil && !ended(x.status) {
+				gates = append(gates, map[string]any{"interaction_id": g.ID, "run_id": id, "kind": g.Kind,
+					"prompt": g.Prompt, "choices": g.Choices, "may_answer": true})
+			}
+		}
+	}
+	return map[string]any{"format": "centurion.run.v1", "run_id": r.id, "status": r.status, "ended": ended(r.status),
+		"last_event_sequence": len(r.events), "step": nil, "turns": []any{}, "result": r.result, "error": r.failure,
+		"runs": runs, "gates": gates}
+}

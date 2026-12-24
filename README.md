@@ -5,9 +5,10 @@ installs and updates them, passes commands to them, and lists and stops their
 local services. Each tool also installs and runs without it.
 
 Status (2026-12-24): the commands below are built and tested against fake
-tools and local release folders. No release is published, and nothing has run
-against the real tools or on Linux. The terminal interface and the cross-tool
-workflows are not built.
+tools and local release folders; `repair`, `catch-up` and following have also
+been tried against built Forma, Planar and Centurion, with a stand-in for the
+model. No release is published, and nothing has run against a model or on
+Linux. The terminal interface is not built.
 
 ## Install
 
@@ -38,11 +39,16 @@ If you have an install under `~/.centurion`, read
 | `lgts uninstall` | Removes the programs and keeps each tool's data and settings |
 | `lgts ps` | Lists the running local services |
 | `lgts stop [tool]` | Stops the viewers, open or not, and the daemon if it is idle |
+| `lgts repair [project]` | Repairs links that point at nothing: a model proposes, you approve. `--all` looks at every project ([running work](docs/running.md#repairing-a-link)) |
+| `lgts catch-up [project]` | Brings a project's pinned links forward, with the fixes it needs, on one approval |
+| `lgts follow <run>` | Shows work that was started and takes your answers; `--stop` stops it ([running work](docs/running.md)) |
 
 `lgts` alone prints help. Exit codes: 0 done; 1 failed, a broken install, or
-a service left running; 2 bad arguments; 3 another run holds the home; 127
-the tool is not installed. A command passed to a tool exits with the tool's
-own code.
+a service left running, work that failed or was stopped, or nothing that could
+be done now; 2 bad arguments; 3 another run holds the home; 4 a tool is too
+old; 5 Centurion does not list what the work needs, or cannot list it; 6 Centurion's daemon does not start or answer; 7 an agent
+host is missing; 127 the tool is not installed. A command passed to a tool
+exits with the tool's own code.
 
 ## Each tool's home
 

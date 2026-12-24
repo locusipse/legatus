@@ -15,7 +15,7 @@ tools. No real build has run.
 | centurion-explorer | its tag | `centurion-explorer-X.Y.Z-<platform>.tar.gz`: `bin/`, `app/`, `node/` |
 | forma | its tag | `forma-X.Y.Z-<platform>.tar.gz`: `bin/forma` with Forma Explorer embedded |
 | planar | its tag | `planar-X.Y.Z-<platform>.tar.gz`: `bin/planar` |
-| legatus | `v<release>` | `release.txt`, `install.sh`, `lgts-<platform>`, `SHA256SUMS` |
+| legatus | `v<release>` | `release.txt`, `install.sh`, `lgts-<platform>`, `legatus-<release>-<platform>.tar.gz` (`share/legatus/workflows/`), `SHA256SUMS` |
 
 ## release.txt
 
@@ -26,7 +26,9 @@ forma-explorer <version>
 asset <component> <version> <platform> <owner/repo> <tag> <file> <sha256>
 ```
 
-Every platform has one `asset` line for each of the four components. Names
+Every platform has one `asset` line for each of the four tools' components and
+one for `legatus`, whose archive holds no program. `lgts` also installs a
+release without a `legatus` line. Names
 hold only letters, digits and `. _ + -`. `#` starts a comment line.
 `SHA256SUMS` covers `release.txt`, `install.sh`, each `lgts-<platform>` and
 the archives.

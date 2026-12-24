@@ -36,6 +36,9 @@ func (in *Installer) Uninstall(ctx context.Context) error {
 		return err
 	}
 	in.stopDaemon(ctx)
+	if _, err := in.listFolders(nil); err != nil {
+		return err
+	}
 
 	remove := func(name string, ours func(sum string) bool) error {
 		p := in.path("bin", name)
@@ -113,6 +116,10 @@ func (in *Installer) Uninstall(ctx context.Context) error {
 	if err := os.RemoveAll(in.path("run")); err != nil {
 		return err
 	}
+	// Which run does which work; Centurion keeps the runs.
+	if err := os.RemoveAll(in.path("work")); err != nil {
+		return err
+	}
 	os.Remove(in.path("bin")) // only if empty
 	if !in.foreignFolder("share") {
 		os.Remove(in.path("share")) // only if empty
@@ -120,6 +127,18 @@ func (in *Installer) Uninstall(ctx context.Context) error {
 	os.Remove(in.path(".lock"))
 	in.say("removed the programs from %s; kept the data and settings", in.Home)
 	return nil
+}
+
+// centurionEnv is the environment that names this install's Centurion home,
+// whatever CENTURION_ variables the caller has.
+func (in *Installer) centurionEnv() []string {
+	env := []string{}
+	for _, v := range os.Environ() {
+		if !strings.HasPrefix(v, "CENTURION_") {
+			env = append(env, v)
+		}
+	}
+	return append(env, "CENTURION_HOME="+in.path("centurion"))
 }
 
 // stopDaemon asks this install's centuriond to stop, so that it is not left
@@ -135,13 +154,7 @@ func (in *Installer) stopDaemon(ctx context.Context) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, cli, "serve", "stop")
 	cmd.WaitDelay = time.Second
-	cmd.Env = []string{}
-	for _, v := range os.Environ() {
-		if !strings.HasPrefix(v, "CENTURION_") {
-			cmd.Env = append(cmd.Env, v)
-		}
-	}
-	cmd.Env = append(cmd.Env, "CENTURION_HOME="+in.path("centurion"))
+	cmd.Env = in.centurionEnv()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		in.say("centurion serve stop: %v %s", err, strings.TrimSpace(string(out)))
 	}

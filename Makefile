@@ -18,7 +18,7 @@ DARWIN_PLATFORMS := $(filter darwin-%,$(PLATFORMS))
 
 .PHONY: help check go-check lint release-doctor toolchain-image dist-lgts \
 	dist-centurion dist-explorer dist-forma dist-planar release-manifest release \
-	release-publish need-release need-centurion-tag need-explorer-tag \
+	release-publish dist-workflows need-release need-centurion-tag need-explorer-tag \
 	need-forma-tags need-planar-tag
 
 help:
@@ -35,6 +35,7 @@ help:
 	  'make dist-explorer    Build Explorer archives: RELEASE=... EXPLORER_TAG=v...' \
 	  'make dist-forma       Build Forma with Forma Explorer: RELEASE=... FORMA_TAG=v... FORMA_EXPLORER_TAG=v...' \
 	  'make dist-planar      Build Planar archives: RELEASE=... PLANAR_TAG=v...' \
+	  'make dist-workflows   Pack the workflows in workflows/: RELEASE=...' \
 	  'make release-manifest Write release.txt, install.sh and SHA256SUMS: RELEASE=...' \
 	  'make release          Every dist target, then release-manifest' \
 	  'make release-publish  Dry run of publishing RELEASE=...; PUBLISH=1 publishes' \
@@ -120,10 +121,13 @@ dist-planar: need-release need-planar-tag
 	sh release/source.sh $(PLANAR_REPO) $(PLANAR_TAG) $(PLANAR_SRC) >/dev/null
 	sh release/build-planar.sh $(PLANAR_SRC) $(PLANAR_TAG) $(DIST) $(PLATFORMS)
 
+dist-workflows: need-release
+	sh release/build-workflows.sh $(RELEASE) $(DIST) $(PLATFORMS)
+
 release-manifest: need-release
 	sh release/manifest.sh $(RELEASE) $(DIST)
 
-release: dist-lgts dist-centurion dist-explorer dist-forma dist-planar
+release: dist-lgts dist-workflows dist-centurion dist-explorer dist-forma dist-planar
 	sh release/manifest.sh $(RELEASE) $(DIST)
 
 release-publish: need-release

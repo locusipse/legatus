@@ -6,3 +6,10 @@
   checks and uninstalls them; lists and stops their local services.
 - Copies the data and settings of an install under `~/.centurion`.
 - `install.sh` and the release scripts.
+- A release may hold workflow folders; `lgts install` and `update` list them in
+  Centurion's `config.toml`, `uninstall` removes the entries and `check`
+  reports what is wrong with them. The release gains a `legatus` archive.
+- Work on Centurion is shown on a run screen: `lgts follow <run>` returns to
+  it, `--stop` stops it.
+- `lgts repair` repairs links between projects that point at nothing.
+- `lgts catch-up` brings a project's pinned links forward.
