@@ -11,4 +11,8 @@
 # Go
 /bin/
 /dist/
+/build/
 *.test
+
+# Coverage profiles
+*.out

@@ -1,0 +1,218 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// How long one command of centurion may take, and how long a daemon gets to
+// notice that its viewers have gone.
+var (
+	commandWait = 35 * time.Second
+	settleWait  = 3 * time.Second
+)
+
+const daemonName = "centuriond"
+
+type daemonStatus struct {
+	PID       int               `json:"pid"`
+	Mode      string            `json:"mode"`
+	Reason    string            `json:"reason"`
+	Remaining *int64            `json:"retires_in_ms"`
+	Holds     []json.RawMessage `json:"holds"`
+}
+
+// daemon returns the daemon, or the run without one, that has the home's
+// database locked. With no lock held it asks nothing.
+func (s Set) daemon(ctx context.Context) ([]Service, error) {
+	db, err := Database(s.Centurion)
+	if err != nil {
+		return nil, fmt.Errorf("find the Centurion database: %w", err)
+	}
+	served, err := Locked(db + ".serve.lock")
+	if err != nil {
+		return nil, err
+	}
+	working, err := Locked(db + ".centuriond.lock")
+	if err != nil {
+		return nil, err
+	}
+	v := Service{Tool: "centurion", Name: daemonName}
+	switch {
+	case !served && !working:
+		return nil, nil
+	case !served:
+		v.Name = "a centurion run without a daemon"
+		v.PID = leadingPID(db + ".centuriond.lock")
+		v.State = "it is working on " + db + "; wait for it to end"
+		return []Service{v}, nil
+	}
+	v.PID = leadingPID(db + ".serve.lock")
+	if s.CLI == "" || !isProgram(s.CLI) {
+		v.State = "unverified: there is no centurion program to ask about " + db
+		return []Service{v}, nil
+	}
+	v.Anyway = strconv.Quote(s.CLI) + " serve stop, with CENTURION_HOME=" + strconv.Quote(s.Centurion)
+	d, ok, err := s.status(ctx)
+	switch {
+	case err != nil:
+		v.State = "unverified: " + err.Error()
+		return []Service{v}, nil
+	case !ok:
+		return nil, nil
+	}
+	v.PID, v.State = d.PID, d.state()
+	v.stop = s.stopDaemon
+	return []Service{v}, nil
+}
+
+func (d daemonStatus) state() string {
+	state := d.Mode + ", " + d.Reason
+	if d.Remaining != nil {
+		state = fmt.Sprintf("%s, idle, exits in %s", d.Mode, (time.Duration(*d.Remaining) * time.Millisecond).Round(time.Second))
+	}
+	if n := len(d.Holds); n > 0 {
+		state += fmt.Sprintf(", %d hold(s)", n)
+	}
+	return state
+}
+
+// busy says why stopping the daemon could interrupt work, or "".
+func (d daemonStatus) busy() string {
+	switch {
+	case d.Mode == "long_running":
+		return "a daemon started by hand does not say whether it is working"
+	case d.Mode != "on_demand" || d.Holds == nil:
+		return "it did not say whether it is working"
+	case len(d.Holds) > 0:
+		return fmt.Sprintf("it is held by %d client(s)", len(d.Holds))
+	case d.Reason != "within_cooldown" && d.Reason != "none":
+		return "it is busy (" + d.Reason + ")"
+	}
+	return ""
+}
+
+// centurion runs a command of this home's centurion. CENTURION_ variables of
+// the caller are dropped, so it cannot reach another home's daemon.
+func (s Set) centurion(ctx context.Context, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, commandWait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, s.CLI, append([]string{"--daemon", "join", "--json"}, args...)...)
+	cmd.WaitDelay = time.Second
+	cmd.Env = []string{}
+	for _, v := range os.Environ() {
+		if !strings.HasPrefix(v, "CENTURION_") {
+			cmd.Env = append(cmd.Env, v)
+		}
+	}
+	cmd.Env = append(cmd.Env, "CENTURION_HOME="+s.Centurion)
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return nil, fmt.Errorf("centurion %s: %w %s", strings.Join(args, " "), err, strings.TrimSpace(string(exit.Stderr)))
+	}
+	if err != nil {
+		return nil, fmt.Errorf("centurion %s: %w", strings.Join(args, " "), err)
+	}
+	return out, nil
+}
+
+// status asks for the daemon's status; ok is false when none serves.
+func (s Set) status(ctx context.Context) (d daemonStatus, ok bool, err error) {
+	out, err := s.centurion(ctx, "serve", "status")
+	if err != nil {
+		return d, false, err
+	}
+	var r struct {
+		Served *bool
+		Daemon daemonStatus
+	}
+	if json.Unmarshal(out, &r) != nil || r.Served == nil || (*r.Served && r.Daemon.PID <= 0) {
+		return d, false, errors.New("unrecognized daemon status")
+	}
+	return r.Daemon, *r.Served, nil
+}
+
+// stopDaemon stops the daemon with its own command when it is idle and no
+// run is unfinished.
+func (s Set) stopDaemon(ctx context.Context) error {
+	deadline := time.Now().Add(settleWait)
+	for {
+		d, ok, err := s.status(ctx)
+		if err != nil || !ok {
+			return err
+		}
+		why := d.busy()
+		if why == "" {
+			break
+		}
+		// A viewer that has just stopped is let go a moment later.
+		if (len(d.Holds) == 0 && d.Reason != "request_in_flight") || time.Now().After(deadline) {
+			return errors.New(why)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	out, err := s.centurion(ctx, "run", "list")
+	if err != nil {
+		return err
+	}
+	var runs []struct{ ID, Status string }
+	if json.Unmarshal(out, &runs) != nil || runs == nil {
+		return errors.New("cannot tell whether runs are unfinished")
+	}
+	if len(runs) > 0 {
+		return fmt.Errorf("%d unfinished run(s), including %s (%s)", len(runs), runs[0].ID, runs[0].Status)
+	}
+	if _, err := s.centurion(ctx, "serve", "stop"); err != nil {
+		return err
+	}
+	db, err := Database(s.Centurion)
+	if err != nil {
+		return err
+	}
+	held, err := Locked(db + ".serve.lock")
+	if err != nil {
+		return err
+	}
+	if held {
+		return errors.New("its stop command returned but the database is still served")
+	}
+	return nil
+}
+
+// leadingPID reads the process ID a lock file records, "N" or "pid N (what)".
+// It is shown to the person and never signalled.
+func leadingPID(path string) int {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 64))
+	if err != nil {
+		return 0
+	}
+	fields := strings.Fields(strings.TrimPrefix(string(data), "pid "))
+	if len(fields) == 0 {
+		return 0
+	}
+	pid, err := strconv.Atoi(fields[0])
+	if err != nil {
+		return 0
+	}
+	return pid
+}
+
+func isProgram(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.Mode()&fs.ModeType == 0 && st.Mode()&0o111 != 0
+}

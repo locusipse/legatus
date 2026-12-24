@@ -1,0 +1,721 @@
+package migrate
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+
+	fake "github.com/locusipse/legatus/internal/fakerelease"
+	services "github.com/locusipse/legatus/internal/faketools"
+	"github.com/locusipse/legatus/internal/fetch"
+	"github.com/locusipse/legatus/internal/install"
+)
+
+func TestMain(m *testing.M) {
+	services.Main()
+	os.Exit(m.Run())
+}
+
+const plat = "testos-testarch"
+
+type fixture struct {
+	t                  *testing.T
+	root, user, legacy string
+	home, release      string
+	old                Old
+	said               []string
+}
+
+// newFixture is a user with an install under ~/.centurion: a database whose
+// last row is only in its write-ahead log, settings that name the install,
+// ctrn's state and the installed programs.
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	root, err := os.MkdirTemp("/tmp", "lg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+	if root, err = filepath.EvalSymlinks(root); err != nil {
+		t.Fatal(err)
+	}
+	f := &fixture{t: t, root: root, user: filepath.Join(root, "u"), release: filepath.Join(root, "release")}
+	f.legacy = filepath.Join(f.user, ".centurion")
+	f.home = filepath.Join(f.user, ".legatus")
+	f.old = Old{Path: f.legacy, Dir: f.legacy}
+	t.Setenv("HOME", f.user)
+	for _, v := range []string{"LEGATUS_HOME", "FORMA_HOME", "PLANAR_HOME", "CENTURION_HOME", "CENTURION_DATABASE"} {
+		t.Setenv(v, "")
+	}
+	f.write("config.toml", "# mine\n[daemon]\nidle_exit = \"9m\"\ndatabase = \""+f.legacy+"/data/centurion.db\"\n"+
+		"[anthropic]\nca_bundle = '"+f.legacy+"/ca.pem'\nnote = \""+f.legacy+"-other\"\nplugin = \""+f.legacy+"/share/centurion\"\n")
+	f.write("ca.pem", "certificate")
+	f.write("evals/one/out.json", "{}")
+	f.write("ctrn.json", "{}")
+	f.write("forma-projects.json", "{}")
+	f.write("run/ctrn/x", "")
+	f.write("tools/install.lock", "")
+	f.write("versions/1/centurion/bin/centurion", services.Script("cli"))
+	f.write("bin/centurion", services.Script("cli"))
+	f.write("manifest.json", "{}")
+	database(t, filepath.Join(f.legacy, "data", "centurion.db"))
+	f.write("data/centurion.db.serve.lock", "")
+	if err := os.Symlink(filepath.Join(f.legacy, "ca.pem"), filepath.Join(f.legacy, "data", "ca-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(f.release, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fake.Write(t, f.release, "1", plat, fake.Standard("1"), []byte("lgts"))
+	if err := os.WriteFile(filepath.Join(root, "self"), []byte("lgts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// database writes a database in write-ahead mode that stays open, so its
+// rows are in the log and not yet in the file.
+func database(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite3", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { db.Close() })
+	for _, q := range []string{
+		"PRAGMA journal_mode=WAL", "PRAGMA wal_autocheckpoint=0",
+		"CREATE TABLE t(v TEXT)", "CREATE INDEX i ON t(v)",
+		"INSERT INTO t WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<500) SELECT 'row ' || x FROM n",
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	if st, err := os.Stat(path + "-wal"); err != nil || st.Size() == 0 {
+		t.Fatal("no write-ahead log", err)
+	}
+	return db
+}
+
+func rows(t *testing.T, path string) int {
+	t.Helper()
+	db, err := sql.Open("sqlite3", "file:"+path+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var n int
+	if err := db.QueryRow("SELECT count(*) FROM t").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func (f *fixture) write(rel, content string) {
+	f.t.Helper()
+	p := filepath.Join(f.legacy, rel)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *fixture) migration() *Import {
+	return &Import{
+		Old: f.old, Home: f.home, Copy: true, DefaultConfig: install.DefaultConfig,
+		Say: func(format string, a ...any) { f.said = append(f.said, fmt.Sprintf(format, a...)) },
+	}
+}
+
+func (f *fixture) install(imp install.Import) error {
+	in := &install.Installer{
+		Home: f.home, Platform: plat, Source: fetch.Dir{Path: f.release}, Self: filepath.Join(f.root, "self"), Import: imp,
+	}
+	_, err := in.Install(context.Background())
+	return err
+}
+
+// snapshot is every path under dir with its mode and content.
+func snapshot(t *testing.T, dir string) string {
+	t.Helper()
+	var b strings.Builder
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || strings.HasSuffix(p, "-shm") {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(&b, "%s %s", p, info.Mode())
+		if info.Mode().IsRegular() {
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(&b, " %s", fake.Sum(data))
+		}
+		b.WriteByte('\n')
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+func (f *fixture) nothingCopied() {
+	f.t.Helper()
+	for _, p := range []string{"centurion", RecordName, stagingName, asideName, "manifest.json", "current", "bin/lgts"} {
+		if _, err := os.Lstat(filepath.Join(f.home, p)); err == nil {
+			f.t.Errorf("%s was left in the new home", p)
+		}
+	}
+}
+
+func TestCopy(t *testing.T) {
+	f := newFixture(t)
+	before := snapshot(t, f.legacy)
+	if err := f.install(f.migration()); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshot(t, f.legacy); got != before {
+		t.Fatalf("the old install changed:\n%s\n%s", before, got)
+	}
+	to := filepath.Join(f.home, "centurion")
+	if n := rows(t, filepath.Join(to, "data", "centurion.db")); n != 500 {
+		t.Fatal(n, "rows")
+	}
+	config, err := os.ReadFile(filepath.Join(to, "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "# mine\n[daemon]\nidle_exit = \"9m\"\ndatabase = \"" + to + "/data/centurion.db\"\n" +
+		"[anthropic]\nca_bundle = '" + to + "/ca.pem'\nnote = \"" + f.legacy + "-other\"\nplugin = \"" + f.home + "/share/centurion\"\n"
+	if string(config) != want {
+		t.Fatalf("config.toml:\n%s", config)
+	}
+	if link, err := os.Readlink(filepath.Join(to, "data", "ca-link")); link != to+"/ca.pem" {
+		t.Fatal(link, err)
+	}
+	for _, p := range []string{"ca.pem", "evals/one/out.json"} {
+		if _, err := os.Stat(filepath.Join(to, p)); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, p := range []string{"bin", "versions", "run", "tools", "manifest.json", "ctrn.json", "forma-projects.json", "data/centurion.db.serve.lock"} {
+		if _, err := os.Lstat(filepath.Join(to, p)); err == nil {
+			t.Errorf("%s was copied", p)
+		}
+	}
+	said := strings.Join(f.said, "\n")
+	for _, want := range []string{"ctrn.json (", "forma-projects.json (", "checked data/centurion.db", "you may delete it", "as the old programs: bin, versions, tools in "} {
+		if !strings.Contains(said, want) {
+			t.Errorf("did not say %q:\n%s", want, said)
+		}
+	}
+	r, err := ReadRecord(f.home)
+	if err != nil || r == nil || !r.Copied || r.From != f.legacy {
+		t.Fatal(r, err)
+	}
+}
+
+func TestAFailureAtEachStepLeavesBothSides(t *testing.T) {
+	for _, name := range steps {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			before := snapshot(t, f.legacy)
+			boom := errors.New("boom")
+			step = func(s string) error {
+				if s == name {
+					return boom
+				}
+				return nil
+			}
+			t.Cleanup(func() { step = func(string) error { return nil } })
+			if err := f.install(f.migration()); !errors.Is(err, boom) {
+				t.Fatal(err)
+			}
+			if got := snapshot(t, f.legacy); got != before {
+				t.Fatalf("the old install changed:\n%s", got)
+			}
+			f.nothingCopied()
+			// And it can be run again.
+			step = func(string) error { return nil }
+			if err := f.install(f.migration()); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestUndoPutsTheEmptyHomeAndRecordBack(t *testing.T) {
+	f := newFixture(t)
+	to := filepath.Join(f.home, "centurion")
+	if err := os.MkdirAll(to, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(to, "config.toml"), []byte(install.DefaultConfig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, f.home)
+	m := f.migration()
+	if err := errors.Join(m.Stage(context.Background()), m.Commit(), m.Undo()); err != nil {
+		t.Fatal(err)
+	}
+	m.Close()
+	if got := snapshot(t, f.home); got != before {
+		t.Fatalf("%s\n%s", before, got)
+	}
+}
+
+func TestDataInTheNewHomeIsNeverReplaced(t *testing.T) {
+	f := newFixture(t)
+	mine := filepath.Join(f.home, "centurion", "data", "centurion.db")
+	if err := os.MkdirAll(filepath.Dir(mine), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mine, []byte("newer"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.install(f.migration()); err == nil || !strings.Contains(err.Error(), "already holds data") {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(mine); string(data) != "newer" {
+		t.Fatal(string(data), err)
+	}
+}
+
+func TestAServiceThatWillNotStop(t *testing.T) {
+	f := newFixture(t)
+	f.write("fake.json", `{"Runs":["r1"]}`)
+	daemon := services.Start(t, "daemon", nil, filepath.Join(f.legacy, "data", "centurion.db"))
+	before := snapshot(t, f.legacy)
+	err := f.install(f.migration())
+	if err == nil || !strings.Contains(err.Error(), "unfinished run") {
+		t.Fatal(err)
+	}
+	if got := snapshot(t, f.legacy); got != before {
+		t.Fatalf("the old install changed:\n%s", got)
+	}
+	f.nothingCopied()
+
+	// Idle, it is stopped by its own command and the copy goes on.
+	f.write("fake.json", `{}`)
+	if err := f.install(f.migration()); err != nil {
+		t.Fatal(err)
+	}
+	if !services.Ended(daemon) {
+		t.Fatal("the daemon still runs")
+	}
+}
+
+func TestADaemonOfAnotherDatabaseInTheOldHome(t *testing.T) {
+	f := newFixture(t)
+	other := filepath.Join(f.legacy, "data", "other.db")
+	services.Start(t, "daemon", nil, other)
+	if err := f.install(f.migration()); err == nil || !strings.Contains(err.Error(), "still holds") {
+		t.Fatal(err)
+	}
+	f.nothingCopied()
+}
+
+func TestAStaleLockNamingALiveProcess(t *testing.T) {
+	f := newFixture(t)
+	// This test's own process ID, which must not be signalled.
+	f.write("data/centurion.db.serve.lock", fmt.Sprint(os.Getpid()))
+	if err := f.install(f.migration()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestADamagedDatabase(t *testing.T) {
+	for name, damage := range map[string]func(t *testing.T, path string){
+		"not a database": func(t *testing.T, path string) {
+			if err := os.WriteFile(path, []byte("garbage"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a broken page": func(t *testing.T, path string) {
+			db := database(t, path)
+			if _, err := db.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+				t.Fatal(err)
+			}
+			db.Close()
+			file, err := os.OpenFile(path, os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			if _, err := file.WriteAt([]byte(strings.Repeat("\xab", 4096)), 4096); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			damage(t, filepath.Join(f.legacy, "data", "second.db"))
+			before := snapshot(t, f.legacy)
+			err := f.install(f.migration())
+			if err == nil || !strings.Contains(err.Error(), "second.db") {
+				t.Fatal(err)
+			}
+			if got := snapshot(t, f.legacy); got != before {
+				t.Fatalf("the old install changed:\n%s", got)
+			}
+			f.nothingCopied()
+		})
+	}
+}
+
+func TestTooLittleRoom(t *testing.T) {
+	f := newFixture(t)
+	real := freeBytes
+	freeBytes = func(string) (uint64, error) { return 1 << 20, nil }
+	t.Cleanup(func() { freeBytes = real })
+	if err := f.install(f.migration()); err == nil || !strings.Contains(err.Error(), "not enough room") {
+		t.Fatal(err)
+	}
+	f.nothingCopied()
+}
+
+func TestAChangeDuringTheCopyIsRefused(t *testing.T) {
+	f := newFixture(t)
+	step = func(s string) error {
+		if s == "unchanged" {
+			f.write("evals/two.json", "written while copying")
+		}
+		return nil
+	}
+	t.Cleanup(func() { step = func(string) error { return nil } })
+	if err := f.install(f.migration()); err == nil || !strings.Contains(err.Error(), "changed while it was copied") {
+		t.Fatal(err)
+	}
+	f.nothingCopied()
+}
+
+func TestTheLocksKeepADaemonOut(t *testing.T) {
+	f := newFixture(t)
+	lock := filepath.Join(f.legacy, "data", "centurion.db.serve.lock")
+	tried := false
+	step = func(s string) error {
+		if s != "copy" {
+			return nil
+		}
+		file, err := os.OpenFile(lock, os.O_RDWR, 0o600)
+		if err != nil {
+			return err
+		}
+		defer file.Close()
+		tried = true
+		if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); !errors.Is(err, syscall.EWOULDBLOCK) {
+			return fmt.Errorf("a daemon could start: %v", err)
+		}
+		return nil
+	}
+	t.Cleanup(func() { step = func(string) error { return nil } })
+	if err := f.install(f.migration()); err != nil || !tried {
+		t.Fatal(tried, err)
+	}
+}
+
+func TestFind(t *testing.T) {
+	f := newFixture(t)
+	if old, err := Find(f.user, f.home); err != nil || old == nil || old.Dir != f.legacy {
+		t.Fatal(old, err)
+	}
+	if _, err := Find(f.user, filepath.Join(f.legacy, "new")); err == nil {
+		t.Fatal("a home inside the old install was accepted")
+	}
+	// A home around the old install does not hide it.
+	if old, err := Find(f.user, f.user); err != nil || old == nil || old.Dir != f.legacy {
+		t.Fatal(old, err)
+	}
+	// A home that is the old install, as after the old uninstall.
+	if err := os.Remove(filepath.Join(f.legacy, "manifest.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Find(f.user, f.legacy); err == nil || !strings.Contains(err.Error(), "choose another LEGATUS_HOME") {
+		t.Fatal("a home that is the old install was accepted:", err)
+	}
+	// The link lgts suggests leads into the new home.
+	if err := os.RemoveAll(f.legacy); err != nil {
+		t.Fatal(err)
+	}
+	if old, err := Find(f.user, f.home); err != nil || old != nil {
+		t.Fatal(old, err)
+	}
+	if err := os.MkdirAll(filepath.Join(f.home, "centurion", "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(f.home, "centurion"), f.legacy); err != nil {
+		t.Fatal(err)
+	}
+	if old, err := Find(f.user, f.home); err != nil || old != nil {
+		t.Fatal(old, err)
+	}
+}
+
+// linkOut moves a path of the old install to outside it and links to it.
+func (f *fixture) linkOut(rel, to string, relative bool) string {
+	f.t.Helper()
+	from, out := filepath.Join(f.legacy, rel), filepath.Join(f.user, to)
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.Rename(from, out); err != nil {
+		f.t.Fatal(err)
+	}
+	text := out
+	if relative {
+		var err error
+		if text, err = filepath.Rel(filepath.Dir(from), out); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(text, from); err != nil {
+		f.t.Fatal(err)
+	}
+	return out
+}
+
+// plain fails unless rel of the new Centurion home is there and is no link.
+func (f *fixture) plain(rel string) string {
+	f.t.Helper()
+	p := filepath.Join(f.home, "centurion", rel)
+	if st, err := os.Lstat(p); err != nil || st.Mode()&fs.ModeSymlink != 0 {
+		f.t.Fatal(rel, " is missing or is a link ", err)
+	}
+	return p
+}
+
+func TestLinksOutOfTheOldInstallAreCopied(t *testing.T) {
+	for _, relative := range []bool{false, true} {
+		for name, link := range map[string]struct{ rel, to string }{
+			"config.toml": {"config.toml", "dotfiles/centurion.toml"},
+			"data":        {"data", "cdata"},
+			"a database":  {"data/centurion.db", "dbs/real.db"},
+		} {
+			t.Run(fmt.Sprintf("%s relative=%v", name, relative), func(t *testing.T) {
+				f := newFixture(t)
+				if link.rel == "data/centurion.db" {
+					// The write-ahead log stays beside the database it belongs to.
+					for _, suffix := range []string{"-wal", "-shm"} {
+						f.linkOut(link.rel+suffix, link.to+suffix, false)
+						if err := os.Remove(filepath.Join(f.legacy, link.rel+suffix)); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				out := f.linkOut(link.rel, link.to, relative)
+				before, theirs := snapshot(t, f.legacy), snapshot(t, out)
+				if err := f.install(f.migration()); err != nil {
+					t.Fatal(err)
+				}
+				if snapshot(t, f.legacy) != before || snapshot(t, out) != theirs {
+					t.Fatal("the old install or what it links to changed")
+				}
+				f.plain(link.rel)
+				config, err := os.ReadFile(f.plain("config.toml"))
+				if err != nil || !strings.Contains(string(config), "idle_exit = \"9m\"") {
+					t.Fatal(string(config), err)
+				}
+				f.plain("data")
+				if n := rows(t, f.plain("data/centurion.db")); n != 500 {
+					t.Fatal(n, "rows")
+				}
+				if !strings.Contains(strings.Join(f.said, "\n"), "checked data/centurion.db") {
+					t.Fatal(f.said)
+				}
+			})
+		}
+	}
+}
+
+func TestADamagedDatabaseBehindALink(t *testing.T) {
+	f := newFixture(t)
+	f.write("data/second.db", "garbage")
+	f.linkOut("data", "cdata", true)
+	if err := f.install(f.migration()); err == nil || !strings.Contains(err.Error(), "second.db") {
+		t.Fatal(err)
+	}
+	f.nothingCopied()
+}
+
+func TestALinkThatCannotBeCopiedIsRefused(t *testing.T) {
+	for name, tc := range map[string]struct{ rel, to, want string }{
+		"settings that are not there": {"config.toml", "gone.toml", "cannot be read"},
+		"data that is not there":      {"data", "gone", "cannot be read"},
+		"data that holds the install": {"data", "..", "holds an install"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			p := filepath.Join(f.legacy, tc.rel)
+			if err := os.RemoveAll(p); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(f.legacy, "..", tc.to), p); err != nil {
+				t.Fatal(err)
+			}
+			err := f.install(f.migration())
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), p) {
+				t.Fatal(err)
+			}
+			f.nothingCopied()
+		})
+	}
+}
+
+func TestOtherLinksAreKeptAndNamed(t *testing.T) {
+	f := newFixture(t)
+	f.linkOut("evals/one/out.json", "elsewhere.json", true)
+	if err := os.Symlink("nowhere", filepath.Join(f.legacy, "dangling")); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.install(f.migration()); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(f.home, "centurion", "evals", "one", "out.json")
+	if data, err := os.ReadFile(p); err != nil || string(data) != "{}" {
+		t.Fatal(string(data), err)
+	}
+	said := strings.Join(f.said, "\n")
+	for _, want := range []string{"kept as a link out of the old install", "dangling (a link to nothing)"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("did not say %q:\n%s", want, said)
+		}
+	}
+}
+
+func TestLinksIntoLinkedDataFollowTheCopy(t *testing.T) {
+	f := newFixture(t)
+	f.write("data/notes.txt", "notes")
+	for name, to := range map[string]string{"abs": filepath.Join(f.legacy, "data", "notes.txt"), "rel": "data/notes.txt"} {
+		if err := os.Symlink(to, filepath.Join(f.legacy, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.linkOut("data", "cdata", true)
+	if err := f.install(f.migration()); err != nil {
+		t.Fatal(err)
+	}
+	to := filepath.Join(f.home, "centurion")
+	for name, want := range map[string]string{"abs": to + "/data/notes.txt", "rel": "data/notes.txt"} {
+		if got, err := os.Readlink(filepath.Join(to, name)); got != want {
+			t.Errorf("%s -> %s, %v; want %s", name, got, err, want)
+		}
+	}
+}
+
+func TestAnExportedOldHomeIsNotOfferedForDeletion(t *testing.T) {
+	f := newFixture(t)
+	t.Setenv("CENTURION_HOME", f.legacy)
+	if err := f.install(f.migration()); err != nil {
+		t.Fatal(err)
+	}
+	said := strings.Join(f.said, "\n")
+	if strings.Contains(said, "you may delete it") || !strings.Contains(said, "do not delete the old folder: CENTURION_HOME") {
+		t.Fatal(said)
+	}
+}
+
+func TestADatabaseOutsideTheOldInstall(t *testing.T) {
+	t.Run("an absolute path is named", func(t *testing.T) {
+		f := newFixture(t)
+		other := filepath.Join(f.user, "elsewhere", "engine.db")
+		f.write("config.toml", "[daemon]\ndatabase = \""+other+"\"\n")
+		if err := f.install(f.migration()); err != nil {
+			t.Fatal(err)
+		}
+		if said := strings.Join(f.said, "\n"); !strings.Contains(said, "the database "+other+" is outside") {
+			t.Fatal(said)
+		}
+	})
+	t.Run("a relative path out is refused", func(t *testing.T) {
+		f := newFixture(t)
+		f.write("config.toml", "[daemon]\ndatabase = \"../elsewhere/engine.db\"\n")
+		if err := f.install(f.migration()); err == nil || !strings.Contains(err.Error(), "absolute path") {
+			t.Fatal(err)
+		}
+		f.nothingCopied()
+	})
+}
+
+// TestKilledRunHelper is the run that TestAnImportKilledAtEachStepIsFinished
+// ends in the middle: it is this test binary, run again.
+func TestKilledRunHelper(t *testing.T) {
+	at := os.Getenv("LGTS_TEST_EXIT_AT")
+	if at == "" {
+		t.Skip("run by another test")
+	}
+	step = func(s string) error {
+		if s == at {
+			os.Exit(99)
+		}
+		return nil
+	}
+	root := os.Getenv("LGTS_TEST_ROOT")
+	legacy := filepath.Join(root, "u", ".centurion")
+	f := &fixture{t: t, root: root, home: filepath.Join(root, "u", ".legatus"),
+		release: filepath.Join(root, "release"), old: Old{Path: legacy, Dir: legacy}}
+	t.Fatalf("not ended at %s: %v", at, f.install(f.migration()))
+}
+
+// What lgts does on the next run: it imports only when the record says nothing
+// was copied.
+func TestAnImportKilledAtEachStepIsFinished(t *testing.T) {
+	for _, at := range steps {
+		t.Run(at, func(t *testing.T) {
+			f := newFixture(t)
+			before := snapshot(t, f.legacy)
+			cmd := exec.Command(os.Args[0], "-test.run=^TestKilledRunHelper$")
+			cmd.Env = append(os.Environ(), "LGTS_TEST_EXIT_AT="+at, "LGTS_TEST_ROOT="+f.root, "TMPDIR="+t.TempDir())
+			out, err := cmd.CombinedOutput()
+			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 99 {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			record, err := ReadRecord(f.home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var imp install.Import
+			if record == nil || !record.Copied {
+				if at == "placed" {
+					t.Fatal("a placed copy was not recognised")
+				}
+				imp = f.migration()
+			} else if at != "placed" {
+				t.Fatal("a copy that was not placed counts")
+			}
+			if err := f.install(imp); err != nil {
+				t.Fatal(err)
+			}
+			if record, err = ReadRecord(f.home); err != nil || record == nil || !record.Copied {
+				t.Fatal(record, err)
+			}
+			if n := rows(t, filepath.Join(f.home, "centurion", "data", "centurion.db")); n != 500 {
+				t.Fatal(n, "rows")
+			}
+			if data, err := os.ReadFile(filepath.Join(f.home, "share", "centurion", "plugin.json")); string(data) != "plugin-1" {
+				t.Fatal(string(data), err)
+			}
+			if snapshot(t, f.legacy) != before {
+				t.Fatal("the old install changed")
+			}
+		})
+	}
+}

@@ -1,0 +1,204 @@
+package install
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/locusipse/legatus/internal/home"
+	"github.com/locusipse/legatus/internal/manifest"
+)
+
+// How long Check waits for a tool's version and for the release source.
+var (
+	versionWait = 30 * time.Second
+	sourceWait  = 30 * time.Second
+)
+
+// Report is what Check found.
+type Report struct {
+	Release  string   // the installed release, or ""
+	Problems []string // what is broken; empty for a sound install
+}
+
+// Check verifies the install and says whether another release is available.
+// It changes nothing. An available release, and a source it cannot reach,
+// are reported but are not problems.
+func (in *Installer) Check(ctx context.Context) (Report, error) {
+	unlock, err := in.sharedLock()
+	if err != nil {
+		return Report{}, err
+	}
+	defer unlock()
+	old, err := manifest.Read(in.Home)
+	if err != nil {
+		return Report{Problems: []string{err.Error()}}, nil
+	}
+	r := Report{Release: old.Release, Problems: in.verify(ctx, old)}
+	in.say("release %s is installed in %s", old.Release, in.Home)
+	in.available(ctx, old)
+	return r, nil
+}
+
+// sharedLock refuses to look while an install or uninstall is changing the
+// home. It creates nothing.
+func (in *Installer) sharedLock() (func(), error) {
+	f, err := os.Open(in.path(".lock"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return func() {}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, fmt.Errorf("%w in %s", ErrLocked, in.Home)
+		}
+		return nil, fmt.Errorf("lock %s: %w", f.Name(), err)
+	}
+	return func() { f.Close() }, nil
+}
+
+// verify returns what is wrong with the installed release. It runs a tool
+// only when the tool's launcher and files are as installed.
+func (in *Installer) verify(ctx context.Context, m manifest.Manifest) []string {
+	var problems []string
+	add := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
+
+	for _, name := range ownFolders {
+		if in.foreignFolder(name) {
+			add("%s is a link or a file, not a folder lgts made", in.path(name))
+		}
+	}
+	root := in.path("versions", m.Release)
+	if t, err := os.Readlink(in.path("current")); err != nil || t != filepath.Join("versions", m.Release) {
+		add("%s does not point at release %s", in.path("current"), m.Release)
+	}
+	if _, err := os.Stat(filepath.Join(root, completeName)); err != nil {
+		add("release %s is not unpacked: %v", m.Release, err)
+		return problems
+	}
+	files := verifyFiles(root)
+	problems = append(problems, files...)
+	for _, name := range required {
+		if !isExecutable(filepath.Join(root, name)) {
+			add("%s is not an executable", filepath.Join(root, name))
+		}
+	}
+
+	intact := map[string]bool{}
+	for _, c := range m.Components {
+		for _, n := range c.Bin {
+			p := in.path("bin", n)
+			data, mode, ok := regular(p)
+			switch {
+			case !ok:
+				add("%s is missing or is not a file", p)
+			case digest(data) != digest(launcher(in.Home, c.Name, n)) || mode&0o100 == 0:
+				add("%s is not the launcher lgts wrote", p)
+			default:
+				intact[n] = true
+			}
+		}
+	}
+	if data, mode, ok := regular(in.path("bin", Program)); !ok || mode&0o100 == 0 || digest(data) != m.ProgramSHA256 {
+		add("%s is missing or is not the installed lgts", in.path("bin", Program))
+	}
+
+	marks, err := readFiles(root)
+	if err == nil {
+		for _, c := range m.Components {
+			for _, n := range c.Share {
+				problems = append(problems, in.verifyShare(n, c.Name+"/share/"+n, marks)...)
+			}
+		}
+	}
+	for _, t := range home.Tools {
+		if st, err := os.Stat(in.path(t.Name)); err != nil || !st.IsDir() {
+			add("the %s home %s is missing", t.Name, in.path(t.Name))
+		}
+	}
+	if len(files) > 0 {
+		return problems
+	}
+	for _, t := range home.Tools {
+		if !intact[t.Name] {
+			continue
+		}
+		out, err := version(ctx, in.path("bin", t.Name), t.VersionArgs)
+		if err != nil {
+			add("%s %s failed: %v", t.Name, strings.Join(t.VersionArgs, " "), err)
+			continue
+		}
+		in.say("%s answers: %s", t.Name, out)
+	}
+	return problems
+}
+
+// verifyShare compares share/<name> with the release's files under prefix.
+func (in *Installer) verifyShare(name, prefix string, marks map[string]string) []string {
+	var problems []string
+	dir := in.path("share", name)
+	if st, err := os.Lstat(dir); err != nil || st.Mode()&fs.ModeSymlink != 0 {
+		return []string{dir + " is missing or is a link"}
+	}
+	for rel, want := range marks {
+		var p string
+		if rel == prefix {
+			p = dir
+		} else if rest, ok := strings.CutPrefix(rel, prefix+"/"); ok {
+			p = filepath.Join(dir, filepath.FromSlash(rest))
+		} else {
+			continue
+		}
+		if got, err := fileMark(p); err != nil || got != want {
+			problems = append(problems, p+" differs from the release")
+		}
+	}
+	return problems
+}
+
+func version(ctx context.Context, program string, args []string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, versionWait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, program, args...)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
+	return line, nil
+}
+
+// available says whether the source holds another release.
+func (in *Installer) available(ctx context.Context, old manifest.Manifest) {
+	ctx, cancel := context.WithTimeout(ctx, sourceWait)
+	defer cancel()
+	tmp, err := os.MkdirTemp("", "lgts-")
+	if err != nil {
+		in.say("could not check for another release: %v", err)
+		return
+	}
+	defer os.RemoveAll(tmp)
+	m, err := in.releaseManifest(ctx, tmp)
+	switch {
+	case err != nil:
+		in.say("could not check for another release: %v", err)
+	case m.Release == old.Release:
+		in.say("release %s is up to date", old.Release)
+	default:
+		in.say("release %s is available (installed: %s); run lgts update", m.Release, old.Release)
+		if assets, err := m.For(in.Platform); err == nil {
+			in.reportComponents(old, m, assets)
+		}
+	}
+}
