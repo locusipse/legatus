@@ -1,0 +1,447 @@
+// Package cli is lgts's command line: it declares the commands, runs them and
+// maps the outcome to an exit code.
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+
+	etcli "github.com/locusipse/etcli-go"
+
+	"github.com/locusipse/legatus/internal/fetch"
+	"github.com/locusipse/legatus/internal/home"
+	"github.com/locusipse/legatus/internal/install"
+	"github.com/locusipse/legatus/internal/manifest"
+	"github.com/locusipse/legatus/internal/route"
+)
+
+// Exit codes. A command passed to a tool exits with the tool's own.
+const (
+	ExitOK      = 0   // done
+	ExitFailed  = 1   // failed, or check found the install broken
+	ExitUsage   = 2   // bad arguments
+	ExitLocked  = 3   // another run holds the home's lock
+	ExitNoTool  = 127 // the tool is not installed and not on PATH
+	defaultRepo = "locusipse/legatus"
+)
+
+// repoEnv names another repository to read releases from.
+const repoEnv = "LEGATUS_REPO"
+
+// noSelfUpdate is set when lgts runs the copy it has just put in bin/, so
+// that copy does not try again.
+const noSelfUpdate = "LGTS_NO_SELF_UPDATE"
+
+var errUsage = errors.New("bad argument")
+
+type app struct {
+	args           []string
+	stdout, stderr io.Writer
+}
+
+type installArgs struct {
+	Release           *string
+	FromDir           *string
+	ModifyPath        bool
+	CopyFromCenturion bool
+	Fresh             bool
+}
+
+type stopArgs struct{ Tool *string }
+
+type updateArgs struct{ Release *string }
+
+type noArgs struct{}
+
+// tree is the command tree.
+func (a *app) tree() etcli.Cmd {
+	releaseFlag := etcli.Flag{Long: "--release", ValueName: "NAME", Desc: "Install release NAME (tag vNAME) instead of the latest"}
+	root := etcli.Cmd{
+		Name: "lgts",
+		LongDesc: "lgts installs Forma, Planar and Centurion and passes commands to them.\n" +
+			"Everything is in ~/.legatus, or in the folder LEGATUS_HOME names.",
+		Cmds: []etcli.Cmd{
+			{
+				Name: "install", Desc: "Install the tools",
+				Flags: []etcli.Flag{
+					releaseFlag,
+					{Long: "--from-dir", ValueName: "DIR", Kind: etcli.Path, Desc: "Read the release from DIR, not GitHub"},
+					{Long: "--modify-path", Kind: etcli.Bool, Default: false, Desc: "Add the programs to PATH in the shell's startup file"},
+					{Long: copyFlag, Kind: etcli.Bool, Default: false, Desc: "Copy the data and settings of an install under ~/.centurion"},
+					{Long: freshFlag, Kind: etcli.Bool, Default: false, Desc: "Start empty, leaving an install under ~/.centurion alone"},
+				},
+				Run: etcli.Handle(a.install),
+			},
+			{Name: "update", Desc: "Update lgts and the tools", Flags: []etcli.Flag{releaseFlag}, Run: etcli.Handle(a.update)},
+			{Name: "check", Desc: "Verify the install and look for another release", Run: etcli.Handle(a.check)},
+			{Name: "uninstall", Desc: "Remove the programs; keep data and settings", Run: etcli.Handle(a.uninstall)},
+			{Name: "ps", Desc: "List the running local services", Run: etcli.Handle(a.ps)},
+			{
+				Name: "stop", Desc: "Stop the viewers, open or not, and an idle daemon",
+				Positionals: []etcli.Positional{{Name: "tool", Optional: true, Desc: "Stop only this tool's services", Validator: toolName}},
+				Run:         etcli.Handle(a.stop),
+			},
+		},
+	}
+	// The tools' commands are listed for help. Run passes them on before the
+	// command line is parsed.
+	for _, t := range home.Tools {
+		root.Cmds = append(root.Cmds, etcli.Cmd{Name: t.Name, Desc: "Run " + t.Name + " with everything that follows"})
+	}
+	return root
+}
+
+// Run runs lgts with args (without the program name) and returns its exit
+// code. A command for a tool does not return unless it fails.
+func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version string) int {
+	a := &app{args: args, stdout: stdout, stderr: stderr}
+	if len(args) > 0 {
+		if _, ok := home.Lookup(args[0]); ok {
+			return a.pass(args[0], args[1:])
+		}
+	}
+	return etcli.Run(ctx, a.tree(), etcli.Options{
+		Args:    append([]string{"lgts"}, args...),
+		Stdout:  stdout,
+		Stderr:  stderr,
+		Version: "lgts " + version,
+		OnHandlerError: func(err error, w io.Writer) (int, bool) {
+			fmt.Fprintf(w, "lgts: error: %v\n", err)
+			switch {
+			case errors.Is(err, errUsage):
+				return ExitUsage, true
+			case errors.Is(err, install.ErrLocked):
+				return ExitLocked, true
+			}
+			return ExitFailed, true
+		},
+	})
+}
+
+func (a *app) say(format string, args ...any) {
+	fmt.Fprintf(a.stderr, "lgts: "+format+"\n", args...)
+}
+
+func (a *app) pass(name string, args []string) int {
+	self, dir, err := locate()
+	var program string
+	if err == nil {
+		program, err = route.Find(dir, self, name)
+	}
+	if err == nil {
+		err = route.Exec(program, name, args)
+	}
+	a.say("error: %v", err)
+	if errors.Is(err, route.ErrNotFound) {
+		return ExitNoTool
+	}
+	return ExitFailed
+}
+
+// locate returns the running program and the Legatus home.
+func locate() (self, dir string, err error) {
+	self, err = os.Executable()
+	if err == nil {
+		self, err = filepath.EvalSymlinks(self)
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("find the running program: %w", err)
+	}
+	dir, err = home.Dir(self)
+	return self, dir, err
+}
+
+func (a *app) installer() (*install.Installer, error) {
+	self, dir, err := locate()
+	if err != nil {
+		return nil, err
+	}
+	platform, err := hostPlatform()
+	if err != nil {
+		return nil, err
+	}
+	return &install.Installer{Home: dir, Platform: platform, Self: self, Log: a.say}, nil
+}
+
+func (a *app) install(ctx context.Context, args *installArgs) error {
+	in, err := a.installer()
+	if err != nil {
+		return err
+	}
+	fromDir := ""
+	if args.FromDir != nil {
+		fromDir = *args.FromDir
+		if fromDir == "" {
+			return fmt.Errorf("%w: --from-dir needs a folder", errUsage)
+		}
+	}
+	// An installed home keeps its source unless another is named.
+	recorded := ""
+	if m, err := manifest.Read(in.Home); err == nil {
+		recorded = m.Source
+	}
+	src, repo, err := source(ctx, fromDir, recorded)
+	if err != nil {
+		return err
+	}
+	in.Source, in.Repo = src, repo
+	if err := a.oldInstall(in, args.CopyFromCenturion, args.Fresh); err != nil {
+		return err
+	}
+	res, err := a.apply(ctx, in, args.Release)
+	if err != nil {
+		return err
+	}
+	a.pathHint(in.Home, args.ModifyPath)
+	if res.Before == "" {
+		a.linkHint(in.Home)
+	}
+	for _, n := range settingNotices(in.Home) {
+		a.say("%s", n)
+	}
+	return nil
+}
+
+func (a *app) update(ctx context.Context, args *updateArgs) error {
+	in, err := a.installer()
+	if err != nil {
+		return err
+	}
+	m, err := manifest.Read(in.Home)
+	if errors.Is(err, manifest.ErrNotInstalled) {
+		return fmt.Errorf("%w; run 'lgts install'", err)
+	}
+	if err != nil {
+		return err
+	}
+	if in.Source, in.Repo, err = source(ctx, "", m.Source); err != nil {
+		return err
+	}
+	if _, err := a.apply(ctx, in, args.Release); err != nil {
+		return err
+	}
+	a.pathHint(in.Home, false)
+	return nil
+}
+
+// apply installs the release. When the release has another lgts, it puts that
+// one in bin/ and replaces this process with it.
+func (a *app) apply(ctx context.Context, in *install.Installer, rel *string) (install.Result, error) {
+	if rel != nil {
+		if *rel == "" {
+			return install.Result{}, fmt.Errorf("%w: --release needs a name", errUsage)
+		}
+		in.Release = *rel
+	}
+	if d, ok := in.Source.(fetch.Dir); ok {
+		if _, err := os.Stat(d.Path); err != nil {
+			return install.Result{}, fmt.Errorf("the releases of this install come from %s, which cannot be read; name another folder with 'lgts install --from-dir DIR', or set %s=%s for the published ones", d.Path, repoEnv, defaultRepo)
+		}
+	}
+	in.Restarted = os.Getenv(noSelfUpdate) != ""
+	res, err := in.Install(ctx)
+	if errors.Is(err, install.ErrRestart) {
+		program := filepath.Join(in.Home, "bin", install.Program)
+		err = syscall.Exec(program, append([]string{program}, a.args...), append(os.Environ(), noSelfUpdate+"=1"))
+		return res, fmt.Errorf("run %s: %w", program, err)
+	}
+	if err != nil {
+		return res, err
+	}
+	switch res.Before {
+	case "":
+		a.say("installed release %s in %s", res.Release, in.Home)
+	case res.Release:
+		a.say("release %s was already installed; launchers and manifest written again", res.Release)
+	default:
+		a.say("moved from release %s to %s", res.Before, res.Release)
+	}
+	return res, nil
+}
+
+func (a *app) check(ctx context.Context, _ *noArgs) error {
+	in, err := a.installer()
+	if err != nil {
+		return err
+	}
+	// What check finds is its result, so it goes to stdout.
+	in.Log = func(format string, args ...any) { fmt.Fprintf(a.stdout, format+"\n", args...) }
+	m, err := manifest.Read(in.Home)
+	if err == nil {
+		if in.Source, in.Repo, err = source(ctx, "", m.Source); err != nil {
+			return err
+		}
+	}
+	report, err := in.Check(ctx)
+	if err != nil {
+		return err
+	}
+	if report.Release != "" {
+		for _, n := range settingNotices(in.Home) {
+			in.Log("%s", n)
+		}
+	}
+	for _, p := range report.Problems {
+		in.Log("broken: %s", p)
+	}
+	if n := len(report.Problems); n > 0 {
+		if report.Release == "" {
+			return errors.New("there is no sound install; run 'lgts install'")
+		}
+		return fmt.Errorf("the install is broken (%d found); 'lgts install' writes it again", n)
+	}
+	in.Log("the install is sound")
+	return nil
+}
+
+func (a *app) uninstall(ctx context.Context, _ *noArgs) error {
+	in, err := a.installer()
+	if err != nil {
+		return err
+	}
+	return in.Uninstall(ctx)
+}
+
+// source picks where releases come from: fromDir; else the repository
+// LEGATUS_REPO names; else the source recorded in manifest.json; else GitHub. Nothing about a token is stored.
+func source(ctx context.Context, fromDir, recorded string) (fetch.Source, string, error) {
+	if fromDir != "" {
+		d, err := filepath.Abs(fromDir)
+		if err != nil {
+			return nil, "", err
+		}
+		if st, err := os.Stat(d); err != nil || !st.IsDir() {
+			return nil, "", fmt.Errorf("no such directory: %s", fromDir)
+		}
+		return fetch.Dir{Path: d}, "", nil
+	}
+	repo := os.Getenv(repoEnv)
+	if repo != "" {
+		recorded = ""
+	}
+	if strings.HasPrefix(recorded, "dir:") {
+		src, err := fetch.Parse(recorded, "")
+		return src, "", err
+	}
+	if recorded != "" {
+		src, err := fetch.Parse(recorded, fetch.Token(ctx))
+		return src, strings.TrimPrefix(recorded, "github:"), err
+	}
+	if repo == "" {
+		repo = defaultRepo
+	}
+	return fetch.GitHub{Repo: repo, Token: fetch.Token(ctx)}, repo, nil
+}
+
+func hostPlatform() (string, error) {
+	arch := runtime.GOARCH
+	switch arch {
+	case "arm64":
+	case "amd64":
+		arch = "x86_64"
+	default:
+		return "", fmt.Errorf("unsupported architecture: %s", arch)
+	}
+	switch runtime.GOOS {
+	case "darwin", "linux":
+		return runtime.GOOS + "-" + arch, nil
+	}
+	return "", fmt.Errorf("unsupported operating system: %s", runtime.GOOS)
+}
+
+func (a *app) pathHint(dir string, modify bool) {
+	bin := filepath.Join(dir, "bin")
+	for _, p := range filepath.SplitList(os.Getenv("PATH")) {
+		if p == bin {
+			return
+		}
+	}
+	line := fmt.Sprintf("export PATH=\"%s:$PATH\"", bin)
+	if !modify {
+		a.say("add %s to your PATH, for example:\n%s", bin, line)
+		return
+	}
+	rc, err := startupFile()
+	if err != nil {
+		a.say("could not add %s to PATH: %v", bin, err)
+		return
+	}
+	if data, err := os.ReadFile(rc); err == nil && strings.Contains(string(data), line) {
+		return
+	}
+	f, err := os.OpenFile(rc, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
+	if err == nil {
+		_, err = fmt.Fprintf(f, "\n# Added by lgts\n%s\n", line)
+		err = errors.Join(err, f.Close())
+	}
+	if err != nil {
+		a.say("could not add %s to PATH in %s: %v", bin, rc, err)
+		return
+	}
+	a.say("added %s to PATH in %s; open a new shell", bin, rc)
+}
+
+func startupFile() (string, error) {
+	u, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	sh := os.Getenv("SHELL")
+	switch {
+	case strings.HasSuffix(sh, "/zsh"):
+		if z := os.Getenv("ZDOTDIR"); z != "" {
+			return filepath.Join(z, ".zshrc"), nil
+		}
+		return filepath.Join(u, ".zshrc"), nil
+	case strings.HasSuffix(sh, "/bash"):
+		return filepath.Join(u, ".bashrc"), nil
+	}
+	return filepath.Join(u, ".profile"), nil
+}
+
+// settingNotices names the tool settings in the environment that lead away
+// from the homes of the install in dir.
+func settingNotices(dir string) []string {
+	var out []string
+	for _, t := range home.Tools {
+		set, own := os.Getenv(t.Setting), filepath.Join(dir, t.Name)
+		if set == "" || filepath.Clean(set) == own {
+			continue
+		}
+		a, errA := os.Stat(set)
+		b, errB := os.Stat(own)
+		if errA == nil && errB == nil && os.SameFile(a, b) {
+			continue
+		}
+		out = append(out, fmt.Sprintf("%s is set to %s: %s uses that folder, not %s; remove the setting to use this install's",
+			t.Setting, set, t.Name, own))
+	}
+	return out
+}
+
+// linkHint offers a link from a tool's own path for whatever starts the tool
+// without its launcher. It makes none, and offers none where a path exists.
+func (a *app) linkHint(dir string) {
+	u, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	var lines []string
+	for _, t := range home.Tools {
+		own := filepath.Join(u, t.Default)
+		if _, err := os.Lstat(own); errors.Is(err, os.ErrNotExist) {
+			lines = append(lines, fmt.Sprintf("ln -s %q %q", filepath.Join(dir, t.Name), own))
+		}
+	}
+	if len(lines) > 0 {
+		a.say("the programs in %s set each tool's home. A copy of a tool started another way uses its own path;\n"+
+			"to point that here too, you may run:\n%s", filepath.Join(dir, "bin"), strings.Join(lines, "\n"))
+	}
+}

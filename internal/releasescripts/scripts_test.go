@@ -1,0 +1,538 @@
+// Package releasescripts_test tests the release scripts under release/ that
+// need no build. Nothing is built, downloaded or published: archives are
+// fake, gh and the build tools are stand-ins on PATH, and the repository is a
+// copy with a local origin.
+package releasescripts_test
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	fake "github.com/locusipse/legatus/internal/fakerelease"
+)
+
+var platforms = []string{"darwin-arm64", "linux-arm64", "linux-x86_64"}
+
+const gh = `#!/bin/sh
+printf '%s\n' "$*" >>"$FAKE_GH_LOG"
+case "$1 $2" in
+"auth status") exit 0 ;;
+"api repos/"*) exit 0 ;;
+"release view")
+	[ -n "${FAKE_GH_EXISTING:-}" ] || exit 1
+	case "$*" in *--json*) printf '%s\n' $FAKE_GH_EXISTING ;; esac
+	exit 0 ;;
+"release download")
+	while [ $# -gt 0 ]; do
+		case $1 in -p) name=$2; shift 2 ;; -D) dir=$2; shift 2 ;; *) shift ;; esac
+	done
+	if [ -f "${FAKE_GH_SAME_DIR:-/nonexistent}/$name" ]; then
+		cp "$FAKE_GH_SAME_DIR/$name" "$dir/$name"
+	else
+		printf 'different\n' >"$dir/$name"
+	fi
+	exit 0 ;;
+esac
+exit 0
+`
+
+type repo struct {
+	t                    *testing.T
+	root, dir, bin, dist string
+	env                  []string
+}
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func read(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func run(t *testing.T, dir string, env []string, name string, args ...string) (string, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir, cmd.Env = dir, env
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// newRepo copies release/ and install.sh into a repository with a pushed
+// commit.
+func newRepo(t *testing.T) *repo {
+	t.Helper()
+	root := t.TempDir()
+	r := &repo{t: t, root: root, dir: filepath.Join(root, "repo"), bin: filepath.Join(root, "bin"), dist: filepath.Join(root, "dist")}
+	r.env = []string{
+		"HOME=" + filepath.Join(root, "home"), "PATH=" + r.bin + ":/usr/bin:/bin", "TMPDIR=" + root,
+		"FAKE_GH_LOG=" + filepath.Join(root, "gh.log"), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+	}
+	for _, d := range []string{r.dir, r.bin, r.dist, filepath.Join(root, "home")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, pattern := range []string{"../../release/*", "../../release/toolchain/*", "../../install.sh"} {
+		files, err := filepath.Glob(pattern)
+		if err != nil || len(files) == 0 {
+			t.Fatal(pattern, err)
+		}
+		for _, f := range files {
+			if st, err := os.Stat(f); err != nil || st.IsDir() {
+				continue
+			}
+			write(t, filepath.Join(r.dir, strings.TrimPrefix(f, "../../")), read(t, f))
+		}
+	}
+	write(t, filepath.Join(r.bin, "gh"), gh)
+	origin := filepath.Join(root, "origin.git")
+	r.git(root, "init", "-q", "--bare", origin)
+	r.git(r.dir, "init", "-q", "-b", "main")
+	r.commit("copy")
+	r.git(r.dir, "remote", "add", "origin", origin)
+	r.git(r.dir, "push", "-q", "origin", "main")
+	return r
+}
+
+func (r *repo) git(dir string, args ...string) {
+	r.t.Helper()
+	args = append([]string{"-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)
+	if out, err := run(r.t, dir, r.env, "git", args...); err != nil {
+		r.t.Fatal(out, err)
+	}
+}
+
+func (r *repo) commit(message string) {
+	r.t.Helper()
+	r.git(r.dir, "add", "-A")
+	r.git(r.dir, "commit", "-q", "-m", message)
+}
+
+func (r *repo) script(name string, args ...string) string {
+	r.t.Helper()
+	out, err := r.try(name, args...)
+	if err != nil {
+		r.t.Fatal(name, args, err, out)
+	}
+	return out
+}
+
+func (r *repo) try(name string, args ...string) (string, error) {
+	r.t.Helper()
+	return run(r.t, r.root, r.env, "sh", append([]string{filepath.Join(r.dir, "release", name)}, args...)...)
+}
+
+func (r *repo) refuses(want, name string, args ...string) {
+	r.t.Helper()
+	out, err := r.try(name, args...)
+	if err == nil || !strings.Contains(out, want) {
+		r.t.Fatalf("%s: %v, want %q in\n%s", name, err, want, out)
+	}
+}
+
+var versions = map[string]string{"forma": "0.3.0", "planar": "0.2.0", "centurion": "0.4.0", "centurion-explorer": "0.4.0"}
+
+// archives fills dist with a fake release, with program as lgts for this
+// machine.
+func (r *repo) archives(program []byte) {
+	r.t.Helper()
+	comps := fake.Standard("1")
+	for _, p := range platforms {
+		for c, v := range versions {
+			write(r.t, filepath.Join(r.dist, c+"-"+v+"-"+p+".tar.gz"), string(fake.Archive(r.t, comps[c])))
+		}
+		body := "stand-in for " + p + "\n"
+		if p == host() && program != nil {
+			body = string(program)
+		}
+		write(r.t, filepath.Join(r.dist, "lgts-"+p), body)
+	}
+	write(r.t, filepath.Join(r.dist, "forma-explorer.version"), "0.2.0\n")
+}
+
+func host() string {
+	arch := runtime.GOARCH
+	if arch == "amd64" {
+		arch = "x86_64"
+	}
+	return runtime.GOOS + "-" + arch
+}
+
+func TestTheManifestListsEveryArchiveAndInstalls(t *testing.T) {
+	if !slices.Contains(platforms, host()) {
+		t.Skip("no release is built for " + host())
+	}
+	r := newRepo(t)
+	lgts := filepath.Join(r.root, "lgts")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	build := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags", "-X main.version=2027.1.0", "-o", lgts, "../../cmd/lgts")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatal(string(out), err)
+	}
+	r.archives([]byte(read(t, lgts)))
+	r.script("manifest.sh", "2027.1.0", r.dist)
+	manifest := read(t, filepath.Join(r.dist, "release.txt"))
+	for _, want := range []string{
+		"format 1\n", "release 2027.1.0\n", "forma-explorer 0.2.0\n",
+		"asset planar 0.2.0 linux-x86_64 locusipse/planar v0.2.0 planar-0.2.0-linux-x86_64.tar.gz ",
+		"asset centurion-explorer 0.4.0 darwin-arm64 locusipse/centurion-explorer v0.4.0 ",
+	} {
+		if !strings.Contains(manifest, want) {
+			t.Errorf("no %q in\n%s", want, manifest)
+		}
+	}
+	if n := strings.Count(manifest, "\nasset "); n != 12 {
+		t.Errorf("%d assets", n)
+	}
+	sums := read(t, filepath.Join(r.dist, "SHA256SUMS"))
+	for _, name := range []string{"release.txt", "install.sh", "lgts-darwin-arm64", "lgts-linux-arm64", "lgts-linux-x86_64"} {
+		if !strings.Contains(sums, "  "+name+"\n") {
+			t.Errorf("SHA256SUMS lacks %s", name)
+		}
+	}
+	// The folder is a complete release for install.sh.
+	if out, err := run(t, r.root, r.env, "sh", filepath.Join(r.dist, "install.sh"), "--from-dir", r.dist); err != nil {
+		t.Fatal(out, err)
+	}
+	if out, err := run(t, r.root, r.env, filepath.Join(r.root, "home", ".legatus", "bin", "lgts"), "check"); err != nil {
+		t.Fatal(out, err)
+	}
+}
+
+func TestTheManifestRefusesAnIncompleteRelease(t *testing.T) {
+	for want, spoil := range map[string]func(r *repo){
+		"no lgts-linux-x86_64": func(r *repo) { os.Remove(filepath.Join(r.dist, "lgts-linux-x86_64")) },
+		"not a component archive": func(r *repo) {
+			write(r.t, filepath.Join(r.dist, "other-1.0-linux-arm64.tar.gz"), "x")
+		},
+		"expected one planar archive":    func(r *repo) { os.Remove(filepath.Join(r.dist, "planar-0.2.0-linux-arm64.tar.gz")) },
+		"missing Forma Explorer version": func(r *repo) { os.Remove(filepath.Join(r.dist, "forma-explorer.version")) },
+	} {
+		t.Run(want, func(t *testing.T) {
+			r := newRepo(t)
+			r.archives(nil)
+			spoil(r)
+			r.refuses(want, "manifest.sh", "2027.1.0", r.dist)
+		})
+	}
+}
+
+func TestPublishing(t *testing.T) {
+	r := newRepo(t)
+	r.archives(nil)
+	r.script("manifest.sh", "2027.1.0", r.dist)
+
+	t.Run("a dry run changes nothing", func(t *testing.T) {
+		out := r.script("publish.sh", "2027.1.0", r.dist)
+		for _, want := range []string{
+			"dry run: nothing was changed",
+			"release create v0.2.0 -R locusipse/planar --verify-tag",
+			"release create v0.4.0 -R locusipse/centurion --verify-tag",
+			"release create v2027.1.0 -R locusipse/legatus --target",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("no %q in\n%s", want, out)
+			}
+		}
+		if n := strings.Count(out, "would run:"); n != 5 {
+			t.Errorf("%d commands", n)
+		}
+		log := read(t, filepath.Join(r.root, "gh.log"))
+		if strings.Contains(log, "release create") || strings.Contains(log, "release upload") {
+			t.Error(log)
+		}
+	})
+	t.Run("a different published file is never replaced", func(t *testing.T) {
+		r.env = append(r.env, "FAKE_GH_EXISTING=centurion-0.4.0-darwin-arm64.tar.gz")
+		r.refuses("already has a different centurion-0.4.0-darwin-arm64.tar.gz", "publish.sh", "2027.1.0", r.dist)
+	})
+	t.Run("only what is missing is uploaded", func(t *testing.T) {
+		r.env = append(r.env, "FAKE_GH_SAME_DIR="+r.dist)
+		out := r.script("publish.sh", "2027.1.0", r.dist)
+		var upload string
+		for _, line := range strings.Split(out, "\n") {
+			if strings.HasPrefix(line, "would run: gh release upload v0.4.0 -R locusipse/centurion ") {
+				upload = line
+			}
+		}
+		if !strings.Contains(upload, "linux-arm64") || strings.Contains(upload, "darwin-arm64") {
+			t.Error(out)
+		}
+	})
+	t.Run("an unpushed commit is refused", func(t *testing.T) {
+		write(t, filepath.Join(r.dir, "NOTE"), "x\n")
+		r.commit("local")
+		r.env = r.env[:len(r.env)-2]
+		r.refuses("is not pushed", "publish.sh", "2027.1.0", r.dist)
+	})
+}
+
+// entries are the names in a gzipped tar.
+func entries(t *testing.T, path string) []string {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for tr := tar.NewReader(gz); ; {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			slices.Sort(names)
+			return names
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, strings.TrimSuffix(h.Name, "/"))
+	}
+}
+
+func TestBuildForma(t *testing.T) {
+	r := newRepo(t)
+	src, viewer := filepath.Join(r.root, "forma"), filepath.Join(r.root, "viewer")
+	for _, d := range []string{"cmd", "internal/cli", "vendor", "schema"} {
+		if err := os.MkdirAll(filepath.Join(src, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(t, filepath.Join(src, "go.mod"), "")
+	write(t, filepath.Join(src, "go.sum"), "")
+	for _, n := range []string{"index.html", "prototype.js", "private.json"} {
+		write(t, filepath.Join(viewer, "dist", n), n)
+	}
+	write(t, filepath.Join(r.bin, "npm"), "#!/bin/sh\nexit 0\n")
+	write(t, filepath.Join(r.bin, "go"), `#!/bin/sh
+set -e
+test "$CGO_ENABLED" = 0
+test -s internal/cli/explorer_dist/index.html
+test ! -e internal/cli/explorer_dist/private.json
+while [ "$1" != -o ]; do shift; done
+echo "$GOOS-$GOARCH" > "$2"
+`)
+	r.script("build-forma.sh", append([]string{src, "v1.1", viewer, "v2.2", r.dist}, platforms...)...)
+	if got := read(t, filepath.Join(r.dist, "forma-explorer.version")); got != "2.2\n" {
+		t.Error(got)
+	}
+	for _, p := range platforms {
+		if got := entries(t, filepath.Join(r.dist, "forma-1.1-"+p+".tar.gz")); !slices.Equal(got, []string{"bin", "bin/forma"}) {
+			t.Error(got)
+		}
+	}
+}
+
+func TestBuildPlanar(t *testing.T) {
+	r := newRepo(t)
+	src := filepath.Join(r.root, "planar")
+	write(t, filepath.Join(src, "Makefile"), `.PHONY: dist
+dist:
+	mkdir -p dist
+	for f in planar-aarch64-macos planar-aarch64-linux-musl planar-x86_64-linux-musl; do echo $$f > dist/$$f; done
+	cd dist && shasum -a 256 planar-* > SHA256SUMS
+`)
+	r.script("build-planar.sh", append([]string{src, "v0.2.0", r.dist}, platforms...)...)
+	for _, p := range platforms {
+		if got := entries(t, filepath.Join(r.dist, "planar-0.2.0-"+p+".tar.gz")); !slices.Equal(got, []string{"bin", "bin/planar"}) {
+			t.Error(got)
+		}
+	}
+	write(t, filepath.Join(src, "Makefile"), ".PHONY: dist\ndist:\n\techo changed >> dist/planar-aarch64-macos\n")
+	r.refuses("does not match dist/SHA256SUMS", "build-planar.sh", src, "v0.2.0", r.dist, "darwin-arm64")
+}
+
+func TestBuildCenturion(t *testing.T) {
+	program := "#!/bin/sh\necho ok\n"
+	build := func(t *testing.T, files ...string) (*repo, string, error) {
+		r := newRepo(t)
+		installed := filepath.Join(r.root, "installed")
+		for _, f := range files {
+			write(t, filepath.Join(installed, f), program)
+		}
+		write(t, filepath.Join(r.bin, "cmake"), `#!/bin/sh
+while [ $# -gt 0 ]; do
+	case $1 in --prefix) prefix=$2; shift 2 ;; *) shift ;; esac
+done
+if [ -n "${prefix:-}" ]; then
+	mkdir -p "$prefix"
+	cp -R "`+installed+`/." "$prefix/"
+fi
+`)
+		write(t, filepath.Join(r.bin, "llvm-strip"), "#!/bin/sh\nexit 0\n")
+		write(t, filepath.Join(r.bin, "readelf"), "#!/bin/sh\nexit 0\n")
+		src := filepath.Join(r.root, "src")
+		if err := os.MkdirAll(src, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		out, err := r.try("build-centurion.sh", src, "0.2.0", "linux-arm64", r.dist)
+		return r, out, err
+	}
+	for _, missing := range []string{"centurion", "centuriond"} {
+		other := map[string]string{"centurion": "bin/centuriond", "centuriond": "bin/centurion"}[missing]
+		if _, out, err := build(t, other); err == nil || !strings.Contains(out, "did not install bin/"+missing) {
+			t.Error(out, err)
+		}
+	}
+	for share, want := range map[string][]string{
+		"share/centurion/plugin.json": {"bin", "bin/centurion", "bin/centuriond", "share", "share/centurion", "share/centurion/plugin.json"},
+		"":                            {"bin", "bin/centurion", "bin/centuriond"},
+	} {
+		files := []string{"bin/centurion", "bin/centuriond"}
+		if share != "" {
+			files = append(files, share)
+		}
+		r, out, err := build(t, files...)
+		if err != nil {
+			t.Fatal(out, err)
+		}
+		if got := entries(t, filepath.Join(r.dist, "centurion-0.2.0-linux-arm64.tar.gz")); !slices.Equal(got, want) {
+			t.Error(got)
+		}
+	}
+}
+
+func TestBuildExplorerAddsNoAppleDoubleFiles(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS tar adds them")
+	}
+	r := newRepo(t)
+	write(t, filepath.Join(r.bin, "npm"), "#!/bin/sh\n[ \"$1 $2\" = \"run build\" ] && mkdir -p dist && echo js >dist/server.js\nexit 0\n")
+	src := filepath.Join(r.root, "explorer")
+	for _, n := range []string{"package.json", "package-lock.json", "src/style.css"} {
+		write(t, filepath.Join(src, n), "{}\n")
+		if out, err := run(t, src, r.env, "xattr", "-w", "user.test", "1", n); err != nil {
+			t.Fatal(out, err)
+		}
+	}
+	// A Node.js download in the cache, pinned in this copy.
+	node := filepath.Join(r.root, "node-pkg")
+	write(t, filepath.Join(node, "node-v1.0.0-linux-arm64", "bin", "node"), "#!/bin/sh\n")
+	write(t, filepath.Join(node, "node-v1.0.0-linux-arm64", "LICENSE"), "license\n")
+	cache := filepath.Join(r.dir, "build", "cache", "node-v1.0.0-linux-arm64.tar.gz")
+	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, node, r.env, "tar", "-czf", cache, "node-v1.0.0-linux-arm64"); err != nil {
+		t.Fatal(out, err)
+	}
+	pins := filepath.Join(r.dir, "release", "versions.env")
+	write(t, pins, read(t, pins)+"NODE_VERSION=1.0.0\nNODE_SHA256_LINUX_ARM64="+fake.Sum([]byte(read(t, cache)))+"\n")
+	r.script("build-explorer.sh", src, "0.1.0", r.dist, "linux-arm64")
+	names := entries(t, filepath.Join(r.dist, "centurion-explorer-0.1.0-linux-arm64.tar.gz"))
+	for _, want := range []string{"bin/centurion-explorer", "app/dist/server.js", "node/bin/node"} {
+		if !slices.Contains(names, want) {
+			t.Errorf("no %s in %v", want, names)
+		}
+	}
+	for _, n := range names {
+		if strings.HasPrefix(filepath.Base(n), "._") {
+			t.Error(n)
+		}
+	}
+}
+
+func TestTheExplorerLauncher(t *testing.T) {
+	r := newRepo(t)
+	root := filepath.Join(r.root, "explorer")
+	launcher := filepath.Join(root, "bin", "centurion-explorer")
+	write(t, launcher, read(t, filepath.Join(r.dir, "release", "explorer-launcher.sh")))
+	write(t, filepath.Join(root, "node", "bin", "node"), "#!/bin/sh\nfor v in PORT EXPLORER_CENTURION_DATABASE EXPLORER_CENTURION_STORE EXPLORER_SOCKET EXPLORER_DAEMON_COMMAND EXPLORER_DAEMON_IDLE_EXIT; do eval \"echo $v=\\${$v}\"; done\n")
+	link := filepath.Join(r.root, "link")
+	if err := os.Symlink(launcher, link); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(r.root, "home of centurion")
+	for name, tc := range map[string]struct {
+		config string
+		env    []string
+		want   []string
+	}{
+		"defaults": {want: []string{"PORT=4317", "EXPLORER_CENTURION_DATABASE=" + home + "/data/centurion.db",
+			"EXPLORER_SOCKET=" + home + "/data/centurion.db.sock", "EXPLORER_CENTURION_STORE=" + home + "/data/centurion-store.db", "EXPLORER_DAEMON_COMMAND=" + home + "/bin/centuriond", "EXPLORER_DAEMON_IDLE_EXIT=5m"}},
+		"from config.toml": {config: "[daemon]\nidle_exit = \"9m\" # c\ndatabase = \"d/x.db\"\n[explorer]\nport = 5000 # c\n",
+			want: []string{"PORT=5000", "EXPLORER_CENTURION_DATABASE=" + home + "/d/x.db", "EXPLORER_CENTURION_STORE=" + home + "/d/x-store.db", "EXPLORER_DAEMON_IDLE_EXIT=9m"}},
+		"CENTURION_DATABASE and a store": {env: []string{"CENTURION_DATABASE=/env/y.db", "CENTURION_STORE=/env/s.db"},
+			want: []string{"EXPLORER_CENTURION_DATABASE=/env/y.db", "EXPLORER_CENTURION_STORE=/env/s.db"}},
+		"a preset store":       {env: []string{"EXPLORER_CENTURION_STORE=/mine-store.db"}, want: []string{"EXPLORER_CENTURION_STORE=/mine-store.db"}},
+		"an absolute database": {config: "[daemon]\ndatabase = \"/abs/x.db\"\n", want: []string{"EXPLORER_CENTURION_DATABASE=/abs/x.db"}},
+		"preset values": {config: "[explorer]\nport = 5000\n", env: []string{"PORT=6000", "EXPLORER_CENTURION_DATABASE=/mine.db", "EXPLORER_DAEMON_COMMAND=/mine"},
+			want: []string{"PORT=6000", "EXPLORER_SOCKET=/mine.db.sock", "EXPLORER_DAEMON_COMMAND=/mine"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			os.Remove(filepath.Join(home, "config.toml"))
+			if tc.config != "" {
+				write(t, filepath.Join(home, "config.toml"), tc.config)
+			}
+			env := append(append(slices.Clone(r.env), "CENTURION_HOME="+home), tc.env...)
+			out, err := run(t, r.root, env, link)
+			if err != nil {
+				t.Fatal(out, err)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(out, want+"\n") {
+					t.Errorf("no %q in\n%s", want, out)
+				}
+			}
+		})
+	}
+}
+
+func TestSourceReusesACheckoutWithVendorAttributes(t *testing.T) {
+	r := newRepo(t)
+	upstream := filepath.Join(r.root, "up", "o", "dep.git")
+	r.git(r.root, "init", "-q", "-b", "main", upstream)
+	// A vendored package whose own rules would show its files as modified.
+	write(t, filepath.Join(upstream, "vendor", "z", ".gitattributes"), "*.sln eol=crlf\n")
+	write(t, filepath.Join(upstream, "vendor", "z", "a.sln"), "one\r\ntwo\r\n")
+	// Committed as they are, as zstd's are; the clone has no such rule.
+	write(t, filepath.Join(upstream, ".git", "info", "attributes"), "vendor/** -text\n")
+	r.git(upstream, "add", "-A")
+	r.git(upstream, "commit", "-q", "-m", "one")
+	r.git(upstream, "tag", "v1.0.0")
+	r.env = append(r.env, "GIT_BASE="+filepath.Join(r.root, "up")+"/")
+	dest := filepath.Join(r.root, "src")
+	r.script("source.sh", "o/dep", "v1.0.0", dest)
+	if out := r.script("source.sh", "o/dep", "v1.0.0", dest); !strings.Contains(out, "reusing") {
+		t.Error(out)
+	}
+}
+
+func TestTheToolchainImageHasTheToolsCenturionConfiguresWith(t *testing.T) {
+	text := read(t, "../../release/toolchain/Dockerfile")
+	for _, want := range []string{"clang-format-${LLVM_MAJOR}", "clang-tidy-${LLVM_MAJOR}"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %s", want)
+		}
+	}
+}
