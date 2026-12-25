@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -34,6 +35,9 @@ func ioctl(fd, request uintptr, t *syscall.Termios) syscall.Errno {
 // AwaitEnter waits for the person to press Enter on the terminal fd, for the
 // end of its input, for a signal of stop or for ctx. It leaves nothing reading
 // the terminal, and puts its settings back. stopped says that a signal came.
+//
+// Ctrl-C and Ctrl-\ are read as keys, and count as Enter. As signals they would
+// reach every listener of this process, each in its own time.
 func AwaitEnter(ctx context.Context, fd uintptr, stop <-chan os.Signal) (stopped bool) {
 	var t syscall.Termios
 	if ioctl(fd, getTermios, &t) != 0 {
@@ -41,7 +45,7 @@ func AwaitEnter(ctx context.Context, fd uintptr, stop <-chan os.Signal) (stopped
 	}
 	defer SaveTerminal(fd)()
 	// A read returns after a tenth of a second with what there is.
-	t.Lflag &^= syscall.ICANON
+	t.Lflag &^= syscall.ICANON | syscall.ISIG
 	t.Cc[syscall.VMIN], t.Cc[syscall.VTIME] = 0, 1
 	if ioctl(fd, setTermios, &t) != 0 {
 		return false
@@ -61,7 +65,7 @@ func AwaitEnter(ctx context.Context, fd uintptr, stop <-chan os.Signal) (stopped
 		case errors.Is(err, syscall.EINTR):
 		case err != nil:
 			return false
-		case n == 1 && (b[0] == '\n' || b[0] == '\r' || b[0] == 4):
+		case n == 1 && strings.IndexByte("\n\r\x03\x04\x1c", b[0]) >= 0:
 			return false
 		case n == 0 && time.Since(start) < 50*time.Millisecond:
 			return false // the input ended: there was no wait
