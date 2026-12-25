@@ -215,19 +215,19 @@ type blob struct{ path, id string }
 
 func readRepository(ctx context.Context, folder, rel string) (*Repository, error) {
 	r := &Repository{Path: rel, Dir: filepath.Join(folder, filepath.FromSlash(rel)), Languages: []string{}}
-	if out, err := read(ctx, r.Dir, nil, "config", "--get", "remote.origin.url"); err == nil {
+	if out, err := tool.GitRead(ctx, r.Dir, nil, "config", "--get", "remote.origin.url"); err == nil {
 		r.Remote = strings.TrimSpace(string(out))
 	}
-	out, err := read(ctx, r.Dir, nil, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+	out, err := tool.GitRead(ctx, r.Dir, nil, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
 	if err != nil {
 		return r, nil // no commit
 	}
 	r.Revision = strings.TrimSpace(string(out))
-	if out, err = read(ctx, r.Dir, nil, "log", "-1", "--format=%cs", r.Revision); err != nil {
+	if out, err = tool.GitRead(ctx, r.Dir, nil, "log", "-1", "--format=%cs", r.Revision); err != nil {
 		return nil, err
 	}
 	r.Date = strings.TrimSpace(string(out))
-	tree, err := read(ctx, r.Dir, nil, "ls-tree", "-r", "-z", "--long", "--full-tree", r.Revision)
+	tree, err := tool.GitRead(ctx, r.Dir, nil, "ls-tree", "-r", "-z", "--long", "--full-tree", r.Revision)
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +285,7 @@ func (r *Repository) blobs(ctx context.Context, list []blob) error {
 	for _, b := range list {
 		in.WriteString(b.id + "\n")
 	}
-	out, err := read(ctx, r.Dir, []byte(in.String()), "cat-file", "--batch")
+	out, err := tool.GitRead(ctx, r.Dir, []byte(in.String()), "cat-file", "--batch")
 	if err != nil {
 		return err
 	}

@@ -16,5 +16,8 @@
 - `lgts .` opens the project of a repository, or makes projects of a folder's
   repositories: a model proposes them, you approve the plan and its estimate,
   and Forma makes and, if chosen, extracts them.
+- `lgts handoff <node>` hands a green cluster of a project's graph over to be
+  built: it plans the builds, runs Forma's build against stand-ins, estimates
+  and stops for you, then runs `forma build`.
 - Forma's launcher names the install's Centurion (`CENTURION`,
   `CENTURION_HOME`), so that `forma extract` finds it.

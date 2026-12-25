@@ -200,6 +200,72 @@ Among what is not read are `overrides` in `package.json`, Cargo's `[replace]`
 and a top-level `dependencies.name.path` key, and `build-system.requires` in
 `pyproject.toml`.
 
+## Handing a cluster over to be built
+
+```sh
+lgts handoff shelf                 # a node of the graph and all under it, by name or ID
+lgts handoff shelf shop            # in a project named, from anywhere
+lgts handoff shelf --max-cost 8    # the most the builds' model calls may cost in all
+```
+
+Forma builds; `lgts handoff` says whether the cluster is ready, plans the
+builds, tries them and asks you to begin.
+
+1. `forma green` decides. A cluster that is not green starts nothing and writes
+   nothing: what is missing is listed in Forma's words, with the command that
+   shows more, and the command exits 1. Green is a mechanical check; gaps that
+   only a judgment finds are not checked. With nothing left to build it says so
+   and starts no run.
+2. A run plans: the units by wave and repository, the branch, and, where one
+   `forma build` cannot hold the cluster (60 units, or a gate too long to
+   show), several builds in order, each that of a node, each going on from the
+   one before it. The largest node that fits is taken first, such as a system,
+   and single units only for what no larger node covers. No model is called.
+3. The dry run: each build is run with Forma's own build as `forma workflows`
+   writes it, on Centurion, in a temporary home and database. `lgts` stands in
+   for the `forma` program and for the model host, and no command of an eval
+   runs. It shows that the build starts, reaches every wave and ends on this
+   plan; it does not show that a model will succeed, or that a commit or an eval
+   will pass. It costs nothing, is given 10 minutes a build, and removes its
+   folder, also when the run is stopped. A dry run that fails stops the handoff
+   and says which part failed. Planning and the dry run are run once more when
+   the daemon dies during them.
+4. One approval shows the cluster, the units, the branch, the dry run's result,
+   the estimate and the limit. A long list of units is cut, and says so. Reject,
+   with a reason or without, and nothing changes.
+5. Approved, `forma build <project> --node <node> --max-cost <limit>` runs in
+   your terminal for each build, and asks you once more, with the commands it
+   runs as you, before it writes anything. Green and the graph are asked again
+   before each. The next build starts only when every unit of the one before it
+   was built; turning Forma's approval down, leaving its screen, a stop or a
+   failed unit ends the handoff there. Outside a terminal the commands are
+   printed; run them in order. Nothing is merged or pushed.
+
+`lgts handoff` again goes on with an approved plan that is not all built, without
+a second approval of `lgts`: it says what is built already and what may be spent
+again, and Forma asks as before. A graph that changed since, or a `--max-cost`
+above both the limit approved for the builds left and the `--max-cost` approved
+before, is planned and approved again; one between the two is not used, and
+`lgts` says so. Two at once on one cluster join one run, and `forma build` joins
+a build that is active. The approved plan is in `work/handoff/` of the Legatus home.
+
+The estimate is one model turn of the builder for each unit and, where evals need
+a judge, one of the judge: the fewest a unit takes. Each is counted with the unit's
+spec, the names of the repository's files and up to 60 KB of the files where the
+unit goes, at the prices `lgts .` assumes. A builder is given files only when it
+asks for them, in another turn. Nothing is fetched for it: a file of
+a partial clone that is not on the machine is not counted. The limit is separate and is what is
+enforced: 10 USD for each build, or with `--max-cost` that much in all, shared by
+the estimates, at most 50 for a build. It is the limit of one run of each build,
+which `forma build` enforces. A build that ends early and is run again has its
+limit again, on top of what was spent: Forma has no command that says what was.
+When some of the builds are done, `--max-cost` is shared by those left. Planning
+a cluster of many units asks Forma once for each, several times over, and Forma
+writes its cache, `.forma/view.sqlite`, in the project folder.
+
+Forma's build needs what `forma build` needs: Forma's workflow folder listed in
+Centurion's `config.toml`; it prints the lines when it is not.
+
 ## Cost
 
 A model turn costs at most 1 US dollar and lasts at most 5 minutes. A broken

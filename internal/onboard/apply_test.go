@@ -97,7 +97,7 @@ func fakeForma(args []string) error {
 		}
 		ctx := context.Background()
 		for _, a := range [][]string{{"init", "--quiet"}, {"commit", "--quiet", "--allow-empty", "-m", "Create project " + p.Name}} {
-			if _, err := read(ctx, p.Folder, nil, a...); err != nil {
+			if _, err := tool.GitRead(ctx, p.Folder, nil, a...); err != nil {
 				return err
 			}
 		}

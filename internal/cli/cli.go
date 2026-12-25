@@ -16,11 +16,13 @@ import (
 	etcli "github.com/locusipse/etcli-go"
 
 	"github.com/locusipse/legatus/internal/fetch"
+	"github.com/locusipse/legatus/internal/handoff"
 	"github.com/locusipse/legatus/internal/home"
 	"github.com/locusipse/legatus/internal/install"
 	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/route"
 	"github.com/locusipse/legatus/internal/run"
+	"github.com/locusipse/legatus/internal/standin"
 )
 
 // Exit codes. A command passed to a tool exits with the tool's own.
@@ -115,6 +117,19 @@ func (a *app) tree() etcli.Cmd {
 				Run:         etcli.Handle(a.catchUp),
 			},
 			{
+				Name: "handoff", Desc: "Hand a green cluster of a project's graph over to be built",
+				LongDesc: "lgts handoff <node> hands the node, and all under it, of a project's graph over to be\n" +
+					"built. It goes on only when forma says the cluster is green. It plans the builds, runs\n" +
+					"them against stand-ins, estimates them and stops for you to begin; then forma build\n" +
+					"runs in this terminal and asks you once more. Nothing is merged or pushed.",
+				Flags: []etcli.Flag{{Long: "--max-cost", ValueName: "USD", Desc: "The most the builds' model calls may cost in all (default 10 for each build, at most 50 for one)"}},
+				Positionals: []etcli.Positional{
+					{Name: "node", Optional: true, Desc: "A node or cluster of the graph, by name or ID"},
+					{Name: "project", Optional: true, Desc: "Its name or ID (default: that of the current directory)"},
+				},
+				Run: etcli.Handle(a.handoff),
+			},
+			{
 				Name: "follow", Desc: "Show work that was started, by its run ID",
 				Flags:       []etcli.Flag{{Long: "--stop", Kind: etcli.Bool, Default: false, Desc: "Stop the work instead of showing it"}},
 				Positionals: []etcli.Positional{{Name: "run", Desc: "The run ID"}},
@@ -149,10 +164,32 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version s
 	// list them.
 	if len(args) == 2 && args[0] == "step" {
 		var err error
-		if strings.HasPrefix(args[1], "onboard-") {
+		switch {
+		case strings.HasPrefix(args[1], "onboard-"):
 			err = a.onboardStep(ctx, args[1])
-		} else {
+		case args[1] == handoff.Worker:
+			err = handoff.DryWorker(ctx, os.Stdin, a.stdout)
+		case strings.HasPrefix(args[1], "handoff-"):
+			err = a.handoffStep(ctx, args[1])
+		default:
 			err = a.step(ctx, args[1], os.Stdin)
+		}
+		if err != nil {
+			a.say("error: %v", err)
+			return ExitFailed
+		}
+		return ExitOK
+	}
+	// The stand-ins of a dry run.
+	if len(args) >= 2 && args[0] == "stand-in" {
+		var err error
+		switch {
+		case args[1] == "claude":
+			err = standin.Builder(args[2:], os.Stdin, a.stdout)
+		case args[1] == "forma" && len(args) > 2:
+			err = standin.Step(args[2], args[3:], a.stdout)
+		default:
+			err = fmt.Errorf("there is no stand-in %q", args[1])
 		}
 		if err != nil {
 			a.say("error: %v", err)

@@ -9,11 +9,8 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/locusipse/legatus/internal/onboard"
 	"github.com/locusipse/legatus/internal/route"
@@ -269,24 +266,14 @@ func (a *app) extract(ctx context.Context, t onboard.Tools, folder string, asked
 		}
 		return nil
 	}
-	// An interrupt is forma's to handle; after one, no other is started.
-	interrupted := make(chan os.Signal, 1)
-	signal.Notify(interrupted, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	defer signal.Stop(interrupted)
+	forma, release := a.interrupts(t.Forma)
+	defer release()
 	failed, err := t.Extract(ctx, folder, func(args []string) (int, error) {
-		select {
-		case <-interrupted:
-			return 0, errors.New("it was stopped; 'lgts .' goes on with what is left")
-		default:
+		code, err := forma(args)
+		if errors.Is(err, errStopped) {
+			err = fmt.Errorf("%w; 'lgts .' goes on with what is left", err)
 		}
-		cmd := exec.Command(t.Forma, args...)
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, a.stdout, a.stderr
-		err := cmd.Run()
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() >= 0 {
-			return exit.ExitCode(), nil
-		}
-		return 0, err
+		return code, err
 	}, a.say)
 	if errors.Is(err, onboard.ErrExtracting) {
 		// The other one joined the same run, or goes on with what it chose.

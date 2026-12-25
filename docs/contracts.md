@@ -96,6 +96,33 @@ The repositories themselves are only read, with git, at `HEAD`: `config --get`,
 `rev-parse`, `log`, `ls-tree` and `cat-file`, with no hook, filter or
 `fsmonitor` and with `GIT_NO_LAZY_FETCH`.
 
+### Handing a cluster over
+
+Used by `lgts handoff` ([internal/handoff](../internal/handoff)).
+
+| Relied on | Used for |
+|---|---|
+| `forma green --json <folder> <node>`: `green`, `graph`, `node` (`id`, `name`, `kind`) and `missing` (`errors`, `gaps`, `records`, `specs`); exit 1 with the answer when not green; `-h` succeeds | whether anything may start; asked again before each build |
+| `forma build-step plan <project> --node <node>` writes nothing and answers `graph`, `branch`, `repositories` (`name`, `path`, `base`, `from`, `left`), `waves` of units (`unit`, `id`, `repository`, `path`, `waits`, `evals[].method`) and `built`, or `refused` and `why`; `too-large` when the gate cannot show the node, `node` when it has nothing to build | the plan, its builds, and what a build left unbuilt |
+| `forma build-step unit <project> --unit U --graph H`: `spec` | the estimate |
+| `forma query <folder> node <node>`: `children`. It writes forma's cache, `.forma/view.sqlite`, in the project folder | cutting a cluster one build cannot hold, by the nodes that group its units. Asked before the approval, and only for such a cluster |
+| `forma build <project> --node N --max-cost USD` asks for its own approval, keeps the limit (0.05 to 50), joins an active build, builds only what is not built, goes on from an unmerged build branch, takes at most 60 units, and exits 0 when done or left | the builds |
+| `forma workflows --json` writes the workflow folder into `FORMA_HOME` and answers `path` and `workflows[].name`, `forma/build` and `forma/build-*` among them; the bundle `build` grants `process.exec` the `forma` program alone, and its files name that program as one quoted string | the dry run |
+| The build runs `forma build-step` steps only, with the answers of [internal/standin](../internal/standin) accepted, and its turns are `claude` turns of the builder or the judge | the dry run |
+| `centurion --daemon never --database D delivery start <name> --input J --key K --local --wait --json` runs in its own process up to a gate or the end, with a budget for a build; `gate approve <run> --local`; `workflow install` | the dry run |
+| `git ls-tree -r -l` in a repository at the plan's `base`, with nothing fetched | the sizes of files, for the estimate; a file of a partial clone that is not on the machine is not counted |
+
+What Forma lacks, and what `lgts` does:
+
+| Missing in Forma | What `lgts` does |
+|---|---|
+| A dry run of a build (`forma build --dry-run`) | rewrites the program path in a copy of the folder, and stands in for the steps and the model. A new step of a build makes the dry run fail until `lgts` knows it |
+| The builds a cluster needs when one cannot hold it | cuts it by the nodes under it and the units' `waits`, and asks `build-step plan` for each; the 60-unit limit is written into `lgts` |
+| A list of the green clusters | says how to name a node |
+| What a build would cost | its own estimate |
+| Whether a build that exited 0 built everything | asks `build-step plan` again |
+| What the builds of a plan have spent | holds the limit for each run of a build, says so at the approval and when it goes on, and asks for a new approval for a higher one |
+
 ## Planar
 
 | Relied on | Used by | Status |

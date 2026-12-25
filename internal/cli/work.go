@@ -15,6 +15,10 @@ var views = map[string]run.View{
 		"read": "reading the repositories", "propose-": "a model is grouping them into projects",
 		"check-": "checking the proposal", "select-": "reading your choice", "apply": "making the projects",
 	}))},
+	handoffWork: {Step: stepWords(map[string]string{
+		"plan": "asking forma what a build would do", "dry-": "running the build against stand-ins",
+		"approve": "keeping what you approved",
+	})},
 	repairWork: {Step: stepWords(map[string]string{
 		"read": "reading the projects", "propose-": "a model is proposing what replaces it",
 		"check-": "checking the proposal", "apply-": "changing the link",
