@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `lgts` alone on a terminal opens a screen of the projects, the work under
+  way, the services and the install. It opens Forma's and Planar's screens and
+  a run's, and starts `lgts repair` and `lgts catch-up`.
 - `lgts`: passes commands to Forma, Planar and Centurion; installs, updates,
   checks and uninstalls them; lists and stops their local services.
 - Copies the data and settings of an install under `~/.centurion`.
@@ -19,5 +22,10 @@
 - `lgts handoff <node>` hands a green cluster of a project's graph over to be
   built: it plans the builds, runs Forma's build against stand-ins, estimates
   and stops for you, then runs `forma build`.
+- A run's steps have an empty home, as Centurion now gives each run. The command
+  passes them the homes of Forma and Planar and what git says of who commits
+  ([what a step is given](docs/running.md#what-a-step-is-given)), and no home,
+  configuration or credential of yours. With no git identity, a repair, a
+  catch-up and `lgts .` start nothing.
 - Forma's launcher names the install's Centurion (`CENTURION`,
   `CENTURION_HOME`), so that `forma extract` finds it.

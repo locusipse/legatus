@@ -154,6 +154,13 @@ func (w *world) made() {
 	if !slices.Equal(names, want) {
 		w.t.Fatal(names)
 	}
+	// A new project is a repository of the person's: their name, and the
+	// branch they name new ones.
+	for name, p := range all {
+		if who := w.run(p.Folder, "git", "log", "--format=%an <%ae> %cn %D", "-1"); !strings.HasPrefix(who, "t <t@example.invalid> t HEAD -> main") {
+			w.t.Fatal(name, who)
+		}
+	}
 	// The requirement a file states is kept, committed, in the requiring one.
 	shop := all["shop"].Folder
 	if log := w.run(shop, "git", "log", "--format=%s"); strings.Count(log, "Record that this project requires billing") != 1 {

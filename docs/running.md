@@ -3,6 +3,42 @@
 Some `lgts` commands do their work as a run on Centurion. This page says what
 they share; [internal/run](../internal/run) does it.
 
+## The screen
+
+`lgts` with no arguments, with standard input and output on a terminal (and
+`TERM` not `dumb`), opens the screen. Elsewhere it prints help. With no
+install it says how to install, and exits 1.
+
+| Section (`Tab`) | Shows | Keys on a line |
+|---|---|---|
+| Projects | Forma's projects, with their folder and repositories; that of the current directory first, marked `here` | `o` opens it in Forma; `p` runs `lgts repair`, `u` runs `lgts catch-up`, each after a `y` |
+| Work | The unfinished runs of Legatus's and Forma's workflows, those that wait for you first | `o` runs `lgts follow <run>` |
+| Services | What `lgts ps` lists | |
+| Install | The release and component versions the install recorded. No network is asked | |
+
+`m` opens Planar's map of projects (`planar map`). `Enter` moves to the detail
+of a line, `r` reads again, `?` lists the keys and `q` leaves. `lgts handoff`
+and `lgts .` need more than a key: a project's detail and an empty section name
+the command to type.
+
+Each section is read when it is shown, and waits at most five seconds for a
+tool; one that fails is one line of its section. Forma's list takes longer the
+more projects there are. Projects waits three seconds for it; at the opening,
+only `q` works until then. After that one line says it is still reading,
+above the list it showed before if there is one, whose projects are then marked
+`old`; `r` shows the answer once it is there. Forma has a minute. Another program gets the terminal until it ends.
+After a command of `lgts`, or a failure, what it wrote stays until you press
+`Enter` (or `Ctrl-C`).
+
+Opening, looking and leaving start no daemon and make no file
+([what the tools asked do themselves](contracts.md#the-screen)). With no daemon
+running, `centurion` reads the runs, and only those this home recorded can be
+named: the others are one line, and `s` on it starts the daemon after a `y`. A
+started daemon goes on with work that was cut short, which may call models.
+With a daemon, a run whose bundle it no longer lists, such as a retired one, is
+named from this home's records, and counted in one line when they do not have
+it.
+
 ## Before anything starts
 
 Each of these stops the command with one sentence saying what to do, and
@@ -16,6 +52,37 @@ changes nothing:
 | 5 | Centurion does not list the work, lists it with a problem, or cannot list its workflows, as with a mistake in its `config.toml` |
 | 6 | Centurion's daemon does not start or answer |
 | 7 | An agent host (`claude` or `codex`) is not found |
+
+A repair, a catch-up and `lgts .` also commit. With no identity for git to
+commit with, they exit 1 before the run starts and before any model is paid
+for. `lgts handoff` is refused by Forma's plan in the same case.
+
+## What a step is given
+
+Centurion gives each run an empty home, so a step reads nothing of yours by
+itself: no `~/.gitconfig`, SSH key, credential helper or login. The command you
+type reads what the steps need and puts it in the run's input:
+
+- `PATH`, `TMPDIR` and `LEGATUS_HOME`.
+- `FORMA_HOME` and `PLANAR_HOME`, as absolute paths: what you set, else the
+  homes of the install, else `~/.forma` and `~/.planar`.
+- `LGTS_GIT`: the author and committer that `git var` gives outside every
+  repository and in each folder the run works in, the path of your global
+  ignore file (`core.excludesFile`, else `~/.config/git/ignore`) and
+  `init.defaultBranch`. It also holds `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`,
+  `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL` when you set them; a step's
+  git takes them over a repository's own settings, as yours does.
+- For `lgts .`, `FORMA_PLANAR` when you set it.
+
+A step writes `LGTS_GIT` to a temporary file and names it as git's global
+configuration, so a repository's own settings still win over it. Your other
+global git settings are not read by a step, among them `safe.directory`,
+`url.<base>.insteadOf`, `core.autocrlf`, `core.attributesFile`,
+`init.templateDir` and filters such as Git LFS's: set one that a project folder
+or repository needs in its own configuration. A new project has the identity and
+ignore file found outside every repository; a conditional include for Forma's
+home does not reach it. A `git` on `PATH` that needs your home to run, such as
+a version manager's shim, does not work in a step.
 
 ## Starting
 

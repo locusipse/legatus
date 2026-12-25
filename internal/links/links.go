@@ -49,22 +49,37 @@ func (t Tools) ask(ctx context.Context, into any, args ...string) error {
 
 // Project is a project of this machine.
 type Project struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Folder string `json:"folder"`
+	ID           string       `json:"id"`
+	Name         string       `json:"name"`
+	Folder       string       `json:"folder"`
+	Repositories []Repository `json:"repositories,omitempty"`
+}
+
+// Repository is one repository of a project; Path is "" when it is not on
+// this machine.
+type Repository struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
 }
 
 // Projects lists the projects forma has. One that cannot be read is left out.
 func (t Tools) Projects(ctx context.Context) ([]Project, error) {
-	out, err := run(ctx, nil, t.Forma, "project", "list", "--json")
-	var list []Project
-	if json.Unmarshal(out, &list) != nil {
-		if err == nil {
-			err = errors.New("unrecognized answer")
+	list, _, err := t.ListProjects(ctx)
+	return list, err
+}
+
+// ListProjects is Projects, and says as partial what forma said when it left
+// one out.
+func (t Tools) ListProjects(ctx context.Context) (list []Project, partial, err error) {
+	out, said := run(ctx, nil, t.Forma, "project", "list", "--json")
+	// No project is [], so null is no list.
+	if err := json.Unmarshal(out, &list); err != nil || list == nil {
+		if said == nil {
+			said = errors.New("unrecognized answer")
 		}
-		return nil, fmt.Errorf("forma project list: %w", err)
+		return nil, nil, fmt.Errorf("forma project list: %w", said)
 	}
-	return list, nil
+	return list, said, nil
 }
 
 // Link is one link of a project, as `forma link list --json` gives it.

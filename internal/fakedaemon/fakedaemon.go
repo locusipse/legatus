@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 )
 
 // Gate is a pending gate.
@@ -41,6 +42,7 @@ type run struct {
 	input, result, failure     json.RawMessage
 	events                     []event
 	gates                      []*gate
+	created                    time.Time
 }
 
 type event struct {
@@ -79,7 +81,9 @@ type Daemon struct {
 	answered   []Answer
 	holds      int
 	// Without names operations the welcome leaves out.
-	without []string
+	without   []string
+	retired   []string
+	undefined bool
 	// loseReplies drops the connection instead of answering this many answers.
 	loseReplies int
 	// OnStart runs after a new run is made, OnAnswer after a gate accepts an
@@ -151,6 +155,16 @@ func (d *Daemon) LoseReplies(n int) { d.mu.Lock(); d.loseReplies = n; d.mu.Unloc
 // Without leaves operations out of the welcome.
 func (d *Daemon) Without(ops ...string) { d.mu.Lock(); d.without = ops; d.mu.Unlock() }
 
+// Retire leaves a bundle out of bundle.list, as retiring its versions does.
+func (d *Daemon) Retire(bundle string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.retired = append(d.retired, bundle)
+}
+
+// Undefined makes bundle.list name no definition, as an older daemon does.
+func (d *Daemon) Undefined() { d.mu.Lock(); d.undefined = true; d.mu.Unlock() }
+
 // Calls returns how often op was asked for.
 func (d *Daemon) Calls(op string) int { d.mu.Lock(); defer d.mu.Unlock(); return d.calls[op] }
 
@@ -180,6 +194,15 @@ func (d *Daemon) Input(id string) string {
 	return string(d.runs[id].input)
 }
 
+// Make makes a run of a bundle with an input, started at created; a child of
+// parent when that is not "".
+func (d *Daemon) Make(id, parent, bundle, input string, created time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.add(id, parent, bundle, json.RawMessage(input))
+	d.runs[id].created = created
+}
+
 // Add makes a run, a child of parent when that is not "".
 func (d *Daemon) Add(id, parent string) {
 	d.mu.Lock()
@@ -191,7 +214,7 @@ func (d *Daemon) Add(id, parent string) {
 }
 
 func (d *Daemon) add(id, parent, bundle string, input json.RawMessage) {
-	d.runs[id] = &run{id: id, parent: parent, bundle: bundle, status: "running", input: input}
+	d.runs[id] = &run{id: id, parent: parent, bundle: bundle, status: "running", input: input, created: time.Now()}
 	d.order = append(d.order, id)
 }
 
@@ -300,7 +323,7 @@ func (d *Daemon) accept(l net.Listener) {
 	}
 }
 
-var ops = []string{"run.start_bundle", "run.follow", "run.cancel", "daemon.hold", "centurion.run.get", "centurion.gate.answer"}
+var ops = []string{"run.start_bundle", "run.follow", "run.cancel", "run.list", "bundle.list", "daemon.hold", "centurion.run.get", "centurion.gate.answer"}
 
 func (d *Daemon) serve(c *client) {
 	defer c.c.Close()
@@ -339,6 +362,9 @@ func (d *Daemon) serve(c *client) {
 				Answer   string          `json:"answer"`
 				Decision string          `json:"decision"`
 				Reason   string          `json:"reason"`
+				Status   string          `json:"status"`
+				Limit    int             `json:"limit"`
+				Cursor   string          `json:"after"`
 			}
 		}
 		if receive(c.c, &req) != nil {
@@ -378,6 +404,14 @@ func (d *Daemon) serve(c *client) {
 			} else {
 				refuse("not_found", "")
 			}
+		case "bundle.list":
+			reply(d.bundles())
+		case "run.list":
+			if a.Status != "live" {
+				refuse("invalid", "status")
+				break
+			}
+			reply(d.list(a.Cursor, a.Limit))
 		case "run.follow":
 			r := d.runs[a.Run]
 			if r == nil {
@@ -461,4 +495,48 @@ func (d *Daemon) view(r *run) map[string]any {
 	return map[string]any{"format": "centurion.run.v1", "run_id": r.id, "status": r.status, "ended": ended(r.status),
 		"last_event_sequence": len(r.events), "step": nil, "turns": []any{}, "result": r.result, "error": r.failure,
 		"runs": runs, "gates": gates}
+}
+
+// bundles is what bundle.list answers: a bundle for each that a run was made
+// of, its definition "def-" and its name.
+func (d *Daemon) bundles() map[string]any {
+	out, seen := []map[string]any{}, map[string]bool{}
+	for _, id := range d.order {
+		if name := d.runs[id].bundle; !seen[name] && !slices.Contains(d.retired, name) {
+			seen[name] = true
+			b := map[string]any{"name": name, "version": 1}
+			if !d.undefined {
+				b["definition_id"] = "def-" + name
+			}
+			out = append(out, b)
+		}
+	}
+	return map[string]any{"bundles": out}
+}
+
+// list is what run.list answers for the runs that have not ended, those after
+// the run after, at most limit of them.
+func (d *Daemon) list(after string, limit int) map[string]any {
+	live := []string{}
+	for _, id := range d.order {
+		if !ended(d.runs[id].status) {
+			live = append(live, id)
+		}
+	}
+	live = live[slices.Index(live, after)+1:]
+	var next any
+	if limit > 0 && len(live) > limit {
+		live = live[:limit]
+		next = live[limit-1]
+	}
+	runs := []map[string]any{}
+	for _, id := range live {
+		r, root := d.runs[id], id
+		for d.runs[root].parent != "" {
+			root = d.runs[root].parent
+		}
+		runs = append(runs, map[string]any{"id": id, "definition_id": "def-" + r.bundle, "root_run_id": root,
+			"status": r.status, "input": r.input, "created_at": r.created.UTC().Format(time.RFC3339Nano)})
+	}
+	return map[string]any{"runs": runs, "next": next}
 }

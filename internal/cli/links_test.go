@@ -57,6 +57,7 @@ func newLinked(t *testing.T) *linked {
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
 	l := &linked{t: t, root: root}
+	l.write(".gitconfig", "[user]\n\tname = t\n\temail = t@example.invalid\n", 0o600)
 	for _, d := range []string{"c/data", "app/graph", "shop"} {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
 			t.Fatal(err)
@@ -155,8 +156,44 @@ func TestRepairOnATerminal(t *testing.T) {
 		t.Error(term.Text())
 	}
 	in := l.input("run-1")
-	if len(in.Projects) != 1 || in.Projects[0] != "PRJ-app" || in.MaxCost != 1.5 || in.Env["LEGATUS_HOME"] != l.root+"/l" || in.Env["HOME"] != l.root {
+	if len(in.Projects) != 1 || in.Projects[0] != "PRJ-app" || in.MaxCost != 1.5 || in.Env["LEGATUS_HOME"] != l.root+"/l" {
 		t.Errorf("%+v", in)
+	}
+	// A step has an empty home: it is told where the tools keep their data and
+	// who commits, and is given nothing else of the person's.
+	if in.Env["FORMA_HOME"] != l.root+"/.forma" || in.Env["PLANAR_HOME"] != l.root+"/.planar" ||
+		!strings.Contains(in.Env["LGTS_GIT"], `"author_email":"t@example.invalid"`) {
+		t.Errorf("%+v", in.Env)
+	}
+	for _, name := range []string{"HOME", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"} {
+		if _, ok := in.Env[name]; ok {
+			t.Error("a step is given", name)
+		}
+	}
+}
+
+// With no identity to commit with, nothing is started and no model is paid for.
+func TestNoIdentityStartsNothing(t *testing.T) {
+	l := newLinked(t)
+	if err := os.Remove(l.root + "/.gitconfig"); err != nil {
+		t.Fatal(err)
+	}
+	l.link("latest", "broken", 0)
+	cmd := l.command("repair")
+	cmd.Env = append(cmd.Env, "GIT_CONFIG_NOSYSTEM=1")
+	out, err := cmd.CombinedOutput()
+	if exit(err) != ExitFailed || !strings.Contains(string(out), "no identity to commit with") {
+		t.Error(err, string(out))
+	}
+	l.link("pinned", "current", 1)
+	cmd = l.command("catch-up")
+	cmd.Env = append(cmd.Env, "GIT_CONFIG_NOSYSTEM=1")
+	out, err = cmd.CombinedOutput()
+	if exit(err) != ExitFailed || !strings.Contains(string(out), "no identity to commit with") {
+		t.Error(err, string(out))
+	}
+	if n := len(l.d.Runs()); n != 0 {
+		t.Error(n, "runs")
 	}
 }
 

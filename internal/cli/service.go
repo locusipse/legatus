@@ -25,19 +25,28 @@ func (a *app) services() (service.Set, error) {
 	if err != nil {
 		return service.Set{}, err
 	}
+	for _, n := range settingNotices(dir) {
+		a.say("%s", n)
+	}
+	set := serviceSet(dir)
+	if set.Viewers == "" {
+		a.say("%s is too long a path for a socket, so viewers cannot be listed or stopped", filepath.Join(dir, "run"))
+	}
+	return set, nil
+}
+
+// serviceSet is where the services of the install in dir are. It has no
+// Viewers when their folder's path is too long for a socket.
+func serviceSet(dir string) service.Set {
 	set := service.Set{
 		Centurion: filepath.Join(dir, "centurion"),
 		CLI:       filepath.Join(dir, "current", "centurion", "bin", "centurion"),
 		Viewers:   filepath.Join(dir, "run"),
 	}
-	for _, n := range settingNotices(dir) {
-		a.say("%s", n)
-	}
 	if !service.SocketsFit(set.Viewers) {
-		a.say("%s is too long a path for a socket, so viewers cannot be listed or stopped", set.Viewers)
 		set.Viewers = ""
 	}
-	return set, nil
+	return set
 }
 
 // unseen says what ps and stop cannot find.

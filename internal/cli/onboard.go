@@ -112,7 +112,6 @@ func (a *app) here(ctx context.Context, args *onboardArgs) error {
 	req := run.Request{
 		Workflow: onboardWork,
 		Work:     "onboard:" + folder,
-		Input:    map[string]any{"folder": folder, "max_cost_usd": limit, "env": environment(t.Home, onboardEnv)},
 		Needs:    needOnboard,
 		Hosts:    []string{"claude"},
 		Limit: fmt.Sprintf("at most %d model turns to propose projects, each at most $%.2f, and $%.2f in all with the extractions you choose (--max-cost sets it)",
@@ -120,6 +119,20 @@ func (a *app) here(ctx context.Context, args *onboardArgs) error {
 		Covers: []string{folder},
 	}
 	if fresh, _ := facts.New(); len(fresh) > 0 {
+		// A new project is a new repository that is committed in.
+		if err := tool.CanCommit(ctx, "/"); err != nil {
+			return err
+		}
+		// A repository may join any project there is.
+		var folders []string
+		for _, p := range facts.Projects {
+			folders = append(folders, p.Folder)
+		}
+		env, err := environment(ctx, t.Home, onboardEnv, folders...)
+		if err != nil {
+			return err
+		}
+		req.Input = map[string]any{"folder": folder, "max_cost_usd": limit, "env": env}
 		if err := c.Start(ctx, req); err != nil {
 			return err
 		}
@@ -259,7 +272,7 @@ func (a *app) extract(ctx context.Context, t onboard.Tools, folder string, asked
 		total += e.USD
 	}
 	fmt.Fprintf(a.stdout, "Still to be extracted: %d, at most %.2f USD in all (--max-cost lowers it).\n", len(pending), total)
-	if !onTerminal(a) {
+	if !onTerminal(a.stdout) {
 		fmt.Fprintln(a.stdout, "To extract what was chosen, run each of these in a terminal:")
 		for _, e := range pending {
 			fmt.Fprintln(a.stdout, "  lgts forma "+strings.Join(e.Command(), " "))
@@ -284,10 +297,4 @@ func (a *app) extract(ctx context.Context, t onboard.Tools, folder string, asked
 		err = fmt.Errorf("%d extractions did not end well", len(failed))
 	}
 	return err
-}
-
-// onTerminal reports whether a person is here to answer an extraction.
-func onTerminal(a *app) bool {
-	out, ok := a.stdout.(*os.File)
-	return ok && isTerminal(os.Stdin.Fd()) && isTerminal(out.Fd()) && os.Getenv("TERM") != "dumb"
 }

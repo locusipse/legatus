@@ -1,5 +1,5 @@
 -- The eval of the draft of fixes: items whose change the requiring node's
--- intent no longer fits. The scorers check which node is edited and which
+-- intent no longer fits. The checks look at which node is edited and which
 -- keys are written, never the wording.
 --
 -- THE RECORDINGS ARE NOT A MODEL'S. They were made against a stand-in that
@@ -9,7 +9,7 @@ local WRITABLE = { intent = true, invariants = true, accept = true }
 
 return {
   cases_from = { "cases/currency.json", "cases/unit.json" },
-  scorers = {
+  checks = {
     fixes = function(case, output)
       return #output.edits == 1 and output.edits[1].node == case.input.nodes[1].id, #output.edits .. " edits"
     end,
