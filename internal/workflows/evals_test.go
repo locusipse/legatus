@@ -1,0 +1,63 @@
+package workflows_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/locusipse/legatus/internal/fakehost"
+)
+
+func TestMain(m *testing.M) {
+	if os.Getenv(fakehost.Env) != "" {
+		os.Exit(fakehost.Main())
+	}
+	os.Exit(m.Run())
+}
+
+// replies are what the stand-in answers the evals' turns with.
+var replies = fakehost.Replies{
+	Repair: map[string][]fakehost.Repair{
+		"create_order": {{Items: []string{"place_order"}, Why: "It creates an order from a cart."}},
+		"send_fax":     {{Why: "Nothing sends a fax."}},
+		"list_orders":  {{Items: []string{"open_orders", "closed_orders"}, Why: "It was split in two."}},
+		"cost":         {{Items: []string{"price"}, Why: "It prices a cart."}},
+	},
+	CatchUp: []fakehost.CatchUp{{Edits: []fakehost.Edit{
+		{Node: "core.basket", Manifest: map[string]any{"intent": "shows the price of a basket with its currency"}},
+		{Node: "core.totals", Manifest: map[string]any{"intent": "adds prices given in whole euros"}},
+	}, Why: "The price changed."}},
+}
+
+// The evals beside the model steps replay their recordings with a built
+// Centurion. With LGTS_RECORD set, they are made again against the stand-in.
+func TestEvals(t *testing.T) {
+	centurion := os.Getenv("LGTS_E2E_CENTURION")
+	if centurion == "" {
+		t.Skip("set LGTS_E2E_CENTURION to a built Centurion")
+	}
+	for _, name := range []string{"repair-propose", "catch-up-draft"} {
+		t.Run(name, func(t *testing.T) {
+			tmp := t.TempDir()
+			args := []string{"--daemon", "never", "--database", filepath.Join(tmp, "unused.db"), "eval", "--out", filepath.Join(tmp, "out")}
+			if os.Getenv("LGTS_RECORD") != "" {
+				args = append(args, "--live", "--update", "--max-usd", "1")
+			}
+			evaluate(t, centurion, tmp, fakehost.Script(t, tmp, replies), append(args, "./"+name))
+		})
+	}
+}
+
+func evaluate(t *testing.T, centurion, home, host string, args []string) {
+	t.Helper()
+	cmd := exec.Command(centurion, args...)
+	cmd.Dir = root
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + home, "TMPDIR=" + home, "CENTURION_HOME=" + filepath.Join(home, "centurion"),
+		"CENTURION_CLAUDE=" + host, "CENTURION_CODEX=" + host}
+	out, err := cmd.CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+}

@@ -129,6 +129,7 @@ func (in *Installer) verify(ctx context.Context, m manifest.Manifest) []string {
 	if len(files) > 0 {
 		return problems
 	}
+	problems = append(problems, in.verifyFolders(ctx, m, intact["centurion"])...)
 	for _, t := range home.Tools {
 		if !intact[t.Name] {
 			continue

@@ -21,12 +21,25 @@ import (
 // Components maps each component to its archive: path to content.
 type Components map[string]map[string]string
 
+// listing answers `centurion workflow list --json`: $CENTURION_HOME/listing.json
+// if there is one, else a folder without problems for each table of config.toml.
+const listing = `if [ "${1:-} ${2:-} ${3:-}" = "workflow list --json" ]; then
+  [ -f "$CENTURION_HOME/listing.json" ] && exec cat "$CENTURION_HOME/listing.json"
+  printf '{"format":"centurion.workflows.v1","folders":['
+  sed -n 's/^\[workflow_folder\."\(.*\)"\]$/\1/p' "$CENTURION_HOME/config.toml" |
+    awk '{printf "%s{\"entry\":\"%s\",\"problems\":[]}", sep, $0; sep=","}'
+  printf '],"workflows":[]}\n'
+  exit 0
+fi
+`
+
 // Script is a fake program. It answers --version and version, records any
 // other centurion command in $CENTURION_HOME/calls, prints its settings and
 // arguments, and exits with $FAKE_EXIT.
 func Script(name, rel string) string {
 	s := "#!/bin/sh\ncase \"${1:-}\" in --version|version) echo '" + name + " " + rel + "'; exit 0 ;; esac\n"
 	if name == "centurion" {
+		s += listing
 		s += `[ -z "${CENTURION_HOME:-}" ] || echo "$* database=${CENTURION_DATABASE:-}" >>"$CENTURION_HOME/calls"` + "\n"
 	}
 	s += "echo 'program=" + name + " release=" + rel + "'\n"
@@ -53,6 +66,18 @@ func Standard(rel string) Components {
 		"centurion-explorer": bin("centurion-explorer"),
 	}
 	c["centurion"]["share/centurion/plugin.json"] = "plugin-" + rel
+	return c
+}
+
+// WithWorkflows adds to c a folder of workflows for each tool: Legatus's in a
+// component of its own, another tool's in that tool's component.
+func WithWorkflows(c Components, tools ...string) Components {
+	for _, tool := range tools {
+		if tool == release.Workflows {
+			c[tool] = map[string]string{}
+		}
+		c[tool]["share/"+tool+"/workflows/workflows.json"] = `{"schema_version":1,"prefix":"` + tool + `"}`
+	}
 	return c
 }
 

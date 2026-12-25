@@ -8,11 +8,12 @@
 |---|---|---|
 | `bin/lgts` | The program | yes |
 | `bin/<name>` | One launcher per program: a shell script that sets the tool's home and runs the program of the current release | yes, if unchanged |
-| `share/<name>/` | Copies of the components' `share/` entries, such as Centurion's plugin | yes |
+| `share/<name>/` | Copies of the components' `share/` entries, such as Centurion's plugin and Legatus's workflows | yes |
 | `current` | Link to `versions/<release>` | yes |
 | `versions/` | The current release and the one before it, so going back needs no download | yes |
 | `manifest.json` | What is installed: release, source, components, checksums | yes |
 | `run/` | Control sockets of running viewers | yes |
+| `work/` | Which run does which piece of work ([running work](running.md)) | yes |
 | `.lock` | Held by install, update and uninstall | yes |
 | `.switch.json` | What a switch may put in `bin/` and `share/`; there only while one runs, or after one was killed | yes |
 | `forma/`, `planar/`, `centurion/` | Each tool's home: data and settings | **no** |
@@ -20,9 +21,42 @@
 
 `centurion/config.toml` is written once, when it is missing.
 
-Nothing writes the list of folders Centurion reads workflows from: Centurion
-has no setting for it. It belongs in `makeHomes` in
-[internal/install](../internal/install/install.go).
+## Workflow folders
+
+Centurion reads workflows from the folders its `config.toml` lists
+([workflow folders](https://github.com/locusipse/centurion/blob/main/docs/guides/workflow-folders.md)).
+`install` and `update` keep one table for each of Forma, Planar and Legatus
+whose release holds `share/<tool>/workflows/workflows.json`:
+
+```toml
+# Written by lgts: the workflows of legatus. lgts keeps this table.
+[workflow_folder."lgts-legatus"]
+path = "/home/me/.legatus/share/legatus/workflows"
+```
+
+- The path is the same for every release, so only the set of tables changes
+  with a release. A release without a folder for a tool removes its table.
+- Only tables headed `lgts-<tool>` are written or removed. Every other byte of
+  the file stays, including the settings brought from `~/.centurion`.
+- A new table goes at the end of the file. A failed install puts the file
+  back. `uninstall` removes the tables.
+- A table is left alone, and reported, when it holds a key `lgts` did not
+  write, when `workflow_folder` is written as anything but
+  `[workflow_folder."<name>"]` tables, or when the home's path holds a quote
+  or a backslash.
+
+Legatus's folder is [workflows/](../workflows) of this repository, released as
+the `legatus` archive without the evals. Centurion grants a program and a
+folder by absolute path, so the bundles name them `@LGTS@` and `@WORK@`, and
+the install writes `bin/lgts` and `work/` of its home there as it unpacks the
+release. Every run of an install writes the same files, so nothing is
+generated when a command runs.
+
+Centurion freezes what it installed under a name and version, so a changed
+workflow has a new `version` in its `bundle.json`
+([internal/workflows](../internal/workflows) checks it). Two homes that share
+one Centurion database would write different files under one version, and the
+second is refused. Forma's and Planar's releases hold no folder yet.
 
 ## What an install does
 
@@ -44,7 +78,10 @@ has no setting for it. It belongs in `makeHomes` in
 
 Verifies every file of the unpacked release by checksum, the launchers,
 `share/`, `bin/lgts` and the three homes, and runs `forma --version`,
-`planar --version` and `centurion version`. `centuriond` and Explorer are not
+`planar --version` and `centurion version`. It reports a workflow folder whose
+table is missing or points elsewhere, and, from `centurion workflow list
+--json`, a problem of a workflow or folder `lgts` listed. A problem in another
+folder is printed and is not a broken install. `centuriond` and Explorer are not
 run. A release source it cannot reach is reported and is not an error.
 
 ## uninstall

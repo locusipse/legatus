@@ -16,6 +16,7 @@ import (
 	fake "github.com/locusipse/legatus/internal/fakerelease"
 	services "github.com/locusipse/legatus/internal/faketools"
 	"github.com/locusipse/legatus/internal/fetch"
+	"github.com/locusipse/legatus/internal/folders"
 	"github.com/locusipse/legatus/internal/install"
 )
 
@@ -717,5 +718,25 @@ func TestAnImportKilledAtEachStepIsFinished(t *testing.T) {
 				t.Fatal("the old install changed")
 			}
 		})
+	}
+}
+
+// A moved install keeps the person's folders and comments; only the tables of
+// the release are added.
+func TestCopyKeepsThePersonsWorkflowFolders(t *testing.T) {
+	f := newFixture(t)
+	theirs := "# mine\n[daemon]\nidle_exit = \"9m\"\n\n[workflow_folder.\"acme\"]\npath = \"/opt/acme\" # keep\n"
+	f.write("config.toml", theirs)
+	fake.Write(t, f.release, "1", plat, fake.WithWorkflows(fake.Standard("1"), "legatus"), []byte("lgts"))
+	if err := f.install(f.migration()); err != nil {
+		t.Fatal(err)
+	}
+	config, err := os.ReadFile(filepath.Join(f.home, "centurion", "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := folders.Set(theirs, folders.Label("legatus"), folders.Path(f.home, "legatus"))
+	if err != nil || string(config) != want {
+		t.Fatalf("config.toml:\n%s\nwant:\n%s\n%v", config, want, err)
 	}
 }

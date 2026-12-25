@@ -2,7 +2,9 @@
 
 What the code relies on. No tool's code names Legatus; a change to any of
 these in a tool needs the matching change here. Status (2026-12-24): taken from
-the tools' sources; none has been tried against a real tool.
+the tools' sources. The workflow folders, starting, following, link repair and
+catching up have been tried against builds of Forma, Planar and Centurion, with
+a stand-in for the model; nothing else has been tried against a real tool.
 
 ## Release archives
 
@@ -22,11 +24,54 @@ Offered by each component; relied on by `lgts install`
 | `forma --version` prints its version and does nothing else | check | |
 | `forma serve`: with `CTRN_CONTROL` set, listens there (below) | ps, stop | |
 
+### Links between projects
+
+Used by `lgts repair` and `lgts catch-up` ([internal/links](../internal/links)).
+`lgts` opens no file of a project.
+
+| Relied on | Used for |
+|---|---|
+| `forma link list [--project P] --json`: the project's ID, and for each link the node, the other project, the item, its names, `follow`, `checked`, `state`, `versions` with `changes_item`, and `uncommitted`; `-h` succeeds | finding broken links and pinned ones behind; refusing an older forma |
+| `forma project list --json`: `id`, `name`, `folder`; it prints the list when a project cannot be read | the folders |
+| `forma query <folder> status`, then `evals <node>`: a promise or budget names what it is about in `subject`, names joined by `, `; a budget's limit is `under` | what a project exposes now |
+| `forma query <folder> node <node>` | what a requiring node says of itself |
+| `forma query <folder> inbox`; `forma drop --name N <folder> -`; `forma intake <folder> <drop>`, with `graph` and each node's `manifest` and `text` | a change set, and reading manifests (on a copy) |
+| `forma propose --edits - --from <drop> --json <folder>` with `id`, `applies`, `why`; a `null` key takes it away | a change set |
+| `forma record <folder> <proposal> accepted` | applying it |
+| `forma link add [--pin] --project P <node> <project> <name>` and `forma link move --project P <node> <item>`, each committing what it writes | the links |
+| `forma link add` and `link move` record the last commit of the other project's folder, and `link list --json` gives it as `checked.commit` | holding the record to the commit that was shown |
+| A project folder is a git repository of its own, with its graph in `graph/` | the uses of git below |
+| A node is a folder of `graph/`, where Forma writes `node.json`, `text.md`, `change.diff` and `report.json` | telling the files of a change that git ignores from the person's |
+
+Forma has no command for these, so `lgts` uses git in the project folder:
+
+| Missing in Forma | What `lgts` does |
+|---|---|
+| Removing or re-pointing a link (`link remove`, `link replace`) | removes the entry by a change set |
+| The commit a project is at | `git rev-parse HEAD` in its folder |
+| A commit for an accepted change set | `git add` and `git commit` of `graph/` |
+| A change of several commands, whole or not at all | refuses a graph with uncommitted changes; on failure or a stop puts `graph/` and `HEAD` back; after a kill does it later, with `git stash` for what is not committed |
+| Which commit a killed `link add` or `link move` made | takes one that changes only `graph/` with the subject `Link <node> to <item> of <project>`, `Move a link record` or `Move <n> link records` |
+| Trying a change set, or showing manifests, without writing to the project | `git clone` to a temporary folder, and forma there |
+
+And these it does without:
+
+| Missing in Forma | What follows |
+|---|---|
+| Listing what a project exposes, with IDs, now or at a commit | An item with neither promise nor budget, or a name two nodes expose, cannot be proposed; what an old item promised is not shown |
+| Showing what an item takes, gives or fails, and which of its members changed since a commit | The question says so, and names the other project's commit |
+| Writing a record for a named commit | The record is read back, and the change is undone when it holds another |
+| Moving a record to a chosen version | A pinned link only moves to the latest commit |
+
+Forma writes its view in `.forma/` of a folder it is asked about, which its
+`.gitignore` leaves out.
+
 ## Planar
 
 | Relied on | Used by | Status |
 |---|---|---|
 | `PLANAR_HOME` names its home | launcher | Not read by Planar yet |
+| `planar project list --json` (optional): `projects` with `id`, `name`, `folder` and `requires` | `lgts repair --all`: a project Forma's list misses | Tried against a build |
 | `planar --version` | check | |
 | `make dist` writes `dist/planar-aarch64-macos`, `-aarch64-linux-musl`, `-x86_64-linux-musl` and `dist/SHA256SUMS` | release | Needs a tag that has this target |
 
@@ -43,10 +88,40 @@ Planar runs no service.
 | `... run list` prints an array of the unfinished runs, each with `id` and `status` | stop, migration |
 | `... serve stop` returns once the lock is free | stop, migration, uninstall |
 | `centurion version` | check |
+| `config.toml` lists folders as `[workflow_folder."<label>"]` tables with an absolute `path`; a folder declares its prefix in `workflows.json` ([workflow folders](https://github.com/locusipse/centurion/blob/main/docs/guides/workflow-folders.md)) | install, uninstall, check |
+| `centurion workflow list --json` prints `centurion.workflows.v1`: `folders` with `entry` and `problems`, `workflows` with `name`, `path`, `entry` and `problems` | check, starting work |
+| A command `centurion` does not know exits 2; another failure does not | telling an old Centurion from a `config.toml` it refuses |
+| `centurion workflow install <prefix/name>` installs that workflow under its prefixed name; the socket starts installed ones only | starting work |
 
 `serve stop` stops a busy daemon too, so `lgts stop` asks first and stops only
 one that is `on_demand`, idle, unheld and has no unfinished run. A daemon
 started by hand does not say whether it is working and is left running.
+
+### Starting and following work
+
+By the [run contract](https://github.com/locusipse/centurion/blob/main/docs/run-contract.md),
+on the daemon's socket `<database>.sock`, with the scope `local`
+([internal/run](../internal/run)):
+
+| Relied on | Used for |
+|---|---|
+| The database is `$CENTURION_DATABASE`, else as above | finding the daemon |
+| `centuriond --database <database> serve --idle-exit 5m` serves it, holding `<database>.serve.lock` | starting the daemon |
+| `welcome.ops` lists `run.start_bundle`, `run.follow`, `run.cancel`, `daemon.hold`, `centurion.run.get` and `centurion.gate.answer` | refusing an older daemon |
+| `run.start_bundle` with `bundle`, `input`, `request_key` and `budget` (the members of the delivery profile); the same key and input give the same run | starting |
+| `daemon.hold` keeps the daemon up while its connection is open | following |
+| `centurion.run.get` (`centurion.run.v1`) and `run.follow` of each run in it, with sequences without gaps | following |
+| `result.result` is what the workflow finished with; a failure's `error.message` says why | the run screen |
+| `centurion.gate.answer`; a repeated `request_key` is replayed; `already_answered` and `run_ended` | answering |
+| `run.cancel` with `run_id` and `request_key` | `lgts follow --stop` |
+| `centurion gate approve`, `reject` and `answer` take an interaction ID | the commands printed outside a terminal |
+| `centurion.check@1` over a `process.exec` grant: a granted program's bare name, `stdin`, `env` names listed in `env.allow`, and `passed`, `stdout`, `stderr` | the steps of a repair or catch-up: `lgts step <name>` |
+| `centurion.turn@1` over `turn.call` with `response_schema` and `max_budget_usd`; `workflow.children` with narrowed `grants`; `wf.gate`, whose answer has the reason | the model turns and approvals |
+| `centurion eval` replays `testdata/<entry>_eval/recordings.jsonl` beside a bundle | the evals of the two model steps |
+| An agent host is the program `CENTURION_CLAUDE` or `CENTURION_CODEX` names, else `claude` or `codex` on the daemon's `PATH` | checking before a start |
+
+`lgts` checks for an agent host with its own environment. A daemon that was
+already running may have another.
 
 A daemon on a database named only by `CENTURION_DATABASE` or `--database`
 belongs to no home and is not listed.

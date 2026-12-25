@@ -16,6 +16,10 @@ const Format = 1
 // Components are the parts a release ships for every platform.
 var Components = []string{"forma", "planar", "centurion", "centurion-explorer"}
 
+// Workflows is the component with Legatus's own workflows: files in share/ and
+// no program. A release made before it exists has none.
+const Workflows = "legatus"
+
 // Asset is one archive of one component for one platform.
 type Asset struct {
 	Component string

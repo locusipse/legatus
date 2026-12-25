@@ -1,0 +1,565 @@
+// Package run does a piece of work that Centurion runs: it checks what the
+// work needs, starts it or joins the run already doing it, shows it on the
+// run screen and sends the person's answers. It asks Centurion through its
+// programs and its daemon's run contract, and opens none of its files but
+// config.toml.
+package run
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	etui "github.com/locusipse/etui-go"
+
+	"github.com/locusipse/legatus/internal/atomicfile"
+	"github.com/locusipse/legatus/internal/manifest"
+	"github.com/locusipse/legatus/internal/route"
+	"github.com/locusipse/legatus/internal/service"
+)
+
+// Exit codes of what can be known before anything is started.
+const (
+	ExitFailed    = 1   // the work failed or was stopped
+	ExitOld       = 4   // a tool is too old
+	ExitNotListed = 5   // Centurion does not list the work
+	ExitNoDaemon  = 6   // Centurion's daemon does not start or answer
+	ExitNoHost    = 7   // an agent host is missing
+	ExitNoTool    = 127 // a tool is not installed
+)
+
+// Error is a failure with its exit code. Its message is for the person.
+type Error struct {
+	Code    int
+	Message string
+}
+
+func (e *Error) Error() string { return e.Message }
+
+func fail(code int, format string, a ...any) error { return &Error{code, fmt.Sprintf(format, a...)} }
+
+// The budget of a run that may wait a day at a question: the profile
+// `centurion delivery start` gives a run.
+var budget = map[string]int64{
+	"input_bytes": 16 << 20, "result_bytes": 16 << 20, "evidence_bytes": 16 << 20,
+	"activity_concurrency": 4, "attempt_ceiling": 4096,
+	"run_deadline_ms": (24 * time.Hour).Milliseconds(), "effect_log_bytes": 256 << 20,
+}
+
+// commandWait is how long one command of a tool may take.
+var commandWait = time.Minute
+
+// workDir is the folder of the Legatus home that records which run does
+// which work.
+const workDir = "work"
+
+// Need is a tool the work uses: it is too old when running it with Args
+// fails.
+type Need struct {
+	Tool string
+	Args []string
+}
+
+// Request is one piece of work.
+type Request struct {
+	// Workflow is the prefixed name, such as legatus/repair.
+	Workflow string
+	// Work identifies what is worked on. While a run does it, another start
+	// joins that run.
+	Work  string
+	Input any
+	Needs []Need
+	// Hosts are the agent host programs the work calls: claude or codex.
+	Hosts []string
+	// Limit says what the work may cost at most. It is printed before a new
+	// run starts; a start that joins one prints that run's.
+	Limit string
+	// Covers are the things a run of this work changes, when another work of
+	// the same workflow may change one of them too.
+	Covers []string
+}
+
+// Client starts and follows work.
+type Client struct {
+	Home    string // the Legatus home
+	Self    string // the running program
+	Version string
+	In      io.Reader
+	Out     io.Writer
+	Say     func(format string, a ...any)
+	// Views words each kind of work, by workflow name.
+	Views map[string]View
+}
+
+func (c *Client) say(format string, a ...any) {
+	if c.Say != nil {
+		c.Say(format, a...)
+	}
+}
+
+func (c *Client) find(name string) (string, error) {
+	p, err := route.Find(c.Home, c.Self, name)
+	if errors.Is(err, route.ErrNotFound) {
+		return "", fail(ExitNoTool, "%v", err)
+	}
+	return p, err
+}
+
+// centurionHome is the home the centurion programs use: CENTURION_HOME, else
+// the one the install's launchers set, else Centurion's own.
+func (c *Client) centurionHome() (string, error) {
+	if h := os.Getenv("CENTURION_HOME"); h != "" {
+		return h, nil
+	}
+	if _, err := manifest.Read(c.Home); err == nil {
+		return filepath.Join(c.Home, "centurion"), nil
+	}
+	u, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(u, ".centurion"), nil
+}
+
+// daemon finds Centurion's programs and database, as the run contract says.
+func (c *Client) daemon() (*daemon, error) {
+	program, err := c.find("centuriond")
+	if err != nil {
+		return nil, err
+	}
+	db := os.Getenv("CENTURION_DATABASE")
+	if db == "" {
+		h, err := c.centurionHome()
+		if err == nil {
+			db, err = service.Database(h)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if db, err = filepath.Abs(db); err != nil {
+		return nil, err
+	}
+	return &daemon{database: db, program: program, client: "lgts/" + c.Version}, nil
+}
+
+func (c *Client) command(ctx context.Context, program string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, commandWait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, program, args...)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return out, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exit.Stderr)))
+	}
+	return out, err
+}
+
+// workflow is one entry of `centurion workflow list --json`.
+type workflow struct {
+	Name     string
+	Entry    string
+	Problems []string
+}
+
+// listed returns the work's workflow and the others of its folder that can
+// run, which it may start.
+func (c *Client) listed(ctx context.Context, centurion, name string) ([]string, error) {
+	out, err := c.command(ctx, centurion, "workflow", "list", "--json")
+	var l struct {
+		Format    string
+		Workflows []workflow
+	}
+	// Exit 2 is a command Centurion does not know.
+	var exit *exec.ExitError
+	switch {
+	case errors.As(err, &exit) && exit.ExitCode() == 2:
+		return nil, fail(ExitOld, "this Centurion cannot do this (%v); run 'lgts update'", err)
+	case err != nil:
+		home, herr := c.centurionHome()
+		if herr != nil {
+			return nil, herr
+		}
+		return nil, fail(ExitNotListed, "Centurion cannot list its workflows (%v); correct what it says, in %s if it names that file", err, filepath.Join(home, "config.toml"))
+	}
+	if json.Unmarshal(out, &l) != nil || l.Format != "centurion.workflows.v1" {
+		return nil, fail(ExitOld, "this Centurion answers in a way lgts does not know; run 'lgts update'")
+	}
+	for _, w := range l.Workflows {
+		if w.Name != name {
+			continue
+		}
+		if len(w.Problems) > 0 {
+			return nil, fail(ExitNotListed, "Centurion cannot do this: %s; run 'lgts check'", w.Problems[0])
+		}
+		names := []string{name}
+		for _, o := range l.Workflows {
+			if o.Entry == w.Entry && o.Name != name && o.Name != "" && len(o.Problems) == 0 {
+				names = append(names, o.Name)
+			}
+		}
+		return names, nil
+	}
+	return nil, fail(ExitNotListed, "Centurion does not list what lgts needs for this (%s); run 'lgts install', then 'lgts check'", name)
+}
+
+var hostNames = map[string]string{"claude": "Claude Code", "codex": "Codex"}
+
+// host checks that Centurion can find an agent host, where it looks: the
+// program CENTURION_<NAME> names, else PATH.
+func host(name string) error {
+	p := os.Getenv("CENTURION_" + strings.ToUpper(name))
+	if p == "" {
+		p = name
+	}
+	if _, err := exec.LookPath(p); err != nil {
+		return fail(ExitNoHost, "%s (%s) was not found; install it, sign in and run this again", hostNames[name], p)
+	}
+	return nil
+}
+
+// record is what the Legatus home keeps of a piece of work.
+type record struct {
+	Workflow string `json:"workflow"`
+	Work     string `json:"work"`
+	Key      string `json:"request_key"`
+	Input    string `json:"input_sha256"`
+	Run      string `json:"run_id"`
+	Limit    string `json:"limit,omitempty"`
+	// Covers are the request's, to find runs that overlap.
+	Covers []string `json:"covers,omitempty"`
+}
+
+func newKey() string {
+	b := make([]byte, 20)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// claim locks the workflow's records and reads the work's, so that two starts
+// at once make one run.
+func (c *Client) claim(req Request) (path string, r record, unlock func(), err error) {
+	dir := filepath.Join(c.Home, workDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", r, nil, err
+	}
+	sum := sha256.Sum256([]byte(req.Workflow + "\x00" + req.Work))
+	path = filepath.Join(dir, hex.EncodeToString(sum[:16])+".json")
+	all := sha256.Sum256([]byte(req.Workflow))
+	f, err := os.OpenFile(filepath.Join(dir, hex.EncodeToString(all[:16])+".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return "", r, nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return "", r, nil, fmt.Errorf("lock %s: %w", f.Name(), err)
+	}
+	data, err := os.ReadFile(path)
+	if err == nil {
+		// A damaged record is no record.
+		if json.Unmarshal(data, &r) != nil {
+			r = record{}
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		f.Close()
+		return "", r, nil, err
+	}
+	return path, r, func() { f.Close() }, nil
+}
+
+func save(path string, r record) error {
+	data, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	return atomicfile.Write(path, append(data, '\n'), 0o600)
+}
+
+// Check fails when a tool the work needs is missing or too old.
+func (c *Client) Check(ctx context.Context, needs []Need) error {
+	for _, n := range needs {
+		program, err := c.find(n.Tool)
+		if err != nil {
+			return err
+		}
+		if _, err := c.command(ctx, program, n.Args...); err != nil {
+			return fail(ExitOld, "%s is too old for this ('%s %s' failed); run 'lgts update'", n.Tool, n.Tool, strings.Join(n.Args, " "))
+		}
+	}
+	return nil
+}
+
+// Start does the work of req and follows it. What can be known early is
+// checked first, and nothing is changed when a check fails.
+func (c *Client) Start(ctx context.Context, req Request) error {
+	if err := c.Check(ctx, req.Needs); err != nil {
+		return err
+	}
+	for _, h := range req.Hosts {
+		if err := host(h); err != nil {
+			return err
+		}
+	}
+	centurion, err := c.find("centurion")
+	if err != nil {
+		return err
+	}
+	d, err := c.daemon()
+	if err != nil {
+		return err
+	}
+	names, err := c.listed(ctx, centurion, req.Workflow)
+	if err != nil {
+		return err
+	}
+	dc, err := d.connect(ctx)
+	if err != nil {
+		return err
+	}
+	defer dc.Close()
+	id, err := c.begin(ctx, d, dc, centurion, names, req)
+	if err != nil {
+		return err
+	}
+	return c.follow(ctx, d, id, c.Views[req.Workflow])
+}
+
+// begin returns the run that does the work: the one already doing it, else a
+// new one.
+func (c *Client) begin(ctx context.Context, d *daemon, dc *conn, centurion string, names []string, req Request) (string, error) {
+	input, err := json.Marshal(req.Input)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(input)
+	digest := hex.EncodeToString(sum[:])
+	path, r, unlock, err := c.claim(req)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	if r.Run != "" {
+		now, err := get(ctx, dc, r.Run)
+		var refused *apiError
+		switch {
+		case err == nil && !now.Ended:
+			c.joining(r)
+			return r.Run, nil
+		case err != nil && (!errors.As(err, &refused) || refused.Code != "not_found"):
+			return "", err
+		}
+		r = record{}
+	}
+	if other, err := c.overlapping(ctx, dc, req); err != nil {
+		return "", err
+	} else if other.Run != "" {
+		if slices.ContainsFunc(req.Covers, func(x string) bool { return !slices.Contains(other.Covers, x) }) {
+			return "", fail(ExitFailed, "part of this is already under way, and nothing was started: follow it with '%s', and run this again when it has ended", ComeBack(other.Run))
+		}
+		c.joining(other)
+		return other.Run, nil
+	}
+	for i, name := range names {
+		if _, err := c.command(ctx, centurion, "workflow", "install", name); err != nil {
+			if i == 0 {
+				return "", fail(ExitNotListed, "Centurion could not take up %s: %v", name, err)
+			}
+			c.say("warning: %v", err)
+		}
+	}
+	// The key is written before the start, so that a start whose reply was
+	// lost is found again rather than made twice.
+	if r.Key == "" || r.Input != digest {
+		r = record{Workflow: req.Workflow, Work: req.Work, Key: newKey(), Input: digest, Limit: req.Limit, Covers: req.Covers}
+		if err := save(path, r); err != nil {
+			return "", err
+		}
+	}
+	if req.Limit != "" {
+		c.say("%s", req.Limit)
+	}
+	args := map[string]any{"bundle": req.Workflow, "input": json.RawMessage(input), "request_key": r.Key, "budget": budget}
+	raw, err := dc.call(ctx, "run.start_bundle", args, nil)
+	var refused *apiError
+	if err != nil && !errors.As(err, &refused) {
+		again, cerr := d.connect(ctx)
+		if cerr != nil {
+			return "", cerr
+		}
+		defer again.Close()
+		raw, err = again.call(ctx, "run.start_bundle", args, nil)
+	}
+	if err != nil {
+		return "", fail(ExitFailed, "Centurion refused to start this: %v", err)
+	}
+	var reply struct {
+		Run struct{ ID string }
+	}
+	if json.Unmarshal(raw, &reply) != nil || reply.Run.ID == "" {
+		return "", errors.New("unrecognized answer of run.start_bundle")
+	}
+	r.Run = reply.Run.ID
+	return r.Run, save(path, r)
+}
+
+func (c *Client) joining(r record) {
+	c.say("this is already under way; joining it")
+	if r.Limit != "" {
+		c.say("its limit is that of the start that made it, whatever is asked now: %s", r.Limit)
+	}
+}
+
+// records reads what the Legatus home keeps of the runs.
+func (c *Client) records() []record {
+	files, _ := filepath.Glob(filepath.Join(c.Home, workDir, "*.json"))
+	var out []record
+	for _, f := range files {
+		var r record
+		if data, err := os.ReadFile(f); err == nil && json.Unmarshal(data, &r) == nil {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// overlapping is a run of another work of the same workflow that covers one of
+// the request's things and has not ended, or no record.
+func (c *Client) overlapping(ctx context.Context, dc *conn, req Request) (record, error) {
+	for _, r := range c.records() {
+		if r.Run == "" || r.Workflow != req.Workflow || r.Work == req.Work ||
+			!slices.ContainsFunc(req.Covers, func(x string) bool { return slices.Contains(r.Covers, x) }) {
+			continue
+		}
+		now, err := get(ctx, dc, r.Run)
+		var refused *apiError
+		switch {
+		case err == nil && !now.Ended:
+			return r, nil
+		case err != nil && (!errors.As(err, &refused) || refused.Code != "not_found"):
+			return record{}, err
+		}
+	}
+	return record{}, nil
+}
+
+func get(ctx context.Context, c *conn, id string) (state, error) {
+	var s state
+	raw, err := c.call(ctx, "centurion.run.get", map[string]string{"run_id": id}, nil)
+	if err == nil {
+		err = json.Unmarshal(raw, &s)
+	}
+	return s, err
+}
+
+// view is how the run's work is worded, by the record of who started it.
+func (c *Client) view(id string) View {
+	for _, r := range c.records() {
+		if r.Run == id {
+			return c.Views[r.Workflow]
+		}
+	}
+	return View{}
+}
+
+// known connects and checks that there is a run id.
+func (c *Client) known(ctx context.Context, id string) (*daemon, *conn, error) {
+	d, err := c.daemon()
+	if err != nil {
+		return nil, nil, err
+	}
+	dc, err := d.connect(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if _, err := get(ctx, dc, id); err != nil {
+		dc.Close()
+		var refused *apiError
+		if errors.As(err, &refused) && refused.Code == "not_found" {
+			return nil, nil, fail(ExitFailed, "there is no work with the ID %s", id)
+		}
+		return nil, nil, err
+	}
+	return d, dc, nil
+}
+
+// Follow shows the run id, which some start made.
+func (c *Client) Follow(ctx context.Context, id string) error {
+	d, dc, err := c.known(ctx, id)
+	if err != nil {
+		return err
+	}
+	dc.Close()
+	return c.follow(ctx, d, id, c.view(id))
+}
+
+// Cancel stops the run id.
+func (c *Client) Cancel(ctx context.Context, id string) error {
+	_, dc, err := c.known(ctx, id)
+	if err != nil {
+		return err
+	}
+	defer dc.Close()
+	now, err := get(ctx, dc, id)
+	if err != nil {
+		return err
+	}
+	if now.Ended {
+		c.say("it had already ended")
+		return nil
+	}
+	if _, err := dc.call(ctx, "run.cancel", map[string]string{"run_id": id, "request_key": newKey()}, nil); err != nil {
+		return fail(ExitFailed, "it was not stopped: %v", err)
+	}
+	c.say("stopped")
+	return nil
+}
+
+// ComeBack is the command that shows a run again.
+func ComeBack(id string) string { return "lgts follow " + id }
+
+// answerHint says how to answer from the command line.
+func answerHint(p etui.Prompt) string {
+	gate := "lgts centurion gate "
+	if p.Kind == etui.Question {
+		if len(p.Choices) > 0 {
+			return gate + "answer " + p.ID + " " + strings.Join(p.Choices, "|")
+		}
+		return gate + "answer " + p.ID + " 'your answer'"
+	}
+	return gate + "approve " + p.ID + "\n" + gate + "reject " + p.ID + " --reason 'why'"
+}
+
+// follow shows the run until it ends or the person leaves. Leaving does not
+// stop it.
+func (c *Client) follow(ctx context.Context, d *daemon, id string, view View) error {
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	out, err := etui.Run(ctx, newSource(d, id, view), etui.Options{RunID: id, In: c.In, Out: c.Out, AnswerHint: answerHint})
+	switch {
+	case out.Left || ctx.Err() != nil && !out.State.Final():
+		c.say("the work goes on; to come back: %s", ComeBack(id))
+		return nil
+	case err != nil:
+		return fmt.Errorf("%w; to come back: %s", err, ComeBack(id))
+	case out.State == etui.Failed:
+		return fail(ExitFailed, "it failed")
+	case out.State == etui.Cancelled:
+		return fail(ExitFailed, "it was stopped")
+	}
+	return nil
+}

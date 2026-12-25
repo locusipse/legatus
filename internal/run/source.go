@@ -1,0 +1,410 @@
+package run
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"time"
+
+	etui "github.com/locusipse/etui-go"
+)
+
+// How often a followed run is read again with no event, which is how model
+// turns are seen; the least time between two reads; how long an ended run's
+// last events are waited for.
+var (
+	readEvery = time.Second
+	readGap   = 100 * time.Millisecond
+	drainWait = 3 * time.Second
+)
+
+// maxFollows keeps the streams of one connection under the daemon's limit of
+// open requests.
+const maxFollows = 60
+
+// View words one kind of work for the person. Every field is optional.
+type View struct {
+	// Step says what a step key stands for; "" shows nothing.
+	Step func(key string) string
+	// Result words what the work returned.
+	Result func(value json.RawMessage) string
+	// Failure words why it failed.
+	Failure func(failure json.RawMessage) string
+}
+
+// state is a run as centurion.run.get answers it.
+type state struct {
+	Status string `json:"status"`
+	Ended  bool   `json:"ended"`
+	Last   uint64 `json:"last_event_sequence"`
+	Step   *struct {
+		Key string `json:"key"`
+	} `json:"step"`
+	Turns []struct {
+		Vendor string `json:"vendor"`
+		Model  string `json:"model"`
+	} `json:"turns"`
+	Result json.RawMessage `json:"result"`
+	Error  json.RawMessage `json:"error"`
+	Runs   []struct {
+		ID string `json:"run_id"`
+	} `json:"runs"`
+	Gates []struct {
+		ID      string   `json:"interaction_id"`
+		Kind    string   `json:"kind"`
+		Prompt  string   `json:"prompt"`
+		Choices []string `json:"choices"`
+	} `json:"gates"`
+}
+
+// source is one run as the run screen sees it. It keeps every event it has
+// made, so that a new stream goes on where the last one broke: from the
+// daemon it follows each run after the last sequence seen.
+type source struct {
+	d     *daemon
+	run   string
+	view  View
+	nonce string // makes this program's request keys its own
+
+	mu     sync.Mutex
+	events []etui.Event
+	cursor map[string]uint64
+	prompt map[string]bool // true while open
+	state  etui.State
+	step   string
+	turns  string
+	over   bool // the final event is made
+}
+
+func newSource(d *daemon, runID string, view View) *source {
+	return &source{d: d, run: runID, view: view, nonce: newKey(), cursor: map[string]uint64{}, prompt: map[string]bool{}}
+}
+
+func (s *source) emit(e etui.Event) {
+	e.Seq = uint64(len(s.events) + 1)
+	s.events = append(s.events, e)
+}
+
+func (s *source) at(seq uint64) (etui.Event, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if seq < uint64(len(s.events)) {
+		return s.events[seq], true
+	}
+	return etui.Event{}, false
+}
+
+func (s *source) stepped(key string) {
+	if s.view.Step == nil {
+		return
+	}
+	if name := s.view.Step(key); name != "" && name != s.step {
+		s.step = name
+		s.emit(etui.Event{Step: name})
+	}
+}
+
+// stream is one connection that follows the run and holds the daemon.
+type stream struct {
+	s      *source
+	c      *conn
+	after  uint64
+	subs   map[uint64]string // run, by the id of its follow request
+	dirty  bool              // an event came since the last read
+	read   time.Time
+	ended  time.Time // when the run was first seen ended
+	broken error
+}
+
+// Follow implements etui.Source. The connection holds the daemon until the
+// stream is closed.
+func (s *source) Follow(ctx context.Context, after uint64) (etui.Stream, error) {
+	c, err := s.d.connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	st := &stream{s: s, c: c, after: after, subs: map[uint64]string{}}
+	_, err = c.call(ctx, "daemon.hold", map[string]string{"reason": "lgts is following a run"}, nil)
+	if err == nil {
+		err = st.refresh(ctx)
+	}
+	if err != nil {
+		c.Close()
+		return nil, err
+	}
+	return st, nil
+}
+
+// Close implements etui.Stream.
+func (st *stream) Close() error { return st.c.Close() }
+
+// Next implements etui.Stream.
+func (st *stream) Next(ctx context.Context) (etui.Event, error) {
+	for {
+		if e, ok := st.s.at(st.after); ok {
+			st.after = e.Seq
+			return e, nil
+		}
+		if st.broken != nil {
+			return etui.Event{}, st.broken
+		}
+		if st.done() {
+			return etui.Event{}, io.EOF
+		}
+		next := st.read.Add(readEvery)
+		if st.dirty {
+			next = st.read.Add(readGap)
+		}
+		if !time.Now().Before(next) {
+			if err := st.refresh(ctx); err != nil {
+				return etui.Event{}, err
+			}
+			continue
+		}
+		m, err := st.c.read(ctx, next)
+		switch {
+		case errors.Is(err, errQuiet):
+		case err != nil:
+			return etui.Event{}, err
+		default:
+			st.take(m)
+		}
+	}
+}
+
+func (st *stream) done() bool {
+	st.s.mu.Lock()
+	defer st.s.mu.Unlock()
+	return st.s.over
+}
+
+// take handles a frame of a follow stream.
+func (st *stream) take(m message) {
+	id, ok := st.subs[m.ID]
+	if !ok {
+		return
+	}
+	switch m.Type {
+	case "event":
+		var e struct {
+			Sequence uint64  `json:"sequence"`
+			Command  *string `json:"command_key"`
+		}
+		if err := json.Unmarshal(m.Data, &e); err != nil {
+			st.broken = err
+			return
+		}
+		s := st.s
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if e.Sequence <= s.cursor[id] {
+			return
+		}
+		s.cursor[id] = e.Sequence
+		st.dirty = true
+		if e.Command != nil && !s.over {
+			s.stepped(*e.Command)
+		}
+	case "end", "response":
+		// The daemon is stopping or fell behind: follow again.
+		st.broken = fmt.Errorf("the daemon stopped sending: %s", m.Reason)
+	}
+}
+
+// refresh reads the run, follows the runs it has gained and makes the events
+// of what changed.
+func (st *stream) refresh(ctx context.Context) error {
+	s := st.s
+	st.dirty, st.read = false, time.Now()
+	raw, err := st.c.call(ctx, "centurion.run.get", map[string]string{"run_id": s.run}, st.take)
+	if err != nil {
+		return err
+	}
+	var now state
+	if err := json.Unmarshal(raw, &now); err != nil {
+		return fmt.Errorf("unrecognized answer of centurion.run.get: %w", err)
+	}
+	following := map[string]bool{}
+	for _, id := range st.subs {
+		following[id] = true
+	}
+	for _, r := range now.Runs {
+		if following[r.ID] || len(st.subs) >= maxFollows {
+			continue
+		}
+		s.mu.Lock()
+		after := s.cursor[r.ID]
+		s.mu.Unlock()
+		id, err := st.c.request("run.follow", map[string]any{"run_id": r.ID, "after_sequence": after, "until_settled": false})
+		if err != nil {
+			return err
+		}
+		st.subs[id] = r.ID
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.over {
+		return nil
+	}
+	if now.Ended {
+		// The last events come first.
+		if st.ended.IsZero() {
+			st.ended = time.Now()
+		}
+		if s.cursor[s.run] < now.Last && time.Since(st.ended) < drainWait {
+			st.dirty = true
+			return nil
+		}
+	}
+	if now.Step != nil {
+		s.stepped(now.Step.Key)
+	}
+	var turns []string
+	for _, t := range now.Turns {
+		turns = append(turns, t.Vendor+" "+t.Model)
+	}
+	if list := strings.Join(turns, ", "); list != s.turns {
+		s.turns = list
+		if list != "" {
+			s.emit(etui.Event{Progress: "a model is working: " + list})
+		}
+	}
+	open := map[string]bool{}
+	for _, g := range now.Gates {
+		open[g.ID] = true
+	}
+	for _, e := range s.events {
+		if p := e.Prompt; p != nil && s.prompt[p.ID] && (now.Ended || !open[p.ID]) {
+			s.prompt[p.ID] = false
+			s.emit(etui.Event{Settled: &etui.Settlement{PromptID: p.ID}})
+		}
+	}
+	next := etui.Working
+	switch {
+	case now.Ended && now.Status == "completed":
+		next = etui.Finished
+	case now.Ended && now.Status == "cancelled":
+		next = etui.Cancelled
+	case now.Ended:
+		next = etui.Failed
+	case len(now.Gates) > 0:
+		next = etui.Waiting
+	}
+	event := etui.Event{}
+	if next != s.state {
+		s.state, event.State = next, next
+	}
+	if now.Ended {
+		event.Result, event.Error = s.outcome(now)
+		s.over = true
+	}
+	if event != (etui.Event{}) {
+		s.emit(event)
+	}
+	if now.Ended {
+		return nil
+	}
+	for _, g := range now.Gates {
+		if _, seen := s.prompt[g.ID]; seen {
+			continue
+		}
+		s.prompt[g.ID] = true
+		// A kind this program does not know asks for authority.
+		kind := etui.Approval
+		if g.Kind == "question" {
+			kind = etui.Question
+		}
+		s.emit(etui.Event{Prompt: &etui.Prompt{ID: g.ID, Kind: kind, Text: g.Prompt, Choices: g.Choices}})
+	}
+	return nil
+}
+
+func (s *source) outcome(now state) (result, failure string) {
+	switch s.state {
+	case etui.Finished:
+		var r struct {
+			Result json.RawMessage `json:"result"`
+		}
+		if json.Unmarshal(now.Result, &r) != nil || r.Result == nil {
+			return "", ""
+		}
+		if s.view.Result != nil {
+			return s.view.Result(r.Result), ""
+		}
+		return words(r.Result, "summary"), ""
+	case etui.Failed:
+		if s.view.Failure != nil {
+			return "", s.view.Failure(now.Error)
+		}
+		if text := words(now.Error, "message"); text != "" {
+			return "", text
+		}
+		if string(now.Error) == "null" {
+			return "", "no reason was recorded"
+		}
+		return "", string(now.Error)
+	}
+	return "", ""
+}
+
+// words is v when it is a string, else its member field when that is one.
+func words(v json.RawMessage, field string) string {
+	var s string
+	if json.Unmarshal(v, &s) == nil {
+		return s
+	}
+	var o map[string]any
+	if json.Unmarshal(v, &o) == nil {
+		s, _ = o[field].(string)
+	}
+	return s
+}
+
+// Answer implements etui.Source. An answer whose reply is lost is sent again
+// under the same request key.
+func (s *source) Answer(ctx context.Context, a etui.Answer) error {
+	args := map[string]string{"target": a.PromptID}
+	switch a.Decision {
+	case etui.Approve, etui.Reject:
+		args["decision"] = a.Decision.String()
+		if a.Reason != "" {
+			args["reason"] = a.Reason
+		}
+	default:
+		args["answer"] = a.Text
+	}
+	sum := sha256.Sum256([]byte(strings.Join([]string{s.nonce, a.PromptID, args["decision"], args["answer"], a.Reason}, "\x00")))
+	args["request_key"] = hex.EncodeToString(sum[:20])
+	for {
+		c, err := s.d.connect(ctx)
+		if err == nil {
+			_, err = c.call(ctx, "centurion.gate.answer", args, nil)
+			c.Close()
+		}
+		var refused *apiError
+		var fatal *Error
+		switch {
+		case err == nil:
+			return nil
+		case errors.As(err, &fatal):
+			return err
+		case errors.As(err, &refused) && refused.Code != "unavailable":
+			if r := refused.Details.Reason; r == "already_answered" || r == "run_ended" {
+				return fmt.Errorf("%w: %s", etui.ErrSettled, refused.Message)
+			}
+			return fmt.Errorf("refused: %s", refused.Message)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("the answer was not delivered: %w", err)
+		case <-time.After(retry):
+		}
+	}
+}

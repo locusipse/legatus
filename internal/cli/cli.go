@@ -20,6 +20,7 @@ import (
 	"github.com/locusipse/legatus/internal/install"
 	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/route"
+	"github.com/locusipse/legatus/internal/run"
 )
 
 // Exit codes. A command passed to a tool exits with the tool's own.
@@ -43,6 +44,7 @@ var errUsage = errors.New("bad argument")
 
 type app struct {
 	args           []string
+	version        string
 	stdout, stderr io.Writer
 }
 
@@ -60,9 +62,15 @@ type updateArgs struct{ Release *string }
 
 type noArgs struct{}
 
+type followArgs struct {
+	Run  string
+	Stop bool
+}
+
 // tree is the command tree.
 func (a *app) tree() etcli.Cmd {
 	releaseFlag := etcli.Flag{Long: "--release", ValueName: "NAME", Desc: "Install release NAME (tag vNAME) instead of the latest"}
+	maxCostFlag := etcli.Flag{Long: "--max-cost", ValueName: "USD", Desc: "The most the model calls may cost in all"}
 	root := etcli.Cmd{
 		Name: "lgts",
 		LongDesc: "lgts installs Forma, Planar and Centurion and passes commands to them.\n" +
@@ -82,6 +90,27 @@ func (a *app) tree() etcli.Cmd {
 			{Name: "update", Desc: "Update lgts and the tools", Flags: []etcli.Flag{releaseFlag}, Run: etcli.Handle(a.update)},
 			{Name: "check", Desc: "Verify the install and look for another release", Run: etcli.Handle(a.check)},
 			{Name: "uninstall", Desc: "Remove the programs; keep data and settings", Run: etcli.Handle(a.uninstall)},
+			{
+				Name: "repair", Desc: "Repair links of a project that point at nothing",
+				Flags: []etcli.Flag{
+					{Long: "--all", Kind: etcli.Bool, Default: false, Desc: "Look at every project"},
+					maxCostFlag,
+				},
+				Positionals: []etcli.Positional{{Name: "project", Optional: true, Desc: "Its name or ID (default: that of the current directory)"}},
+				Run:         etcli.Handle(a.repair),
+			},
+			{
+				Name: "catch-up", Desc: "Bring a project's pinned links forward",
+				Flags:       []etcli.Flag{maxCostFlag},
+				Positionals: []etcli.Positional{{Name: "project", Optional: true, Desc: "Its name or ID (default: that of the current directory)"}},
+				Run:         etcli.Handle(a.catchUp),
+			},
+			{
+				Name: "follow", Desc: "Show work that was started, by its run ID",
+				Flags:       []etcli.Flag{{Long: "--stop", Kind: etcli.Bool, Default: false, Desc: "Stop the work instead of showing it"}},
+				Positionals: []etcli.Positional{{Name: "run", Desc: "The run ID"}},
+				Run:         etcli.Handle(a.follow),
+			},
 			{Name: "ps", Desc: "List the running local services", Run: etcli.Handle(a.ps)},
 			{
 				Name: "stop", Desc: "Stop the viewers, open or not, and an idle daemon",
@@ -101,11 +130,20 @@ func (a *app) tree() etcli.Cmd {
 // Run runs lgts with args (without the program name) and returns its exit
 // code. A command for a tool does not return unless it fails.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version string) int {
-	a := &app{args: args, stdout: stdout, stderr: stderr}
+	a := &app{args: args, stdout: stdout, stderr: stderr, version: version}
 	if len(args) > 0 {
 		if _, ok := home.Lookup(args[0]); ok {
 			return a.pass(args[0], args[1:])
 		}
+	}
+	// The steps of a run are not commands a person uses, so the tree does not
+	// list them.
+	if len(args) == 2 && args[0] == "step" {
+		if err := a.step(ctx, args[1], os.Stdin); err != nil {
+			a.say("error: %v", err)
+			return ExitFailed
+		}
+		return ExitOK
 	}
 	return etcli.Run(ctx, a.tree(), etcli.Options{
 		Args:    append([]string{"lgts"}, args...),
@@ -114,7 +152,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version s
 		Version: "lgts " + version,
 		OnHandlerError: func(err error, w io.Writer) (int, bool) {
 			fmt.Fprintf(w, "lgts: error: %v\n", err)
+			var work *run.Error
 			switch {
+			case errors.As(err, &work):
+				return work.Code, true
 			case errors.Is(err, errUsage):
 				return ExitUsage, true
 			case errors.Is(err, install.ErrLocked):
