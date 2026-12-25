@@ -964,6 +964,20 @@ func TestALinkedFolderIsLeftAlone(t *testing.T) {
 	}
 }
 
+// Planar's map opens a project with the forma it finds on PATH.
+func TestPlanarFindsTheInstallsForma(t *testing.T) {
+	f := newFixture(t)
+	c := fake.Standard("1")
+	c["planar"]["bin/planar"] = "#!/bin/sh\ncommand -v forma\n"
+	f.install(t, "1", c)
+	cmd := exec.Command(f.path("bin/planar"))
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	got, err := cmd.Output()
+	if want := f.path("bin/forma") + "\n"; err != nil || string(got) != want {
+		t.Errorf("%q, %v, want %q", got, err, want)
+	}
+}
+
 // Forma starts Centurion itself, so its launcher says which and where.
 func TestFormaGetsTheInstallsCenturion(t *testing.T) {
 	f := newFixture(t)
