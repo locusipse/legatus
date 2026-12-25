@@ -251,7 +251,7 @@ func TestAnOldListOfProjectsSaysSo(t *testing.T) {
 	term := faketerm.Start(t, l.command())
 	at := seen(t, term, 0, `"p0"`)
 	term.Send("\x1b[F")
-	at = seen(t, term, at, `Name: "LAST"`)
+	at = seen(t, term, at, `LAST"`)
 	l.write("held", "", 0o644)
 	list("renamed")
 	term.Send("r")
@@ -281,7 +281,8 @@ func TestTheScreenWithHundreds(t *testing.T) {
 	at := seen(t, term, 0, `"project-0"`)
 	t.Logf("opened with 500 projects in %v", time.Since(start))
 	for _, step := range []struct{ keys, shows, what string }{
-		{"\x1b[F", `"project-499"`, "to the last project"},
+		// A row is redrawn only where it differs from what was there.
+		{"\x1b[F", `499"`, "to the last project"},
 		{"\t", "forma extract", "to 500 runs"},
 		{"\x1b[F", "r0", "to the last run"},
 	} {
