@@ -30,8 +30,8 @@ github.com/clipperhouse/uax29/v2 v2.7.0 h1:+gs4oBZ2gPfVrKPthwbMzWZDaAFPGYK72F0NJ
 github.com/clipperhouse/uax29/v2 v2.7.0/go.mod h1:EFJ2TJMRUaplDxHKj1qAEhCtQPW2tJSwu5BF98AuoVM=
 github.com/locusipse/etcli-go v0.0.0-20261218183439-fcbd0b8c672c h1:19kZv33daRbuTi+OuLplW2qIgxo1ZIgkOcxbiz1is5s=
 github.com/locusipse/etcli-go v0.0.0-20261218183439-fcbd0b8c672c/go.mod h1:UY4FLttBualXY7mTOul5yjzGYwOQcvnydoDBpSjl2lI=
-github.com/locusipse/etui-go v0.0.0-20261224103933-9b3534a7d73d h1:GH6Akjmsv+S75SBzC7T4owflhTyBCwfG4t5ZiOlorx0=
-github.com/locusipse/etui-go v0.0.0-20261224103933-9b3534a7d73d/go.mod h1:6v/3zS/oSW6oXaQ3+QyBox0zNhxH79aBuIdO1rEAm5Q=
+github.com/locusipse/etui-go v0.0.0-20261224221155-f923aa1813f9 h1:d4pBSN9tDpDf/pKcLfrIdYD29FwkXnoj3ZM0jTVH9zY=
+github.com/locusipse/etui-go v0.0.0-20261224221155-f923aa1813f9/go.mod h1:6v/3zS/oSW6oXaQ3+QyBox0zNhxH79aBuIdO1rEAm5Q=
 github.com/lucasb-eyer/go-colorful v1.4.1 h1:1EO+WB73+EH8EVbzlrG3KLAfEypQWVHIBqlTf+2hNss=
 github.com/lucasb-eyer/go-colorful v1.4.1/go.mod h1:R4dSotOR9KMtayYi1e77YzuveK+i7ruzyGqttikkLy0=
 github.com/mattn/go-runewidth v0.0.30 h1:+KUuiDA4fF0R1p5FeueHefjDm+GIM+kWfFnDjybOPgk=

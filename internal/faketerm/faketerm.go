@@ -100,6 +100,16 @@ func (x *Terminal) Text() string {
 	return escapes.ReplaceAllString(x.out.String(), "")
 }
 
+// Raw is everything written so far, as it was written.
+func (x *Terminal) Raw() string {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return x.out.String()
+}
+
+// Signal signals the command, the process Start started.
+func (x *Terminal) Signal(sig os.Signal) error { return x.cmd.Process.Signal(sig) }
+
 // Wait waits for text to have been written.
 func (x *Terminal) Wait(text string) {
 	x.t.Helper()

@@ -14,6 +14,7 @@ It depends on the tools; none of them depends on it or names it. It holds only w
 |---|---|
 | What `lgts` does, its commands and exit codes | [README.md](README.md); the command tree is in [internal/cli](internal/cli) |
 | Installing, updating, check, uninstall and the home's layout | [docs/install.md](docs/install.md), [internal/install](internal/install) |
+| The screen `lgts` opens alone | [docs/running.md](docs/running.md#the-screen), [docs/contracts.md](docs/contracts.md#the-screen), [internal/screen](internal/screen), [internal/cli/front.go](internal/cli/front.go) |
 | Passing commands to a tool | [internal/route](internal/route) |
 | Starting, following and answering work on Centurion | [docs/running.md](docs/running.md), [internal/run](internal/run) |
 | Link repair and catching up | [docs/running.md](docs/running.md#repairing-a-link), [internal/links](internal/links), [workflows/](workflows) |
@@ -42,8 +43,8 @@ Register every new top-level document in this table.
 - Releases are built and published only on the owner's go-ahead. No workflow
   runs on a push or a pull request.
 - Third-party modules are vendored: etcli-go only in `internal/cli`, etui-go
-  only in `internal/run`, the SQLite driver only in `internal/sqlitecheck` and
-  tests.
+  only in `internal/run` and `internal/screen`, the SQLite driver only in
+  `internal/sqlitecheck` and tests.
 
 ## Verify before reporting done
 

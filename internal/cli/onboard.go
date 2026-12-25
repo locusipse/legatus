@@ -259,7 +259,7 @@ func (a *app) extract(ctx context.Context, t onboard.Tools, folder string, asked
 		total += e.USD
 	}
 	fmt.Fprintf(a.stdout, "Still to be extracted: %d, at most %.2f USD in all (--max-cost lowers it).\n", len(pending), total)
-	if !onTerminal(a) {
+	if !onTerminal(a.stdout) {
 		fmt.Fprintln(a.stdout, "To extract what was chosen, run each of these in a terminal:")
 		for _, e := range pending {
 			fmt.Fprintln(a.stdout, "  lgts forma "+strings.Join(e.Command(), " "))
@@ -284,10 +284,4 @@ func (a *app) extract(ctx context.Context, t onboard.Tools, folder string, asked
 		err = fmt.Errorf("%d extractions did not end well", len(failed))
 	}
 	return err
-}
-
-// onTerminal reports whether a person is here to answer an extraction.
-func onTerminal(a *app) bool {
-	out, ok := a.stdout.(*os.File)
-	return ok && isTerminal(os.Stdin.Fd()) && isTerminal(out.Fd()) && os.Getenv("TERM") != "dumb"
 }

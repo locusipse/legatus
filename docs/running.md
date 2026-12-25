@@ -3,6 +3,42 @@
 Some `lgts` commands do their work as a run on Centurion. This page says what
 they share; [internal/run](../internal/run) does it.
 
+## The screen
+
+`lgts` with no arguments, with standard input and output on a terminal (and
+`TERM` not `dumb`), opens the screen. Elsewhere it prints help. With no
+install it says how to install, and exits 1.
+
+| Section (`Tab`) | Shows | Keys on a line |
+|---|---|---|
+| Projects | Forma's projects, with their folder and repositories; that of the current directory first, marked `here` | `o` opens it in Forma; `p` runs `lgts repair`, `u` runs `lgts catch-up`, each after a `y` |
+| Work | The unfinished runs of Legatus's and Forma's workflows, those that wait for you first | `o` runs `lgts follow <run>` |
+| Services | What `lgts ps` lists | |
+| Install | The release and component versions the install recorded. No network is asked | |
+
+`m` opens Planar's map of projects (`planar map`). `Enter` moves to the detail
+of a line, `r` reads again, `?` lists the keys and `q` leaves. `lgts handoff`
+and `lgts .` need more than a key: a project's detail and an empty section name
+the command to type.
+
+Each section is read when it is shown, and waits at most five seconds for a
+tool; one that fails is one line of its section. Forma's list takes longer the
+more projects there are. Projects waits three seconds for it; at the opening,
+only `q` works until then. After that one line says it is still reading,
+above the list it showed before if there is one, whose projects are then marked
+`old`; `r` shows the answer once it is there. Forma has a minute. Another program gets the terminal until it ends.
+After a command of `lgts`, or a failure, what it wrote stays until you press
+`Enter` (or `Ctrl-C`).
+
+Opening, looking and leaving start no daemon and make no file
+([what the tools asked do themselves](contracts.md#the-screen)). With no daemon
+running, `centurion` reads the runs, and only those this home recorded can be
+named: the others are one line, and `s` on it starts the daemon after a `y`. A
+started daemon goes on with work that was cut short, which may call models.
+With a daemon, a run whose bundle it no longer lists, such as a retired one, is
+named from this home's records, and counted in one line when they do not have
+it.
+
 ## Before anything starts
 
 Each of these stops the command with one sentence saying what to do, and

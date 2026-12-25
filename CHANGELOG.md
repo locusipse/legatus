@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `lgts` alone on a terminal opens a screen of the projects, the work under
+  way, the services and the install. It opens Forma's and Planar's screens and
+  a run's, and starts `lgts repair` and `lgts catch-up`.
 - `lgts`: passes commands to Forma, Planar and Centurion; installs, updates,
   checks and uninstalls them; lists and stops their local services.
 - Copies the data and settings of an install under `~/.centurion`.

@@ -184,6 +184,31 @@ already running may have another.
 A daemon on a database named only by `CENTURION_DATABASE` or `--database`
 belongs to no home and is not listed.
 
+## The screen
+
+What `lgts` alone asks ([internal/screen](../internal/screen)). Each command
+runs when its section is shown, or on its key.
+
+| Relied on | Used for |
+|---|---|
+| `forma project list --json`: `id`, `name`, `folder`, `repositories` with `name` and `path` (none when not on this machine); `[]`, never `null`, when there is none | Projects; naming what a run works on; marking the project of the current directory |
+| The project of a directory is the one whose `folder` holds it, else the one with a repository at the `path` of the directory's git repository (a linked worktree's is its main repository, or the bare repository it belongs to). A repository that was moved or cloned again is marked only once `forma project list` gives its new `path` | marking it, without `forma link list`, which takes seconds longer |
+| `forma project open <id>` shows the project on the terminal | `o` on a project |
+| `planar map -h` succeeds with the help of `map` when there is one; a planar without it says `unknown subcommand`, or answers with its own help, whose first line is `planar`. `planar map` shows the map and writes nothing | `m` |
+| Of a serving daemon: `welcome.ops` lists `run.list` and `bundle.list`; `run.list` with `status` `live`, `limit` and `after` (`runs` with `id`, `definition_id`, `root_run_id`, `status`, `input`, `created_at`, and `next`); `bundle.list` (`bundles` with `name`, `definition_id`; a retired bundle is not listed, and its runs are named from the home's records or counted); a run that waits for the person is `waiting_user` | Work |
+| With no daemon: `centurion --database <database> --daemon never --json run list`, an array of the unfinished runs with the same fields, `[]` when there is none | Work |
+| A run's `input` names what it works on as `project`, `projects`, `folder` and `node` | Work |
+| What `lgts ps` relies on | Services |
+
+`lgts` starts no daemon to look, and runs `centurion run list` only when the
+database exists, so none is made. These commands may write by themselves:
+`forma project list` brings Forma's home and Planar's registry into agreement
+when they differ; when forma finds a planar this can make files that were not
+there, `planar.json` in Forma's home and Planar's database (`ledger.db` in its
+home). A list the screen is still waiting for when you leave it is stopped. And
+`centurion run list` opens the database, which SQLite may
+add files beside, and brings an older database to the current schema.
+
 ## Centurion Explorer
 
 | Relied on | Used by |

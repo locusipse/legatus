@@ -197,6 +197,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version s
 		}
 		return ExitOK
 	}
+	// lgts alone, on a terminal, is the screen. Elsewhere it is help.
+	if len(args) == 0 && onTerminal(stdout) {
+		return a.front(ctx)
+	}
 	// "." is no name a command tree takes: the command is "here" there.
 	if len(args) > 0 && args[0] == "." {
 		args = append([]string{"here"}, args[1:]...)

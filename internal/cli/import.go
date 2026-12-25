@@ -11,6 +11,7 @@ import (
 
 	"github.com/locusipse/legatus/internal/install"
 	"github.com/locusipse/legatus/internal/migrate"
+	"github.com/locusipse/legatus/internal/tool"
 )
 
 const (
@@ -21,7 +22,7 @@ const (
 // terminal returns where to read an answer from, or nil when nobody is there
 // to give one. Tests replace it.
 var terminal = func() io.Reader {
-	if isTerminal(os.Stdin.Fd()) && isTerminal(os.Stderr.Fd()) {
+	if tool.IsTerminal(os.Stdin.Fd()) && tool.IsTerminal(os.Stderr.Fd()) {
 		return os.Stdin
 	}
 	return nil

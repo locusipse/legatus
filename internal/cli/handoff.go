@@ -307,7 +307,7 @@ func (a *app) build(ctx context.Context, t handoff.Tools, r handoff.Record, open
 			continue
 		}
 		command := buildCommand(r, b)
-		if !onTerminal(a) {
+		if !onTerminal(a.stdout) {
 			// What the later ones build depends on the earlier ones.
 			if !told {
 				fmt.Fprintln(a.stdout, "To build what you approved, run these in a terminal, in this order, each when the one before it ended well:")
