@@ -4,14 +4,16 @@ Legatus puts Forma, Planar and Centurion behind one command, `lgs`: it
 installs and updates them, passes commands to them, and lists and stops their
 local services. Each tool also installs and runs without it.
 
-Status (2026-12-24): the commands below are built and tested against fake
+## Status
+
+Status (2026-12-25): the commands below are built and tested against fake
 tools and local release folders; `.`, `repair`, `catch-up`, `handoff` and
 following have also been tried against built Forma, Planar and Centurion, with a
 stand-in for the model. So has the screen `lgs` opens alone. No release is
 published. `.` and `handoff` have run against a real model a few times, `repair`
 and `catch-up` never, and nothing has run on Linux.
 
-## Install
+## Getting started
 
 The repository is private. Sign in with `gh auth login`, then:
 
