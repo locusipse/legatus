@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/locusipse/legatus/internal/price"
 	"github.com/locusipse/legatus/internal/tool"
 )
 
@@ -261,19 +262,14 @@ func (f *Facts) Plan(r Reply) (Plan, error) {
 	return plan, nil
 }
 
-// What an estimate is made of. A turn of extract reads at most readBytes of
-// facts beside what a host always sends, and writes a proposal.
+// What an estimate is made of, beside the prices of package price. A turn of
+// extract reads at most readBytes of facts.
 const (
-	readBytes     = 60_000
-	hostTokens    = 10_000
-	writeTokens   = 4_000
-	readUSD       = 3.0 / 1e6  // per token read
-	writeUSD      = 15.0 / 1e6 // per token written
-	filesASystem  = 150
-	mostSystems   = 8
-	bytesPerFile  = 60
-	bytesAtLeast  = 2_000
-	bytesPerToken = 4
+	readBytes    = 60_000
+	filesASystem = 150
+	mostSystems  = 8
+	bytesPerFile = 60
+	bytesAtLeast = 2_000
 )
 
 // estimate guesses the turns and the cost of extracting a project: one turn
@@ -294,7 +290,7 @@ func (f *Facts) estimate(p Planned) (int, float64) {
 	systems := min(mostSystems, max(repos, int(math.Ceil(float64(files)/filesASystem)), 1))
 	turns := 1 + 2*systems
 	read := min(readBytes, bytesAtLeast+bytesPerFile*files)
-	usd := float64(turns) * (float64(hostTokens+read/bytesPerToken)*readUSD + writeTokens*writeUSD)
+	usd := float64(turns) * price.Turn(read)
 	return turns, math.Ceil(usd*100) / 100
 }
 

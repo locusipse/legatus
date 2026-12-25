@@ -18,6 +18,7 @@ It depends on the tools; none of them depends on it or names it. It holds only w
 | Starting, following and answering work on Centurion | [docs/running.md](docs/running.md), [internal/run](internal/run) |
 | Link repair and catching up | [docs/running.md](docs/running.md#repairing-a-link), [internal/links](internal/links), [workflows/](workflows) |
 | Projects from a folder of repositories, `lgts .` | [docs/running.md](docs/running.md#projects-from-a-folder-of-repositories), [docs/contracts.md](docs/contracts.md#projects-from-a-folder-of-repositories), [internal/onboard](internal/onboard), [internal/cli/onboard.go](internal/cli/onboard.go) |
+| Handing a cluster over, `lgts handoff`, and its dry run | [docs/running.md](docs/running.md#handing-a-cluster-over-to-be-built), [docs/contracts.md](docs/contracts.md#handing-a-cluster-over), [internal/handoff](internal/handoff), [internal/standin](internal/standin), [internal/cli/handoff.go](internal/cli/handoff.go) |
 | Running a tool's command, git, and wording a project's text | [internal/tool](internal/tool) |
 | The workflow folders, and their tables in Centurion's `config.toml` | [docs/install.md](docs/install.md), [workflows/](workflows), [internal/folders](internal/folders) |
 | Listing and stopping services | [docs/contracts.md](docs/contracts.md), [internal/service](internal/service) |
@@ -52,9 +53,9 @@ Register every new top-level document in this table.
 With `LGTS_E2E_CENTURION` and `LGTS_E2E_CENTURIOND` naming a built
 Centurion's programs, `go test` also installs, starts and follows runs against
 them, in temporary homes. With `LGTS_E2E_FORMA` and `LGTS_E2E_PLANAR` too,
-`lgts repair` and `lgts catch-up` run on two linked projects, and `lgts .` on a
-folder of repositories, with a stand-in
-for the model. With the last two alone, `internal/onboard` runs its apply tests
+`lgts repair` and `lgts catch-up` run on two linked projects, `lgts .` on a
+folder of repositories, and `lgts handoff` through to a built branch, with a
+stand-in for the model. With the last two alone, `internal/onboard` runs its apply tests
 on them. With all four, pass `-timeout 30m`: `internal/cli` takes longer
 than the default. Without them those tests are skipped.
 

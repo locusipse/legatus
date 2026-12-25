@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/locusipse/legatus/internal/standin"
 )
 
 // Env names the file of replies for a test binary that runs as the host.
@@ -26,6 +28,9 @@ type Replies struct {
 	CatchUp []CatchUp `json:"catch_up"`
 	// Onboard is the groupings, by the first repository of the facts.
 	Onboard map[string][]Onboard `json:"onboard"`
+	// Build is what the builder of a unit writes, by unit: content by path. A
+	// unit with none writes a file of its name. The judge passes every eval.
+	Build map[string]map[string]string `json:"build"`
 }
 
 // Repair is what replaces an item.
@@ -102,7 +107,7 @@ func Script(t testing.TB, dir string, r Replies) string {
 // Main answers one call of the host; a test binary calls it when Env is set.
 func Main() int {
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
-		fmt.Println("2.1.339 (Claude Code)")
+		fmt.Println(standin.Version)
 		return 0
 	}
 	file := os.Getenv(Env)
@@ -124,29 +129,10 @@ type task struct {
 	Old      struct{ Names []string }
 	Nodes    []struct{ ID, Name string }
 	Feedback []json.RawMessage `json:"feedback"`
+	Unit     string            `json:"unit"`
+	Evals    []struct{ ID string }
 	Facts    struct {
 		Repositories []struct{ Repository string }
-	}
-}
-
-// taskOf is the last JSON object of the prompt that names a task.
-func taskOf(prompt string) (task, bool) {
-	var found task
-	ok := false
-	for at := 0; ; {
-		i := strings.Index(prompt[at:], `{"`)
-		if i < 0 {
-			return found, ok
-		}
-		at += i
-		d := json.NewDecoder(strings.NewReader(prompt[at:]))
-		var x task
-		if d.Decode(&x) == nil && x.Task != "" {
-			found, ok = x, true
-			at += int(d.InputOffset())
-		} else {
-			at++
-		}
 	}
 }
 
@@ -171,8 +157,8 @@ func answer(file string, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	x, ok := taskOf(string(prompt))
-	if !ok {
+	var x task
+	if !standin.Task(string(prompt), &x) {
 		return fmt.Errorf("the prompt has no task")
 	}
 	var said any
@@ -230,19 +216,24 @@ func answer(file string, in io.Reader, out io.Writer) error {
 			edits = append(edits, map[string]string{"node": x.Nodes[id].ID, "manifest": manifest, "text": e.Text})
 		}
 		said = map[string]any{"edits": edits, "why": reply.Why}
+	case "build":
+		files := r.Build[x.Unit]
+		if files == nil {
+			files = map[string]string{x.Unit + ".txt": x.Unit + "\n"}
+		}
+		write := []map[string]string{}
+		for path, content := range files {
+			write = append(write, map[string]string{"path": path, "content": content})
+		}
+		said = map[string]any{"read": []string{}, "write": write, "delete": []string{}}
+	case "judge":
+		verdicts := []map[string]any{}
+		for _, e := range x.Evals {
+			verdicts = append(verdicts, map[string]any{"id": e.ID, "status": "pass", "detail": "it holds", "evidence": []string{"a file"}})
+		}
+		said = map[string]any{"read": []string{}, "verdicts": verdicts}
 	default:
 		return fmt.Errorf("unknown task %q", x.Task)
 	}
-	const session = "00000000-0000-4000-8000-000000000001"
-	enc := json.NewEncoder(out)
-	if err := enc.Encode(map[string]any{"type": "system", "subtype": "init", "session_id": session, "tools": []any{}, "model": "stand-in"}); err != nil {
-		return err
-	}
-	return enc.Encode(map[string]any{
-		"type": "result", "subtype": "success", "is_error": false, "stop_reason": "end_turn", "session_id": session,
-		"num_turns": 1, "duration_ms": 1, "total_cost_usd": cost,
-		"usage":      map[string]any{"input_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 1},
-		"modelUsage": map[string]any{"stand-in": map[string]any{"inputTokens": 1}}, "permission_denials": []any{}, "result": "",
-		"structured_output": map[string]any{"answer": said, "tool_calls": nil},
-	})
+	return standin.Result(out, said, cost)
 }

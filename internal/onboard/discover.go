@@ -150,7 +150,7 @@ func nested(ctx context.Context, folder string, repos []string, skipped map[stri
 
 // submodule reports whether the index of the repository holds path as one.
 func submodule(ctx context.Context, repo, path string) bool {
-	out, err := read(ctx, repo, nil, "--literal-pathspecs", "ls-files", "--stage", "--", path)
+	out, err := tool.GitRead(ctx, repo, nil, "--literal-pathspecs", "ls-files", "--stage", "--", path)
 	return err == nil && strings.HasPrefix(string(out), "160000 ")
 }
 
@@ -196,14 +196,14 @@ func classify(ctx context.Context, dir string) string {
 		}
 		return folderOnly
 	case info.IsDir():
-		if _, err := read(ctx, dir, nil, "rev-parse", "--git-dir"); err != nil {
+		if _, err := tool.GitRead(ctx, dir, nil, "rev-parse", "--git-dir"); err != nil {
 			return "folders with a .git that git does not take"
 		}
 		return repository
 	}
 	// A .git file: a worktree, a submodule, or a repository whose Git folder
 	// is elsewhere.
-	out, err := read(ctx, dir, nil, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
+	out, err := tool.GitRead(ctx, dir, nil, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
 	if err != nil {
 		return "folders with a .git that git does not take"
 	}
@@ -228,26 +228,17 @@ func isBare(dir string) bool {
 
 // Inside reports whether dir is in a Git repository.
 func Inside(ctx context.Context, dir string) bool {
-	_, err := read(ctx, dir, nil, "rev-parse", "--git-dir")
+	_, err := tool.GitRead(ctx, dir, nil, "rev-parse", "--git-dir")
 	return err == nil
 }
 
 // Top reports whether dir is the root of a working tree.
 func Top(ctx context.Context, dir string) bool {
-	out, err := read(ctx, dir, nil, "rev-parse", "--show-toplevel")
+	out, err := tool.GitRead(ctx, dir, nil, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return false
 	}
 	a, errA := os.Stat(strings.TrimSpace(string(out)))
 	b, errB := os.Stat(dir)
 	return errA == nil && errB == nil && os.SameFile(a, b)
-}
-
-// read runs a git command that only reads, in a repository that may configure
-// anything: no program it names is started, nothing is fetched and no index is
-// refreshed. No inherited variable can name another repository.
-func read(ctx context.Context, dir string, stdin []byte, args ...string) ([]byte, error) {
-	env := append(tool.GitEnv(), "LC_ALL=C", "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
-	return tool.RunEnv(ctx, env, stdin, "git", append([]string{"-C", dir, "--no-pager",
-		"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false"}, args...)...)
 }

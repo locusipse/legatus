@@ -86,6 +86,15 @@ func Git(ctx context.Context, dir string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// GitRead runs a git command that only reads, in a repository that may
+// configure anything: no program it names is started, nothing is fetched and
+// no index is refreshed. No inherited variable can name another repository.
+func GitRead(ctx context.Context, dir string, stdin []byte, args ...string) ([]byte, error) {
+	env := append(GitEnv(), "LC_ALL=C", "GIT_NO_LAZY_FETCH=1", "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	return RunEnv(ctx, env, stdin, "git", append([]string{"-C", dir, "--no-pager",
+		"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false"}, args...)...)
+}
+
 // What the commands of a change in progress share: run gives each a process
 // group of its own, so that a stop sent to this process does not end it half
 // way, and the lock, so that the lock is held while it lives.

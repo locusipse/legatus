@@ -5,9 +5,9 @@ installs and updates them, passes commands to them, and lists and stops their
 local services. Each tool also installs and runs without it.
 
 Status (2026-12-24): the commands below are built and tested against fake
-tools and local release folders; `repair`, `catch-up` and following have also
-been tried against built Forma, Planar and Centurion, with a stand-in for the
-model. No release is published, and nothing has run against a model or on
+tools and local release folders; `.`, `repair`, `catch-up`, `handoff` and
+following have also been tried against built Forma, Planar and Centurion, with a
+stand-in for the model. No release is published, and nothing has run against a model or on
 Linux. The terminal interface is not built.
 
 ## Install
@@ -42,6 +42,7 @@ If you have an install under `~/.centurion`, read
 | `lgts .` | In a repository, opens its project as `forma .` does. In a folder of repositories, makes projects of them: a model proposes, you approve ([running work](docs/running.md#projects-from-a-folder-of-repositories)) |
 | `lgts repair [project]` | Repairs links that point at nothing: a model proposes, you approve. `--all` looks at every project ([running work](docs/running.md#repairing-a-link)) |
 | `lgts catch-up [project]` | Brings a project's pinned links forward, with the fixes it needs, on one approval |
+| `lgts handoff <node> [project]` | Hands a green cluster of a project's graph over to be built: plans the builds, tries them against stand-ins, you begin, `forma build` runs ([running work](docs/running.md#handing-a-cluster-over-to-be-built)) |
 | `lgts follow <run>` | Shows work that was started and takes your answers; `--stop` stops it ([running work](docs/running.md)) |
 
 `lgts` alone prints help. Exit codes: 0 done; 1 failed, a broken install, or

@@ -185,8 +185,10 @@ func newInstall(t *testing.T, replies fakehost.Replies) *world {
 		for _, name := range names {
 			slow := ""
 			if name == "forma" {
+				// While root/noworkflows is there, forma writes none.
+				slow = "if [ \"$1\" = workflows ] && [ \"$2\" = --json ] && [ -f '" + root + "/noworkflows' ]; then echo refused >&2; exit 2; fi\n"
 				// While root/slow is there, one change set is accepted slowly.
-				slow = "if [ \"$1\" = record ] && rm '" + root + "/slow' 2>/dev/null; then echo $PPID >'" + root + "/applying'; sleep 3; fi\n"
+				slow += "if [ \"$1\" = record ] && rm '" + root + "/slow' 2>/dev/null; then echo $PPID >'" + root + "/applying'; sleep 3; fi\n"
 				// And with root/slownew, one project is made slowly.
 				slow += "if [ \"$1 $2\" = 'project new' ] && rm '" + root + "/slownew' 2>/dev/null; then echo $PPID >'" + root + "/applying'; sleep 3; fi\n"
 			}
