@@ -4,6 +4,9 @@
 
 - Ctrl-C in a program opened from the screen no longer closes the screen on a
   busy machine, nor answers the "Press Enter" that follows.
+- Planar's map opens projects with the install's Forma when `~/.legatus/bin` is
+  not on `PATH`.
+- The Forma that the release build makes says its version, not `dev`.
 - A release holds Planar Explorer with the Node.js it runs on, and `lgs planar
   explorer` opens it. `lgs ps` lists it with its address and `lgs stop` stops
   it. A release made without it still installs and updates.
