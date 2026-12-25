@@ -1,4 +1,4 @@
-// Gives Planar Explorer the control socket a viewer has, so that lgts ps and
+// Gives Planar Explorer the control socket a viewer has, so that lgs ps and
 // stop reach it. Loaded into the page's process ahead of the page. With
 // CTRN_CONTROL set it listens there once the page serves:
 //   status      -> {"pid","uptime_ms","retires_in_ms":-2,"url"}

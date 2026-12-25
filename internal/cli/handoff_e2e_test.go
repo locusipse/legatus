@@ -85,7 +85,7 @@ func (w *world) killDaemonDuringDryRun(tmp string) {
 	w.t.Helper()
 	lock := filepath.Join(w.root, ".legatus", "centurion", "data", "centurion.db.serve.lock")
 	for start := time.Now(); time.Since(start) < time.Minute; time.Sleep(10 * time.Millisecond) {
-		if dry, _ := filepath.Glob(filepath.Join(tmp, "lgts-dry-*")); len(dry) == 0 {
+		if dry, _ := filepath.Glob(filepath.Join(tmp, "lgs-dry-*")); len(dry) == 0 {
 			continue
 		}
 		data, err := os.ReadFile(lock)
@@ -125,7 +125,7 @@ func TestHandoffWithTheRealPrograms(t *testing.T) {
 	if err := os.WriteFile(broken, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	term := faketerm.Start(t, w.lgtsIn(repo, "handoff", "shelf"))
+	term := faketerm.Start(t, w.lgsIn(repo, "handoff", "shelf"))
 	term.Wait("writing forma's build")
 	if code := term.Exit(); code != ExitFailed || !strings.Contains(flat(term.Text()), "dry run of build 1 of 1 failed") {
 		t.Fatalf("exit %d\n%s", code, term.Text())
@@ -135,7 +135,7 @@ func TestHandoffWithTheRealPrograms(t *testing.T) {
 	}
 
 	// A daemon that dies during the dry run: its step is run again.
-	term = faketerm.Start(t, w.lgtsIn(repo, "handoff", "shelf"))
+	term = faketerm.Start(t, w.lgsIn(repo, "handoff", "shelf"))
 	w.killDaemonDuringDryRun(tmp)
 	term.Wait("Hand over")
 	for range 4 {
@@ -155,7 +155,7 @@ func TestHandoffWithTheRealPrograms(t *testing.T) {
 		t.Fatal(turns, err, branches())
 	}
 
-	term = faketerm.Start(t, w.lgtsIn(repo, "handoff", "shelf"))
+	term = faketerm.Start(t, w.lgsIn(repo, "handoff", "shelf"))
 	term.Wait("Hand over")
 	approve(term)
 	term.Wait("Approve to start")
@@ -179,12 +179,12 @@ func TestHandoffWithTheRealPrograms(t *testing.T) {
 	if w.head(repo) != head {
 		t.Error("the checkout moved")
 	}
-	if left, _ := filepath.Glob(filepath.Join(tmp, "lgts-dry-*")); len(left) != 0 {
+	if left, _ := filepath.Glob(filepath.Join(tmp, "lgs-dry-*")); len(left) != 0 {
 		t.Error("a dry run left its folder:", left)
 	}
 
 	// Again: nothing to build, and no run.
-	out, err := w.lgtsIn(repo, "handoff", "shelf").CombinedOutput()
+	out, err := w.lgsIn(repo, "handoff", "shelf").CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "there is nothing to build") {
 		t.Fatal(err, string(out))
 	}

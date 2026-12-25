@@ -56,28 +56,28 @@ func TestSetAndRemoveKeepTheRest(t *testing.T) {
 }
 
 func TestSetMovesOnlyTheValue(t *testing.T) {
-	text := "[workflow_folder.lgts-forma] # here\npath = '/old' # why\n[x]\n"
-	out, err := Set(text, "lgts-forma", "/new")
-	if want := "[workflow_folder.lgts-forma] # here\npath = \"/new\" # why\n[x]\n"; err != nil || out != want {
+	text := "[workflow_folder.lgs-forma] # here\npath = '/old' # why\n[x]\n"
+	out, err := Set(text, "lgs-forma", "/new")
+	if want := "[workflow_folder.lgs-forma] # here\npath = \"/new\" # why\n[x]\n"; err != nil || out != want {
 		t.Fatalf("%q %v", out, err)
 	}
 }
 
 func TestWhatIsNotOursIsLeft(t *testing.T) {
-	added := "[workflow_folder.\"lgts-forma\"]\npath = \"/h\"\nmore = 1\n"
-	if out, err := Remove(added, "lgts-forma"); err == nil || out != added {
+	added := "[workflow_folder.\"lgs-forma\"]\npath = \"/h\"\nmore = 1\n"
+	if out, err := Remove(added, "lgs-forma"); err == nil || out != added {
 		t.Fatalf("%q %v", out, err)
 	}
 	for _, text := range []string{"workflow_folder = {}\n", "[workflow_folder]\n", "workflow_folder.a.path = \"/x\"\n"} {
-		if out, err := Set(text, "lgts-forma", "/h"); !errors.Is(err, ErrWritten) || out != text {
+		if out, err := Set(text, "lgs-forma", "/h"); !errors.Is(err, ErrWritten) || out != text {
 			t.Errorf("%q: %q %v", text, out, err)
 		}
 	}
-	if _, err := Set("", "lgts-forma", `/a"b`); err == nil {
+	if _, err := Set("", "lgs-forma", `/a"b`); err == nil {
 		t.Error("a path with a quote was written")
 	}
-	commented := "[workflow_folder.\"lgts-forma\"]\n# mine\npath = \"/h\"\n"
-	if out, err := Remove(commented, "lgts-forma"); err != nil || out != "# mine\n" {
+	commented := "[workflow_folder.\"lgs-forma\"]\n# mine\npath = \"/h\"\n"
+	if out, err := Remove(commented, "lgs-forma"); err != nil || out != "# mine\n" {
 		t.Fatalf("%q %v", out, err)
 	}
 }

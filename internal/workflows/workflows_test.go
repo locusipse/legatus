@@ -20,12 +20,12 @@ var frozen = map[string]struct {
 	version int
 	digest  string
 }{
-	"catch-up":        {2, "fff83ef10c7c2006000863f2cc2fe70ff06dc0704d6043753e426cc63dbefb21"},
+	"catch-up":        {3, "c10244d0aec7cbdcfb3e8f4023a3cbd14adb01fbda37d0200a67ae738a3e773d"},
 	"catch-up-draft":  {1, "b399c63f7415af9688dd6497721f3dec2a15ac9265f6b2ef5fbce3b7ec463570"},
-	"handoff":         {2, "e273b316e897aed2154f9544637e65dbcd8d911cd2aea91645d7651f5a507245"},
-	"onboard":         {2, "dacfcc77a8bb903932f66851a94190e7da972396e7cc49c9b222567735daa9ad"},
+	"handoff":         {3, "31f66a3d801e70b38270467f6561193364fa52111da04d09c3d431c9282e12b8"},
+	"onboard":         {3, "2c0ef3053118d3440f88d720cf4b88011bc3d41b3fcdbfdf9a6e289f00b39a09"},
 	"onboard-propose": {1, "551590acab430cb2e51d6b46985195ab042784d894b84a94b3d30d6b7431e0cc"},
-	"repair":          {2, "19d9a3857806307a3907bef725dbf83e420f3cf07dd838a751ecc6928f177fec"},
+	"repair":          {3, "6a0a06781ba30d4613715ca8a703c0f5fc8ef76b4fbf58cc1de91e3720b545ac"},
 	"repair-propose":  {1, "d2bbbd011a2494dd6c5604495af2dd44bd3ac11745f9b848d689c6839d4b1c0e"},
 }
 

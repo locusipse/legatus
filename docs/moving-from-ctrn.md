@@ -1,6 +1,6 @@
 # Moving from ctrn
 
-`lgts` replaces `ctrn` and `centurion-update`. It has no alias for either.
+`lgs` replaces `ctrn` and `centurion-update`. It has no alias for either.
 
 ## Move
 
@@ -8,19 +8,19 @@
 2. Run `sh install.sh`. In a terminal it asks whether to copy
    `~/.centurion`. Elsewhere it changes nothing until you pass
    `--copy-from-centurion` or `--fresh`.
-3. Check the result: `~/.legatus/bin/lgts check`.
+3. Check the result: `~/.legatus/bin/lgs check`.
 4. Remove the old install's `PATH` line and `~/.local/bin/ctrn`, and add
    `~/.legatus/bin` to `PATH`.
 5. Remove any setting of `CENTURION_HOME`, `FORMA_HOME` or `PLANAR_HOME` that
    names the old folders, such as an `export` line in a shell startup file. A
-   tool uses the folder its setting names, and `lgts ps` and `lgts stop` look
+   tool uses the folder its setting names, and `lgs ps` and `lgs stop` look
    only in this install's homes.
 6. If you added Centurion's plugin to Claude Code or Codex, its marketplace
    points into `~/.centurion/share/centurion`. Remove that marketplace and add
    it again from the new folder:
    `claude plugin marketplace add ~/.legatus/share/centurion` (or
    `codex plugin marketplace add ...`), then install the plugin from it.
-7. When you are satisfied, delete `~/.centurion`. `lgts` never deletes it. Do
+7. When you are satisfied, delete `~/.centurion`. `lgs` never deletes it. Do
    not run `centurion-update --uninstall` after copying unless you mean to
    remove the old programs; it keeps data and settings.
 
@@ -54,8 +54,8 @@ while the new home holds no data.
 | What | Why |
 |---|---|
 | `bin/`, `share/`, `current`, `versions/`, `manifest.json`, `tools/`, `commands/`, `run/` | The old programs and their records; move a file of your own out of them before deleting the old folder |
-| `ctrn.json` | ctrn's port and project settings; `lgts` has none |
-| `forma-projects.json` | ctrn's list of Forma projects; `lgts` keeps none |
+| `ctrn.json` | ctrn's port and project settings; `lgs` has none |
+| `forma-projects.json` | ctrn's list of Forma projects; `lgs` keeps none |
 | Sockets, daemon locks, SQLite shared-memory files | Made again when needed |
 
 Paths stored **inside** databases are not rewritten and still name the old
@@ -67,11 +67,11 @@ they are.
 
 | Before | Now |
 |---|---|
-| `ctrn check`, `ctrn update` | `lgts check`, `lgts update` |
-| `ctrn centurion ...`, `ctrn cli ...` | `lgts centurion ...` |
-| `ctrn forma ...` | `lgts forma ...` |
-| `ctrn ps`, `ctrn stop` | `lgts ps`, `lgts stop`. No `--force`: use `lgts centurion serve stop` |
+| `ctrn check`, `ctrn update` | `lgs check`, `lgs update` |
+| `ctrn centurion ...`, `ctrn cli ...` | `lgs centurion ...` |
+| `ctrn forma ...` | `lgs forma ...` |
+| `ctrn ps`, `ctrn stop` | `lgs ps`, `lgs stop`. No `--force`: use `lgs centurion serve stop` |
 | `ctrn centurion explorer` | `~/.legatus/bin/centurion-explorer` |
-| `ctrn forma explorer` | `lgts forma explorer DIR` with a Forma later than 0.2.0; `lgts forma serve DIR` with any |
+| `ctrn forma explorer` | `lgs forma explorer DIR` with a Forma later than 0.2.0; `lgs forma serve DIR` with any |
 | `ctrn forma projects`, `--project` | Run Forma in the project's folder |
 | `ctrn install-local` | No equivalent |

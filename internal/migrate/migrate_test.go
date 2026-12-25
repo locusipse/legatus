@@ -75,8 +75,8 @@ func newFixture(t *testing.T) *fixture {
 	if err := os.MkdirAll(f.release, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	fake.Write(t, f.release, "1", plat, fake.Standard("1"), []byte("lgts"))
-	if err := os.WriteFile(filepath.Join(root, "self"), []byte("lgts"), 0o755); err != nil {
+	fake.Write(t, f.release, "1", plat, fake.Standard("1"), []byte("lgs"))
+	if err := os.WriteFile(filepath.Join(root, "self"), []byte("lgs"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -181,7 +181,7 @@ func snapshot(t *testing.T, dir string) string {
 
 func (f *fixture) nothingCopied() {
 	f.t.Helper()
-	for _, p := range []string{"centurion", RecordName, stagingName, asideName, "manifest.json", "current", "bin/lgts"} {
+	for _, p := range []string{"centurion", RecordName, stagingName, asideName, "manifest.json", "current", "bin/lgs"} {
 		if _, err := os.Lstat(filepath.Join(f.home, p)); err == nil {
 			f.t.Errorf("%s was left in the new home", p)
 		}
@@ -453,7 +453,7 @@ func TestFind(t *testing.T) {
 	if _, err := Find(f.user, f.legacy); err == nil || !strings.Contains(err.Error(), "choose another LEGATUS_HOME") {
 		t.Fatal("a home that is the old install was accepted:", err)
 	}
-	// The link lgts suggests leads into the new home.
+	// The link lgs suggests leads into the new home.
 	if err := os.RemoveAll(f.legacy); err != nil {
 		t.Fatal(err)
 	}
@@ -659,7 +659,7 @@ func TestADatabaseOutsideTheOldInstall(t *testing.T) {
 // TestKilledRunHelper is the run that TestAnImportKilledAtEachStepIsFinished
 // ends in the middle: it is this test binary, run again.
 func TestKilledRunHelper(t *testing.T) {
-	at := os.Getenv("LGTS_TEST_EXIT_AT")
+	at := os.Getenv("LGS_TEST_EXIT_AT")
 	if at == "" {
 		t.Skip("run by another test")
 	}
@@ -669,14 +669,14 @@ func TestKilledRunHelper(t *testing.T) {
 		}
 		return nil
 	}
-	root := os.Getenv("LGTS_TEST_ROOT")
+	root := os.Getenv("LGS_TEST_ROOT")
 	legacy := filepath.Join(root, "u", ".centurion")
 	f := &fixture{t: t, root: root, home: filepath.Join(root, "u", ".legatus"),
 		release: filepath.Join(root, "release"), old: Old{Path: legacy, Dir: legacy}}
 	t.Fatalf("not ended at %s: %v", at, f.install(f.migration()))
 }
 
-// What lgts does on the next run: it imports only when the record says nothing
+// What lgs does on the next run: it imports only when the record says nothing
 // was copied.
 func TestAnImportKilledAtEachStepIsFinished(t *testing.T) {
 	for _, at := range steps {
@@ -684,7 +684,7 @@ func TestAnImportKilledAtEachStepIsFinished(t *testing.T) {
 			f := newFixture(t)
 			before := snapshot(t, f.legacy)
 			cmd := exec.Command(os.Args[0], "-test.run=^TestKilledRunHelper$")
-			cmd.Env = append(os.Environ(), "LGTS_TEST_EXIT_AT="+at, "LGTS_TEST_ROOT="+f.root, "TMPDIR="+t.TempDir())
+			cmd.Env = append(os.Environ(), "LGS_TEST_EXIT_AT="+at, "LGS_TEST_ROOT="+f.root, "TMPDIR="+t.TempDir())
 			out, err := cmd.CombinedOutput()
 			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 99 {
 				t.Fatalf("%v\n%s", err, out)
@@ -727,7 +727,7 @@ func TestCopyKeepsThePersonsWorkflowFolders(t *testing.T) {
 	f := newFixture(t)
 	theirs := "# mine\n[daemon]\nidle_exit = \"9m\"\n\n[workflow_folder.\"acme\"]\npath = \"/opt/acme\" # keep\n"
 	f.write("config.toml", theirs)
-	fake.Write(t, f.release, "1", plat, fake.WithWorkflows(fake.Standard("1"), "legatus"), []byte("lgts"))
+	fake.Write(t, f.release, "1", plat, fake.WithWorkflows(fake.Standard("1"), "legatus"), []byte("lgs"))
 	if err := f.install(f.migration()); err != nil {
 		t.Fatal(err)
 	}

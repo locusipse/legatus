@@ -1,7 +1,7 @@
 // Package folders keeps the tables of Centurion's config.toml that list the
-// workflow folders of an lgts install.
+// workflow folders of an lgs install.
 //
-// Each table is headed [workflow_folder."lgts-<tool>"]. Only those tables are
+// Each table is headed [workflow_folder."lgs-<tool>"]. Only those tables are
 // written or removed; every other byte of the file stays.
 package folders
 
@@ -21,7 +21,7 @@ var Tools = []string{"forma", "planar", "legatus"}
 const File = "workflows.json"
 
 // Label is the name of the table for tool.
-func Label(tool string) string { return "lgts-" + tool }
+func Label(tool string) string { return "lgs-" + tool }
 
 // Share is the folder of tool's workflows, relative to the share/ of a
 // release or of the Legatus home.
@@ -48,7 +48,7 @@ func header(label string) *regexp.Regexp {
 }
 
 func marker(label string) string {
-	return "# Written by lgts: the workflows of " + strings.TrimPrefix(label, "lgts-") + ". lgts keeps this table."
+	return "# Written by lgs: the workflows of " + strings.TrimPrefix(label, "lgs-") + ". lgs keeps this table."
 }
 
 // lines splits text after each newline, so that joining gives text again.
@@ -131,7 +131,7 @@ func Set(text, label, path string) (string, error) {
 		}
 		return strings.Join(slices.Insert(l, head+1, "path = "+value+"\n"), ""), nil
 	case head >= 0:
-		return text, fmt.Errorf("the table of %s holds keys lgts did not write and no path", label)
+		return text, fmt.Errorf("the table of %s holds keys lgs did not write and no path", label)
 	case inline.MatchString(text):
 		return text, ErrWritten
 	}
@@ -148,7 +148,7 @@ func Set(text, label, path string) (string, error) {
 }
 
 // Remove returns text without the label's table: the header, the path and the
-// comment lgts put above them. A table that holds other keys is left, and
+// comment lgs put above them. A table that holds other keys is left, and
 // reported.
 func Remove(text, label string) (string, error) {
 	l := lines(text)
@@ -157,7 +157,7 @@ func Remove(text, label string) (string, error) {
 	case head < 0:
 		return text, nil
 	case other:
-		return text, fmt.Errorf("the table of %s holds keys lgts did not write", label)
+		return text, fmt.Errorf("the table of %s holds keys lgs did not write", label)
 	}
 	end := head
 	if at >= 0 {

@@ -150,7 +150,7 @@ func Step(file string, args []string, out io.Writer) error {
 	case "record", "clean":
 		answer = map[string]any{}
 	default:
-		return fmt.Errorf("the dry run knows no build step %q: this forma is newer than lgts knows", args[1])
+		return fmt.Errorf("the dry run knows no build step %q: this forma is newer than lgs knows", args[1])
 	}
 	return json.NewEncoder(out).Encode(answer)
 }

@@ -13,12 +13,12 @@ func TestDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(installed, "manifest.json"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	self := filepath.Join(installed, "bin", "lgts")
+	self := filepath.Join(installed, "bin", "lgs")
 	for _, tc := range []struct {
 		name, env, self, want string
 		fails                 bool
 	}{
-		{name: "default", self: "/x/lgts", want: filepath.Join(user, ".legatus")},
+		{name: "default", self: "/x/lgs", want: filepath.Join(user, ".legatus")},
 		{name: "the install it runs from", self: self, want: installed},
 		{name: "the setting wins", env: "/set/here/", self: self, want: "/set/here"},
 		{name: "relative", env: "rel", self: self, fails: true},

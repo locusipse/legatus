@@ -47,7 +47,7 @@ func TestTheScreenWithTheRealPrograms(t *testing.T) {
 	}
 
 	// Without one, centurion reads the runs and no daemon is started.
-	// A run is unfinished, so lgts stop leaves the daemon: the test stops it.
+	// A run is unfinished, so lgs stop leaves the daemon: the test stops it.
 	stop := exec.Command(filepath.Join(w.root, ".legatus", "bin", "centurion"), "serve", "stop")
 	if out, err := stop.CombinedOutput(); err != nil {
 		t.Fatal(err, string(out))
@@ -57,7 +57,7 @@ func TestTheScreenWithTheRealPrograms(t *testing.T) {
 	screen.Send("\t")
 	at = seen(t, screen, 0, "legatus repair")
 	seen(t, screen, 0, id) // in the detail, which the list's line may cut
-	if out := w.run(w.repo, w.lgts, "ps"); !strings.Contains(out, "No services are running.") {
+	if out := w.run(w.repo, w.lgs, "ps"); !strings.Contains(out, "No services are running.") {
 		t.Fatal("looking started a service:\n" + out)
 	}
 	screen.Send("o")

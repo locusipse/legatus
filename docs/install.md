@@ -6,7 +6,7 @@
 
 | Path | Holds | Removed by uninstall |
 |---|---|---|
-| `bin/lgts` | The program | yes |
+| `bin/lgs` | The program | yes |
 | `bin/<name>` | One launcher per program: a shell script that sets the tool's home (Forma's also says which Centurion to start; Planar's and Planar Explorer's name each other and the programs they run) and runs the program of the current release | yes, if unchanged |
 | `share/<name>/` | Copies of the components' `share/` entries, such as Centurion's plugin and Legatus's workflows | yes |
 | `current` | Link to `versions/<release>` | yes |
@@ -29,26 +29,26 @@ Centurion reads workflows from the folders its `config.toml` lists
 whose release holds `share/<tool>/workflows/workflows.json`:
 
 ```toml
-# Written by lgts: the workflows of legatus. lgts keeps this table.
-[workflow_folder."lgts-legatus"]
+# Written by lgs: the workflows of legatus. lgs keeps this table.
+[workflow_folder."lgs-legatus"]
 path = "/home/me/.legatus/share/legatus/workflows"
 ```
 
 - The path is the same for every release, so only the set of tables changes
   with a release. A release without a folder for a tool removes its table.
-- Only tables headed `lgts-<tool>` are written or removed. Every other byte of
+- Only tables headed `lgs-<tool>` are written or removed. Every other byte of
   the file stays, including the settings brought from `~/.centurion`.
 - A new table goes at the end of the file. A failed install puts the file
   back. `uninstall` removes the tables.
-- A table is left alone, and reported, when it holds a key `lgts` did not
+- A table is left alone, and reported, when it holds a key `lgs` did not
   write, when `workflow_folder` is written as anything but
   `[workflow_folder."<name>"]` tables, or when the home's path holds a quote
   or a backslash.
 
 Legatus's folder is [workflows/](../workflows) of this repository, released as
 the `legatus` archive without the evals. Centurion grants a program and a
-folder by absolute path, so the bundles name them `@LGTS@` and `@WORK@`, and
-the install writes `bin/lgts` and `work/` of its home there as it unpacks the
+folder by absolute path, so the bundles name them `@LGS@` and `@WORK@`, and
+the install writes `bin/lgs` and `work/` of its home there as it unpacks the
 release. Every run of an install writes the same files, so nothing is
 generated when a command runs.
 
@@ -64,8 +64,8 @@ second is refused. Forma's and Planar's releases hold no folder yet.
    `versions/` that is a link or a file stops it here: nothing behind a link
    is replaced or removed.
 2. Reads `release.txt`, checks it against `SHA256SUMS`, and checks the
-   release's `lgts`. An installed `lgts` that differs is replaced first and
-   runs the rest. A failure after that leaves the new `lgts` with the old
+   release's `lgs`. An installed `lgs` that differs is replaced first and
+   runs the rest. A failure after that leaves the new `lgs` with the old
    tools.
 3. Downloads, verifies and unpacks every archive, and checks every name it
    will write in `bin/` and `share/`. A file it did not write is never
@@ -77,10 +77,10 @@ second is refused. Forma's and Planar's releases hold no folder yet.
 ## check
 
 Verifies every file of the unpacked release by checksum, the launchers,
-`share/`, `bin/lgts` and the three homes, and runs `forma --version`,
+`share/`, `bin/lgs` and the three homes, and runs `forma --version`,
 `planar --version` and `centurion version`. It reports a workflow folder whose
 table is missing or points elsewhere, and, from `centurion workflow list
---json`, a problem of a workflow or folder `lgts` listed. A problem in another
+--json`, a problem of a workflow or folder `lgs` listed. A problem in another
 folder is printed and is not a broken install. `centuriond` and the two web pages are
 not run. A release source it cannot reach is reported and is not an error.
 
@@ -96,6 +96,6 @@ is working), then removes the programs. Running viewers stop when idle. A
 recorded in `manifest.json`. `install --from-dir` names another folder, and
 `LEGATUS_REPO` another repository; the next install or update records it. To
 go from a folder back to the published releases, run `install.sh` again or
-`LEGATUS_REPO=locusipse/legatus lgts install`. A token is taken from `GH_TOKEN`, `GITHUB_TOKEN` or
+`LEGATUS_REPO=locusipse/legatus lgs install`. A token is taken from `GH_TOKEN`, `GITHUB_TOKEN` or
 `gh auth token`, and is not stored. `install.sh` downloads a private
 repository's files only with `gh`.

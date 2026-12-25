@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "onboard",
-  "version": 2,
+  "version": 3,
   "entry": "main.lua",
   "lua_version": "5.5",
   "engine_version": "lua-5.5-v11",
@@ -23,7 +23,7 @@
       "limits": {
         "worktree": "@WORK@",
         "programs": [
-          "@LGTS@"
+          "@LGS@"
         ],
         "env": {
           "allow": [
@@ -32,7 +32,7 @@
             "LEGATUS_HOME",
             "FORMA_HOME",
             "PLANAR_HOME",
-            "LGTS_GIT",
+            "LGS_GIT",
             "FORMA_PLANAR"
           ]
         },

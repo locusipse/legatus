@@ -12,7 +12,7 @@ import (
 )
 
 // installed is a home with release 1 of the fake tools, from a folder. The
-// release's lgts is the test binary, so no run replaces itself.
+// release's lgs is the test binary, so no run replaces itself.
 func installed(t *testing.T) (home, release string) {
 	t.Helper()
 	user := t.TempDir()
@@ -37,16 +37,16 @@ func installed(t *testing.T) (home, release string) {
 		t.Fatal(err)
 	}
 	release = fake.Write(t, t.TempDir(), "1", platform, fake.Standard("1"), program)
-	lgts(t, "install", "--from-dir", release)
+	lgs(t, "install", "--from-dir", release)
 	return filepath.Join(user, ".legatus"), release
 }
 
-// lgts runs a command that must succeed and returns all it says.
-func lgts(t *testing.T, args ...string) string {
+// lgs runs a command that must succeed and returns all it says.
+func lgs(t *testing.T, args ...string) string {
 	t.Helper()
 	var out bytes.Buffer
 	if code := Run(context.Background(), args, &out, &out, "test"); code != ExitOK {
-		t.Fatalf("lgts %v: exit %d\n%s", args, code, out.String())
+		t.Fatalf("lgs %v: exit %d\n%s", args, code, out.String())
 	}
 	return out.String()
 }
@@ -57,7 +57,7 @@ func TestInstallAgainUsesTheRecordedSource(t *testing.T) {
 	if err := os.Remove(program); err != nil {
 		t.Fatal(err)
 	}
-	lgts(t, "install")
+	lgs(t, "install")
 	if _, err := os.Stat(program); err != nil {
 		t.Fatal(err)
 	}
@@ -91,19 +91,19 @@ func TestAMissingReleaseFolderIsExplained(t *testing.T) {
 			t.Errorf("%s: exit %d\n%s", name, code, out.String())
 		}
 	}
-	lgts(t, "check") // works without its source
+	lgs(t, "check") // works without its source
 }
 
 func TestASettingThatLeadsElsewhereIsNamed(t *testing.T) {
 	home, release := installed(t)
 	t.Setenv("CENTURION_HOME", filepath.Join(home, "centurion"))
-	if out := lgts(t, "check"); strings.Contains(out, "CENTURION_HOME is set") {
+	if out := lgs(t, "check"); strings.Contains(out, "CENTURION_HOME is set") {
 		t.Fatal(out)
 	}
 	t.Setenv("CENTURION_HOME", t.TempDir())
 	for _, args := range [][]string{{"install", "--from-dir", release}, {"check"}, {"ps"}} {
-		if out := lgts(t, args...); !strings.Contains(out, "CENTURION_HOME is set to "+os.Getenv("CENTURION_HOME")) {
-			t.Errorf("lgts %v did not name the setting:\n%s", args, out)
+		if out := lgs(t, args...); !strings.Contains(out, "CENTURION_HOME is set to "+os.Getenv("CENTURION_HOME")) {
+			t.Errorf("lgs %v did not name the setting:\n%s", args, out)
 		}
 	}
 }

@@ -4,8 +4,8 @@
 # Write DIST/release.txt (format 1, docs/release.md) for Legatus release
 # RELEASE from the archives in DIST, named COMPONENT-VERSION-PLATFORM.tar.gz,
 # and DIST/SHA256SUMS. Each component's tag is vVERSION in its own
-# repository. A release holds one archive of each component and lgts itself,
-# lgts-PLATFORM (`make dist-lgts`), for every platform. Copies install.sh into
+# repository. A release holds one archive of each component and lgs itself,
+# lgs-PLATFORM (`make dist-lgs`), for every platform. Copies install.sh into
 # DIST, so DIST is a complete release that `install.sh --from-dir DIST` can
 # install.
 set -eu
@@ -69,15 +69,15 @@ for p in $PLATFORMS; do
 done
 
 for p in $PLATFORMS; do
-	[ -f "$dist/lgts-$p" ] ||
-		die "no lgts-$p in $dist; run make dist-lgts RELEASE=$release"
+	[ -f "$dist/lgs-$p" ] ||
+		die "no lgs-$p in $dist; run make dist-lgs RELEASE=$release"
 done
 
 mv "$out" "$dist/release.txt"
 cp "$REPO_ROOT/install.sh" "$dist/install.sh"
 (
 	cd "$dist"
-	for f in *.tar.gz lgts-* release.txt install.sh; do
+	for f in *.tar.gz lgs-* release.txt install.sh; do
 		printf '%s  %s\n' "$(sha256 "$f")" "$f"
 	done
 ) >"$dist/SHA256SUMS"

@@ -1,6 +1,6 @@
 package cli
 
-// `lgts .` opens the project of a repository, through forma, and in a folder
+// `lgs .` opens the project of a repository, through forma, and in a folder
 // of repositories makes projects of them.
 
 import (
@@ -87,8 +87,8 @@ func (a *app) here(ctx context.Context, args *onboardArgs) error {
 		for _, s := range found.Skipped {
 			a.say("%s", s)
 		}
-		return errors.New("there is nothing to open: this folder is in no Git repository and holds none that lgts looks at. " +
-			"Run 'lgts .' inside a repository, or in a folder that holds repositories")
+		return errors.New("there is nothing to open: this folder is in no Git repository and holds none that lgs looks at. " +
+			"Run 'lgs .' inside a repository, or in a folder that holds repositories")
 	}
 	t, err := onboardTools()
 	if err != nil {
@@ -157,7 +157,7 @@ func (a *app) here(ctx context.Context, args *onboardArgs) error {
 	return a.extract(ctx, t, folder, asked)
 }
 
-// totalCost is the limit on all that `lgts .` spends.
+// totalCost is the limit on all that `lgs .` spends.
 func totalCost(flag *string) (float64, error) {
 	if flag == nil {
 		return onboard.DefaultMaxUSD, nil
@@ -165,7 +165,7 @@ func totalCost(flag *string) (float64, error) {
 	return usd(*flag, onboard.MostMaxUSD)
 }
 
-// open is `lgts .` inside a repository: forma . does it.
+// open is `lgs .` inside a repository: forma . does it.
 func (a *app) open(ctx context.Context, folder string) error {
 	self, dir, err := locate()
 	if err != nil {
@@ -192,13 +192,13 @@ func (a *app) open(ctx context.Context, folder string) error {
 				more = fmt.Sprintf(" and %d more", n-5)
 			}
 			a.say("this folder is a repository that holds others (%s%s): this opens its own project, and they are not looked at. "+
-				"To make projects of them, run 'lgts .' in a folder that is in no repository", strings.Join(names, ", "), more)
+				"To make projects of them, run 'lgs .' in a folder that is in no repository", strings.Join(names, ", "), more)
 		}
 	}
 	return route.Exec(forma, "forma", []string{"."})
 }
 
-// onboarded is `lgts .` where every repository is in a project: no run is
+// onboarded is `lgs .` where every repository is in a project: no run is
 // started. What an approved plan left undone is done.
 func (a *app) onboarded(ctx context.Context, t onboard.Tools, facts *onboard.Facts, asked *float64) error {
 	if before, err := t.Load(facts.Folder); err == nil && before.Asked != "" && !before.Done {
@@ -251,7 +251,7 @@ func (a *app) extract(ctx context.Context, t onboard.Tools, folder string, asked
 	}
 	for _, e := range record.Extract {
 		if e.State == onboard.Started {
-			a.say("the extraction of %s was started before; to come back to it: lgts forma extract %s", tool.Quoted(e.Name), e.ID)
+			a.say("the extraction of %s was started before; to come back to it: lgs forma extract %s", tool.Quoted(e.Name), e.ID)
 		}
 	}
 	var pending []onboard.Extraction
@@ -259,7 +259,7 @@ func (a *app) extract(ctx context.Context, t onboard.Tools, folder string, asked
 		switch {
 		case e.State != onboard.Pending:
 		case e.ID == "":
-			a.say("%s stays chosen for extraction and is not made yet; 'lgts .' again makes it", tool.Quoted(e.Name))
+			a.say("%s stays chosen for extraction and is not made yet; 'lgs .' again makes it", tool.Quoted(e.Name))
 		default:
 			pending = append(pending, e)
 		}
@@ -275,7 +275,7 @@ func (a *app) extract(ctx context.Context, t onboard.Tools, folder string, asked
 	if !onTerminal(a.stdout) {
 		fmt.Fprintln(a.stdout, "To extract what was chosen, run each of these in a terminal:")
 		for _, e := range pending {
-			fmt.Fprintln(a.stdout, "  lgts forma "+strings.Join(e.Command(), " "))
+			fmt.Fprintln(a.stdout, "  lgs forma "+strings.Join(e.Command(), " "))
 		}
 		return nil
 	}
@@ -284,7 +284,7 @@ func (a *app) extract(ctx context.Context, t onboard.Tools, folder string, asked
 	failed, err := t.Extract(ctx, folder, func(args []string) (int, error) {
 		code, err := forma(args)
 		if errors.Is(err, errStopped) {
-			err = fmt.Errorf("%w; 'lgts .' goes on with what is left", err)
+			err = fmt.Errorf("%w; 'lgs .' goes on with what is left", err)
 		}
 		return code, err
 	}, a.say)

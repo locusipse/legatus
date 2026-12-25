@@ -38,7 +38,7 @@ type Set struct {
 	Centurion string
 	// CLI is the centurion program that asks the daemon, or "".
 	CLI string
-	// Viewers is the folder of the control sockets the launchers of an lgts
+	// Viewers is the folder of the control sockets the launchers of an lgs
 	// install give their viewers, or "".
 	Viewers string
 	// Sessions are folders where ctrn recorded the viewers it started.

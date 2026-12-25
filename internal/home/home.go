@@ -13,9 +13,9 @@ import (
 // Env is the environment variable that names the Legatus home.
 const Env = "LEGATUS_HOME"
 
-// Tool is one of the tools lgts installs and passes commands to.
+// Tool is one of the tools lgs installs and passes commands to.
 type Tool struct {
-	// Name is the tool's program, its folder in the home and its lgts command.
+	// Name is the tool's program, its folder in the home and its lgs command.
 	Name string
 	// Setting is the environment variable the tool reads its home from.
 	Setting string
@@ -57,7 +57,7 @@ func ToolOf(component string) (Tool, bool) {
 // self is installed in; else ~/.legatus. The path must be absolute.
 func Dir(self string) (string, error) {
 	h := os.Getenv(Env)
-	if h == "" && filepath.Base(self) == "lgts" && filepath.Base(filepath.Dir(self)) == "bin" {
+	if h == "" && filepath.Base(self) == "lgs" && filepath.Base(filepath.Dir(self)) == "bin" {
 		candidate := filepath.Dir(filepath.Dir(self))
 		if _, err := os.Stat(filepath.Join(candidate, "manifest.json")); err == nil {
 			h = candidate

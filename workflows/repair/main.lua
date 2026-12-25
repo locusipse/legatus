@@ -2,7 +2,7 @@
 -- item became or that nothing replaces it, code checks the proposal, and a
 -- person approves it before anything changes.
 -- Input: {"projects": [ID or name], "max_cost_usd": n, "env": {...}}.
--- Every read, check and write is done by `lgts step`, which asks forma.
+-- Every read, check and write is done by `lgs step`, which asks forma.
 local wf = require("centurion.workflow")
 
 local TURNS, TURN_USD, LEAST_USD = 3, 1.0, 0.05
@@ -10,10 +10,10 @@ local TURNS, TURN_USD, LEAST_USD = 3, 1.0, 0.05
 local input = json.decode(workflow.input())
 local spent = 0
 
--- Runs one step of lgts, or returns nil and why it did not run.
+-- Runs one step of lgs, or returns nil and why it did not run.
 local function step(key, name, value)
   local ran = json.decode(workflow.activity(key, "centurion.check@1", json.encode({
-    name = key, argv = json.array({ "lgts", "step", name }), stdin = json.encode(value), env = input.env,
+    name = key, argv = json.array({ "lgs", "step", name }), stdin = json.encode(value), env = input.env,
   })))
   if not ran.passed or ran.stdout.truncated then
     return nil, ran.stderr.text ~= "" and ran.stderr.text or "the step " .. name .. " did not finish"
@@ -121,7 +121,7 @@ for at, card in ipairs(read.cards) do
             done = done .. " Left " .. each .. "."
           end
           return wf.fail("cut_short", "The change to " .. label .. " was cut short (" .. failed ..
-            "). Run 'lgts repair' for that project again: it puts back what is half made." .. done)
+            "). Run 'lgs repair' for that project again: it puts back what is half made." .. done)
         end
         if applied.note ~= "" then
           notes[#notes + 1] = applied.note

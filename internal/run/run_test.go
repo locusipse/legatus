@@ -29,9 +29,9 @@ type fixture struct {
 }
 
 const listing = `{"format":"centurion.workflows.v1","folders":[],"workflows":[
- {"name":"legatus/repair","entry":"lgts-legatus","problems":[]},
- {"name":"legatus/part","entry":"lgts-legatus","problems":[]},
- {"name":"legatus/bad","entry":"lgts-legatus","problems":["its manifest does not parse"]},
+ {"name":"legatus/repair","entry":"lgs-legatus","problems":[]},
+ {"name":"legatus/part","entry":"lgs-legatus","problems":[]},
+ {"name":"legatus/bad","entry":"lgs-legatus","problems":["its manifest does not parse"]},
  {"name":"other/x","entry":"other","problems":[]}]}`
 
 func (f *fixture) program(name, body string) {
@@ -118,8 +118,8 @@ func TestWhatCanBeKnownEarlyStopsBeforeAnything(t *testing.T) {
 		{"a tool is missing", func(_ *fixture, r *Request) { r.Needs = []Need{{Tool: "planar"}} }, ExitNoTool, "not installed"},
 		{"a tool is too old", func(f *fixture, _ *Request) { f.program("forma", "exit 2") }, ExitOld, "too old"},
 		{"no agent host", func(_ *fixture, r *Request) { r.Hosts = []string{"codex"} }, ExitNoHost, "Codex (codex) was not found"},
-		{"no listing", func(f *fixture, _ *Request) { f.program("centurion", "exit 2") }, ExitOld, "lgts update"},
-		{"not listed", func(_ *fixture, r *Request) { r.Workflow = "legatus/none" }, ExitNotListed, "lgts install"},
+		{"no listing", func(f *fixture, _ *Request) { f.program("centurion", "exit 2") }, ExitOld, "lgs update"},
+		{"not listed", func(_ *fixture, r *Request) { r.Workflow = "legatus/none" }, ExitNotListed, "lgs install"},
 		{"a problem", func(_ *fixture, r *Request) { r.Workflow = "legatus/bad" }, ExitNotListed, "does not parse"},
 		{"no daemon", func(f *fixture, _ *Request) { f.d.Down() }, ExitNoDaemon, "did not answer"},
 		{"an old daemon", func(f *fixture, _ *Request) { f.d.Without("centurion.run.get") }, ExitOld, "too old"},

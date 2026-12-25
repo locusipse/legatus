@@ -126,7 +126,7 @@ func Archive(t testing.TB, files map[string]string) []byte {
 }
 
 // Write writes release rel into dir: one archive per component,
-// release.txt, program as lgts for platform, and SHA256SUMS. It replaces the
+// release.txt, program as lgs for platform, and SHA256SUMS. It replaces the
 // release already there.
 func Write(t testing.TB, dir, rel, platform string, comps Components, program []byte) string {
 	t.Helper()
@@ -149,7 +149,7 @@ func Write(t testing.TB, dir, rel, platform string, comps Components, program []
 	}
 	text := []byte(strings.Join(lines, "\n") + "\n")
 	write("release.txt", text, 0o644)
-	write("lgts-"+platform, program, 0o755)
-	write("SHA256SUMS", []byte(Sum(text)+"  release.txt\n"+Sum(program)+"  lgts-"+platform+"\n"), 0o644)
+	write("lgs-"+platform, program, 0o755)
+	write("SHA256SUMS", []byte(Sum(text)+"  release.txt\n"+Sum(program)+"  lgs-"+platform+"\n"), 0o644)
 	return dir
 }

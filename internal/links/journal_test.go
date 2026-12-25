@@ -24,7 +24,7 @@ type asked struct {
 	Draft  *Draft
 }
 
-const askedEnv = "LGTS_TEST_APPLY"
+const askedEnv = "LGS_TEST_APPLY"
 
 // This is the apply process of the tests below: it does nothing by itself.
 func TestApplyProcess(t *testing.T) {
@@ -189,7 +189,7 @@ func TestAnUnnotedCommitIsKept(t *testing.T) {
 	s.git("app", "commit", "-q", "-m", "Move a link record")
 	head := s.git("app", "rev-parse", "HEAD")
 	note, err := s.tools.Recover(ctx, "PRJ-app")
-	ref := "refs/lgts/removed/" + head
+	ref := "refs/lgs/removed/" + head
 	if err != nil || !strings.Contains(note, ref) || s.git("app", "rev-parse", ref) != head || s.git("app", "rev-parse", "HEAD") != start {
 		t.Fatal(note, err)
 	}

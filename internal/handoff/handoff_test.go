@@ -208,7 +208,7 @@ printf '{"path":"%s","workflows":[{"name":"forma/build"}]}' "$FORMA_HOME/workflo
 // leave, when that is not nil.
 func worker(t *testing.T, j job, leave func()) Tried {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "lgts-dry-")
+	dir, err := os.MkdirTemp("", "lgs-dry-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +306,7 @@ func TestACutListNamesACommandThatWorks(t *testing.T) {
 		b.Units = append(b.Units, name)
 	}
 	b.waves = [][]*Unit{wave}
-	const command = "lgts forma build-step plan"
+	const command = "lgs forma build-step plan"
 	p := Plan{Node: Node{ID: "top"}, Builds: []Build{b}, Whole: true}
 	if head := p.Head(); !strings.Contains(head, "Cut here") || !strings.Contains(head, command) {
 		t.Error(head)

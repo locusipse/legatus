@@ -20,7 +20,7 @@ import (
 
 const plat = "testos-testarch"
 
-// program stands in for the lgts that is running and released.
+// program stands in for the lgs that is running and released.
 const program = "program v1"
 
 type fixture struct {
@@ -151,7 +151,7 @@ func TestInstallLaysOutTheHome(t *testing.T) {
 	if err != nil || m.Release != "1" || m.FormaExplorer != "1" || m.ProgramSHA256 != fake.Sum([]byte(program)) {
 		t.Fatalf("%+v %v", m, err)
 	}
-	for _, p := range []string{"bin/lgts", "bin/forma", "bin/planar", "bin/centurion", "bin/centuriond",
+	for _, p := range []string{"bin/lgs", "bin/forma", "bin/planar", "bin/centurion", "bin/centuriond",
 		"bin/centurion-explorer", "bin/planar-explorer", "forma", "planar", "centurion/data", "centurion/config.toml",
 		"share/centurion/plugin.json", "current/forma/bin/forma"} {
 		if !exists(f.path(p)) {
@@ -226,7 +226,7 @@ func TestGoingBackNeedsNoDownload(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Remove(filepath.Join(dir, "lgts-"+plat)); err != nil {
+	if err := os.Remove(filepath.Join(dir, "lgs-"+plat)); err != nil {
 		t.Fatal(err)
 	}
 	f.self = "/nonexistent"
@@ -269,11 +269,11 @@ func TestBadReleasesChangeNothing(t *testing.T) {
 			c["forma"]["bin/centurion"] = "x"
 			return releaseDir(t, "2", c)
 		}, "two components ship a program named centurion"},
-		{"a component ships lgts", func(t *testing.T) string {
+		{"a component ships lgs", func(t *testing.T) string {
 			c := fake.Standard("2")
-			c["forma"]["bin/lgts"] = "x"
+			c["forma"]["bin/lgs"] = "x"
 			return releaseDir(t, "2", c)
-		}, "ships a program named lgts"},
+		}, "ships a program named lgs"},
 		{"one share entry in two components", func(t *testing.T) string {
 			c := fake.Standard("2")
 			c["forma"]["share/centurion/other"] = "x"
@@ -304,17 +304,17 @@ func TestBadReleasesChangeNothing(t *testing.T) {
 			write(t, filepath.Join(d, "release.txt"), read(t, filepath.Join(d, "release.txt"))+"# more\n")
 			return d
 		}, "release.txt checksum mismatch"},
-		{"no checksum for lgts", func(t *testing.T) string {
+		{"no checksum for lgs", func(t *testing.T) string {
 			d := releaseDir(t, "2", fake.Standard("2"))
 			sums, _, _ := strings.Cut(read(t, filepath.Join(d, "SHA256SUMS")), "\n")
 			write(t, filepath.Join(d, "SHA256SUMS"), sums+"\n")
 			return d
-		}, "no checksum for lgts-"},
-		{"lgts's checksum is wrong", func(t *testing.T) string {
+		}, "no checksum for lgs-"},
+		{"lgs's checksum is wrong", func(t *testing.T) string {
 			d := fake.Write(t, t.TempDir(), "2", plat, fake.Standard("2"), []byte("program v2"))
-			write(t, filepath.Join(d, "lgts-"+plat), "other")
+			write(t, filepath.Join(d, "lgs-"+plat), "other")
 			return d
-		}, "checksum mismatch for lgts-"},
+		}, "checksum mismatch for lgs-"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -334,7 +334,7 @@ func TestForeignFilesAreNeverReplaced(t *testing.T) {
 	}{
 		{"a file in bin/", "bin/centuriond", func(t *testing.T, p string) { write(t, p, "mine") }},
 		{"a link in bin/", "bin/forma", func(t *testing.T, p string) { os.Symlink("/somewhere/else", p) }},
-		{"lgts in bin/", "bin/lgts", func(t *testing.T, p string) { write(t, p, "mine") }},
+		{"lgs in bin/", "bin/lgs", func(t *testing.T, p string) { write(t, p, "mine") }},
 		{"a file in share/", "share/centurion", func(t *testing.T, p string) { write(t, p, "mine") }},
 		{"a directory in share/", "share/centurion", func(t *testing.T, p string) { os.Mkdir(p, 0o755) }},
 		{"a file where a home goes", "planar", func(t *testing.T, p string) { write(t, p, "mine") }},
@@ -373,7 +373,7 @@ func TestAnotherProgramsManifestIsRefused(t *testing.T) {
 	f := newFixture(t)
 	write(t, f.path("manifest.json"), `{"format": 1, "release": "1"}`)
 	_, err := f.installer(releaseDir(t, "1", fake.Standard("1"))).Install(t.Context())
-	wantError(t, err, "not written by lgts")
+	wantError(t, err, "not written by lgs")
 }
 
 func TestFailureAfterTheSwitchPutsEverythingBack(t *testing.T) {
@@ -509,11 +509,11 @@ func TestASecondRunIsRefusedWhileTheLockIsHeld(t *testing.T) {
 	}
 }
 
-func TestLgtsIsReplacedFirst(t *testing.T) {
+func TestLgsIsReplacedFirst(t *testing.T) {
 	released := func(t *testing.T) string {
 		return fake.Write(t, t.TempDir(), "2", plat, fake.Standard("2"), []byte("program v2"))
 	}
-	t.Run("an update replaces lgts and asks to be run again", func(t *testing.T) {
+	t.Run("an update replaces lgs and asks to be run again", func(t *testing.T) {
 		f := newFixture(t)
 		f.install(t, "1", fake.Standard("1"))
 		in := f.installer(released(t))
@@ -521,24 +521,24 @@ func TestLgtsIsReplacedFirst(t *testing.T) {
 			t.Fatalf("got %v, want ErrRestart", err)
 		}
 		m, _ := manifest.Read(f.home)
-		if read(t, f.path("bin/lgts")) != "program v2" || m.ProgramSHA256 != fake.Sum([]byte("program v2")) || m.Release != "1" {
+		if read(t, f.path("bin/lgs")) != "program v2" || m.ProgramSHA256 != fake.Sum([]byte("program v2")) || m.Release != "1" {
 			t.Fatalf("%+v", m)
 		}
 		in.Restarted = true
 		if _, err := in.Install(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if read(t, f.path("bin/lgts")) != "program v2" {
-			t.Fatal("lgts was put back")
+		if read(t, f.path("bin/lgs")) != "program v2" {
+			t.Fatal("lgs was put back")
 		}
 	})
-	t.Run("a first install puts the release's lgts in bin", func(t *testing.T) {
+	t.Run("a first install puts the release's lgs in bin", func(t *testing.T) {
 		f := newFixture(t)
 		if _, err := f.installer(released(t)).Install(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if read(t, f.path("bin/lgts")) != "program v2" {
-			t.Fatal("bin/lgts is not the release's")
+		if read(t, f.path("bin/lgs")) != "program v2" {
+			t.Fatal("bin/lgs is not the release's")
 		}
 	})
 }
@@ -631,7 +631,7 @@ func TestCheck(t *testing.T) {
 		}},
 		{"a missing launcher", "bin/forma is missing", func(t *testing.T, f fixture) { os.Remove(f.path("bin/forma")) }},
 		{"a changed launcher", "not the launcher", func(t *testing.T, f fixture) { write(t, f.path("bin/forma"), "x") }},
-		{"a changed lgts", "not the installed lgts", func(t *testing.T, f fixture) { write(t, f.path("bin/lgts"), "x") }},
+		{"a changed lgs", "not the installed lgs", func(t *testing.T, f fixture) { write(t, f.path("bin/lgs"), "x") }},
 		{"a changed plugin", "plugin.json differs", func(t *testing.T, f fixture) { write(t, f.path("share/centurion/plugin.json"), "x") }},
 		{"current moved", "does not point at release 1", func(t *testing.T, f fixture) { os.Remove(f.path("current")) }},
 		{"a missing home", "the forma home", func(t *testing.T, f fixture) { os.Remove(f.path("forma")) }},
@@ -759,7 +759,7 @@ func TestFailureAtEachSwitchStepPutsEverythingBack(t *testing.T) {
 // TestKilledRunHelper is the run that TestARunKilledAtEachStepIsFinished
 // ends in the middle: it is this test binary, run again.
 func TestKilledRunHelper(t *testing.T) {
-	step := os.Getenv("LGTS_TEST_EXIT_AT")
+	step := os.Getenv("LGS_TEST_EXIT_AT")
 	if step == "" {
 		t.Skip("run by another test")
 	}
@@ -770,8 +770,8 @@ func TestKilledRunHelper(t *testing.T) {
 		return nil
 	}
 	in := &Installer{
-		Home: os.Getenv("LGTS_TEST_HOME"), Platform: plat, Self: os.Getenv("LGTS_TEST_SELF"),
-		Source: fetch.Dir{Path: os.Getenv("LGTS_TEST_RELEASE")},
+		Home: os.Getenv("LGS_TEST_HOME"), Platform: plat, Self: os.Getenv("LGS_TEST_SELF"),
+		Source: fetch.Dir{Path: os.Getenv("LGS_TEST_RELEASE")},
 	}
 	_, err := in.Install(t.Context())
 	t.Fatalf("not ended at %s: %v", step, err)
@@ -781,8 +781,8 @@ func TestKilledRunHelper(t *testing.T) {
 func (f fixture) kill(t *testing.T, dir, step string) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestKilledRunHelper$")
-	cmd.Env = append(os.Environ(), "LGTS_TEST_EXIT_AT="+step, "LGTS_TEST_HOME="+f.home,
-		"LGTS_TEST_SELF="+f.self, "LGTS_TEST_RELEASE="+dir, "TMPDIR="+t.TempDir())
+	cmd.Env = append(os.Environ(), "LGS_TEST_EXIT_AT="+step, "LGS_TEST_HOME="+f.home,
+		"LGS_TEST_SELF="+f.self, "LGS_TEST_RELEASE="+dir, "TMPDIR="+t.TempDir())
 	out, err := cmd.CombinedOutput()
 	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 99 {
 		t.Fatalf("at %s: %v\n%s", step, err, out)
@@ -794,7 +794,7 @@ func TestARunKilledAtEachStepIsFinished(t *testing.T) {
 	wait := versionWait
 	versionWait = 5 * time.Minute
 	t.Cleanup(func() { versionWait = wait })
-	// Release 2 adds a program and a share/ entry, and has another lgts.
+	// Release 2 adds a program and a share/ entry, and has another lgs.
 	second := func() fake.Components {
 		c := fake.Standard("2")
 		c["forma"]["bin/forma-extra"] = "x"
@@ -812,7 +812,7 @@ func TestARunKilledAtEachStepIsFinished(t *testing.T) {
 					if !first {
 						f.install(t, "1", fake.Standard("1"))
 					}
-					// The running program is release 2's, as after lgts replaced itself.
+					// The running program is release 2's, as after lgs replaced itself.
 					write(t, f.self, "program v2")
 					in := released(t, "2", "program v2", second())
 					if !first {
@@ -873,7 +873,7 @@ func TestAShareMadeAfterAKilledRunIsKept(t *testing.T) {
 func TestPartialFilesOfAKilledRunAreRemoved(t *testing.T) {
 	f := newFixture(t)
 	f.install(t, "1", fake.Standard("1"))
-	left := []string{"bin/.partial-lgts-123", "bin/.partial-forma-9", ".partial-manifest.json-7", ".partial-.switch.json-7"}
+	left := []string{"bin/.partial-lgs-123", "bin/.partial-forma-9", ".partial-manifest.json-7", ".partial-.switch.json-7"}
 	kept := []string{"bin/.partial-other-123", ".partial-manifest.json-mine"}
 	put := func() {
 		for _, p := range append(left, kept...) {
@@ -949,11 +949,11 @@ func TestALinkedFolderIsLeftAlone(t *testing.T) {
 				i := f.installer(releaseDir(t, rel, fake.Standard(rel)))
 				i.Restarted = true
 				_, err := i.Install(t.Context())
-				wantError(t, err, "not a folder lgts made")
+				wantError(t, err, "not a folder lgs made")
 				keeps()
 			}
 			r, _ := f.check(t, releaseDir(t, "1", fake.Standard("1")))
-			if !slices.ContainsFunc(r.Problems, func(p string) bool { return strings.Contains(p, "not a folder lgts made") }) {
+			if !slices.ContainsFunc(r.Problems, func(p string) bool { return strings.Contains(p, "not a folder lgs made") }) {
 				t.Fatal(r.Problems)
 			}
 			if err := f.installer("").Uninstall(t.Context()); err != nil {

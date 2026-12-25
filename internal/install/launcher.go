@@ -18,7 +18,7 @@ import (
 // current release.
 func launcher(dir, component, name string) []byte {
 	var b strings.Builder
-	b.WriteString("#!/bin/sh\n# Written by lgts. An update does not replace a changed copy.\n")
+	b.WriteString("#!/bin/sh\n# Written by lgs. An update does not replace a changed copy.\n")
 	set := func(variable, value string) {
 		fmt.Fprintf(&b, "[ -n \"${%s:-}\" ] || %s=%s\nexport %s\n", variable, variable, quote(value), variable)
 	}
@@ -106,7 +106,7 @@ export EXPLORER_CENTURION_STORE
 `
 
 // viewerSocket gives a viewer a control socket in run, named for the
-// process ID it will have, so that lgts ps and stop can reach it. Forma
+// process ID it will have, so that lgs ps and stop can reach it. Forma
 // listens only for serve. A socket path the system cannot open is not set:
 // the viewer would not start.
 func viewerSocket(b *strings.Builder, run, name string) {

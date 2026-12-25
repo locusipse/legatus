@@ -18,7 +18,7 @@ PLANAR_EXPLORER_SRC = build/src/planar-explorer-$(PLANAR_EXPLORER_TAG)
 LINUX_PLATFORMS := $(filter linux-%,$(PLATFORMS))
 DARWIN_PLATFORMS := $(filter darwin-%,$(PLATFORMS))
 
-.PHONY: help check go-check lint release-doctor toolchain-image dist-lgts \
+.PHONY: help check go-check lint release-doctor toolchain-image dist-lgs \
 	dist-centurion dist-explorer dist-forma dist-planar release-manifest release \
 	release-publish dist-workflows need-release need-centurion-tag need-explorer-tag \
 	need-forma-tags need-planar-tag dist-planar-explorer need-planar-explorer-tag
@@ -32,7 +32,7 @@ help:
 	  'Releases (docs/release.md). Build and publish only on the owner'"'"'s go-ahead.' \
 	  'make release-doctor   Check this machine can build and publish; builds nothing' \
 	  'make toolchain-image  Build the Linux toolchain images' \
-	  'make dist-lgts        Build lgts for every platform: RELEASE=...' \
+	  'make dist-lgs         Build lgs for every platform: RELEASE=...' \
 	  'make dist-centurion   Build centurion archives: RELEASE=... CENTURION_TAG=v...' \
 	  'make dist-explorer    Build Explorer archives: RELEASE=... EXPLORER_TAG=v...' \
 	  'make dist-forma       Build Forma with Forma Explorer: RELEASE=... FORMA_TAG=v... FORMA_EXPLORER_TAG=v...' \
@@ -84,15 +84,15 @@ need-planar-tag:
 need-planar-explorer-tag:
 	@test -n "$(PLANAR_EXPLORER_TAG)" || { echo 'set PLANAR_EXPLORER_TAG' >&2; exit 1; }
 
-# lgts, cross-compiled for every platform without containers.
-dist-lgts: need-release
+# lgs, cross-compiled for every platform without containers.
+dist-lgs: need-release
 	mkdir -p $(DIST)
 	set -e; for p in $(PLATFORMS); do \
 	  os=$${p%%-*}; arch=$${p#*-}; \
 	  case $$arch in x86_64) arch=amd64 ;; esac; \
 	  CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath \
 	    -ldflags "-s -w -X main.version=$(RELEASE)" \
-	    -o $(DIST)/lgts-$$p ./cmd/lgts; \
+	    -o $(DIST)/lgs-$$p ./cmd/lgs; \
 	done
 
 dist-centurion: need-release need-centurion-tag
@@ -136,7 +136,7 @@ dist-workflows: need-release
 release-manifest: need-release
 	sh release/manifest.sh $(RELEASE) $(DIST)
 
-release: dist-lgts dist-workflows dist-centurion dist-explorer dist-forma dist-planar dist-planar-explorer
+release: dist-lgs dist-workflows dist-centurion dist-explorer dist-forma dist-planar dist-planar-explorer
 	sh release/manifest.sh $(RELEASE) $(DIST)
 
 release-publish: need-release

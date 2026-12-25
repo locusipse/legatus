@@ -1,4 +1,4 @@
-// Command lgts installs Forma, Planar and Centurion and passes commands to
+// Command lgs installs Forma, Planar and Centurion and passes commands to
 // them.
 package main
 

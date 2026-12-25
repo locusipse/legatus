@@ -21,7 +21,7 @@ import (
 )
 
 // modeEnv says which fake a test binary runs as.
-const modeEnv = "LGTS_FAKE"
+const modeEnv = "LGS_FAKE"
 
 // State is what the fake centurion answers, from <home>/fake.json.
 type State struct {
@@ -159,7 +159,7 @@ func served(db string) int {
 	return pid
 }
 
-// cli answers the commands lgts runs. It finds the database at
+// cli answers the commands lgs runs. It finds the database at
 // <home>/data/centurion.db.
 func cli(args []string) error {
 	home := os.Getenv("CENTURION_HOME")

@@ -1,6 +1,6 @@
 package cli
 
-// `lgts handoff` hands a green cluster of a graph over to be built: a run
+// `lgs handoff` hands a green cluster of a graph over to be built: a run
 // plans it, tries it against stand-ins and stops for the person, and forma
 // build then does the work in this terminal.
 
@@ -75,8 +75,8 @@ func (a *app) handoff(ctx context.Context, args *handoffArgs) error {
 		total = v
 	}
 	if args.Node == nil || *args.Node == "" {
-		return fmt.Errorf("%w: name a node or cluster of the graph: lgts handoff <node>. 'lgts forma query <project folder> status' "+
-			"lists the nodes, and 'lgts forma green <project folder> <node>' says whether one is ready", errUsage)
+		return fmt.Errorf("%w: name a node or cluster of the graph: lgs handoff <node>. 'lgs forma query <project folder> status' "+
+			"lists the nodes, and 'lgs forma green <project folder> <node>' says whether one is ready", errUsage)
 	}
 	c, err := a.work()
 	if err != nil {
@@ -111,7 +111,7 @@ func (a *app) handoff(ctx context.Context, args *handoffArgs) error {
 		if g.Node != nil {
 			node = g.Node.ID
 		}
-		fmt.Fprintf(a.stdout, "To see more: lgts forma green %s %s\n", shellWord(p.Folder), shellWord(node))
+		fmt.Fprintf(a.stdout, "To see more: lgs forma green %s %s\n", shellWord(p.Folder), shellWord(node))
 		return errors.New("only a green cluster is handed over; nothing was started or changed")
 	}
 	before, err := t.Load(p.ID, g.Node.ID)
@@ -227,7 +227,7 @@ func buildCommand(r handoff.Record, b handoff.Build) []string {
 
 // handoffAgain is the command that comes back to an approved plan.
 func handoffAgain(r handoff.Record) string {
-	return "lgts handoff " + shellWord(r.Name) + " " + shellWord(r.Project)
+	return "lgs handoff " + shellWord(r.Name) + " " + shellWord(r.Project)
 }
 
 // lower holds the limits of the builds that are open to total in all.
@@ -324,10 +324,10 @@ func (a *app) build(ctx context.Context, t handoff.Tools, r handoff.Record, open
 				fmt.Fprintln(a.stdout, "To build what you approved, run these in a terminal, in this order, each when the one before it ended well:")
 				told = true
 			}
-			fmt.Fprintln(a.stdout, "  lgts forma "+strings.Join(command, " "))
+			fmt.Fprintln(a.stdout, "  lgs forma "+strings.Join(command, " "))
 			continue
 		}
-		a.say("build %d of %d: lgts forma %s", i+1, n, strings.Join(command, " "))
+		a.say("build %d of %d: lgs forma %s", i+1, n, strings.Join(command, " "))
 		code, err := forma(command)
 		switch {
 		case errors.Is(err, errStopped):

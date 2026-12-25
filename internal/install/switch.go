@@ -33,14 +33,14 @@ type plan struct {
 	hadShare bool
 	// folders are the tools whose share/ entry holds a folder of workflows.
 	folders map[string]bool
-	// journal is what killed runs left, and program the checksum of the lgts
+	// journal is what killed runs left, and program the checksum of the lgs
 	// this run puts in bin/.
 	journal journal
 	program string
 }
 
 // plan lists each component's programs and share/ entries under root and
-// refuses a clash: a component that ships lgts, one name in two components,
+// refuses a clash: a component that ships lgs, one name in two components,
 // or an entry in bin/ or share/ that the installer did not create.
 func (in *Installer) plan(root string, assets []release.Asset, old manifest.Manifest, program string) (*plan, error) {
 	n := &plan{
@@ -154,7 +154,7 @@ func (in *Installer) checkSlot(name string, content []byte, old manifest.Manifes
 	return fmt.Errorf("%s exists and was not installed here", p)
 }
 
-// checkProgramSlot refuses a bin/lgts that is neither one recorded in
+// checkProgramSlot refuses a bin/lgs that is neither one recorded in
 // manifest.json or the journal nor the one about to be written.
 func (in *Installer) checkProgramSlot(old manifest.Manifest, j journal, sum string) error {
 	p := in.path("bin", Program)
@@ -174,7 +174,7 @@ type saved struct {
 	mode fs.FileMode
 }
 
-// switchTo moves current, the launchers, the share/ entries, lgts and
+// switchTo moves current, the launchers, the share/ entries, lgs and
 // manifest.json to the release, and puts all of it back if any step fails.
 // manifest.json is written last. Each share/ entry of the installer's is
 // renamed to .<name>.old and each staged .<name>.new to <name>; the .old
@@ -237,7 +237,7 @@ func (in *Installer) switchTo(m release.Manifest, assets []release.Asset, p *pla
 		}
 	}
 	dst := in.path("bin", Program)
-	backup := filepath.Join(tmp, "old-lgts")
+	backup := filepath.Join(tmp, "old-lgs")
 	hadProgram := false
 	if _, mode, ok := regular(dst); ok {
 		if err := atomicfile.Copy(dst, backup, mode); err != nil {

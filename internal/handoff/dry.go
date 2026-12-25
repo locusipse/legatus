@@ -1,7 +1,7 @@
 package handoff
 
 // The dry run: forma's own build, as `forma workflows` writes it, run by
-// centurion in a home and database of its own, with lgts in place of the
+// centurion in a home and database of its own, with lgs in place of the
 // forma program and of the model host. Nothing of the person's is read or
 // written by it, and it calls no model.
 //
@@ -87,7 +87,7 @@ func (t Tools) dry(p Plan, b Build) Tried {
 	if j.Answers.Plan, err = json.Marshal(answer); err != nil {
 		return fail(err)
 	}
-	if j.Dir, err = os.MkdirTemp("", "lgts-dry-"); err != nil {
+	if j.Dir, err = os.MkdirTemp("", "lgs-dry-"); err != nil {
 		return fail(err)
 	}
 	defer os.RemoveAll(j.Dir)
@@ -357,7 +357,7 @@ func (j job) standIn(d dryRun, folder string) error {
 	}
 	plain := func(s string) bool { return s != "" && !strings.ContainsAny(s, "\"\\\n") }
 	if !plain(program) || !plain(d.path("forma")) {
-		return errors.New("the program of forma's build is not named as lgts knows it")
+		return errors.New("the program of forma's build is not named as lgs knows it")
 	}
 	return filepath.WalkDir(folder, func(path string, e fs.DirEntry, err error) error {
 		if err != nil || !e.Type().IsRegular() {

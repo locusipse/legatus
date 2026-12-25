@@ -76,10 +76,10 @@ func (c *Client) Runs(ctx context.Context) (Listing, error) {
 	defer dc.Close()
 	for _, op := range listOps {
 		if !slices.Contains(dc.ops, op) {
-			return Listing{}, fail(ExitOld, "the running Centurion daemon cannot list runs; run 'lgts stop centurion', then 'lgts update'")
+			return Listing{}, fail(ExitOld, "the running Centurion daemon cannot list runs; run 'lgs stop centurion', then 'lgs update'")
 		}
 	}
-	unknown := fail(ExitOld, "this Centurion answers in a way lgts does not know; run 'lgts update'")
+	unknown := fail(ExitOld, "this Centurion answers in a way lgs does not know; run 'lgs update'")
 	raw, err := dc.call(ctx, "bundle.list", map[string]any{}, nil)
 	if err != nil {
 		return Listing{}, err
@@ -158,7 +158,7 @@ func (c *Client) unserved(ctx context.Context, d *daemon) (Listing, error) {
 	var all []engineRun
 	// No run is [], so null is no list.
 	if json.Unmarshal(out, &all) != nil || all == nil {
-		return Listing{}, fail(ExitOld, "this Centurion answers in a way lgts does not know; run 'lgts update'")
+		return Listing{}, fail(ExitOld, "this Centurion answers in a way lgs does not know; run 'lgs update'")
 	}
 	recorded := c.recorded()
 	return list(all, func(r engineRun) (string, bool) {

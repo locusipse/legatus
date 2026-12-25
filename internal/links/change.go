@@ -162,7 +162,7 @@ type drop struct {
 // drop puts text in the inbox of the graph in folder and reads it back.
 func (t Tools) drop(ctx context.Context, folder, text string) (drop, error) {
 	var d drop
-	name := "lgts-" + random()
+	name := "lgs-" + random()
 	if _, err := t.forma(ctx, []byte(text+"\n"), "drop", "--name", name, folder, "-"); err != nil {
 		return d, err
 	}
@@ -190,7 +190,7 @@ func (t Tools) drop(ctx context.Context, folder, text string) (drop, error) {
 // returns its ID. An error says why forma refused them.
 func (t Tools) propose(ctx context.Context, folder string, d drop, why string, edits []Edit) (string, error) {
 	set, err := json.Marshal(map[string]any{
-		"graph": d.Graph, "name": "lgts-" + random(), "text": why, "undo": "cheap",
+		"graph": d.Graph, "name": "lgs-" + random(), "text": why, "undo": "cheap",
 		"edits": edits, "statements": []any{},
 	})
 	if err != nil {

@@ -45,7 +45,7 @@ func (d *daemon) connect(ctx context.Context) (*conn, error) {
 			for _, op := range ops {
 				if !slices.Contains(c.ops, op) {
 					c.Close()
-					return nil, &Error{ExitOld, "the running Centurion daemon is too old for this; run 'lgts stop centurion', then 'lgts update'"}
+					return nil, &Error{ExitOld, "the running Centurion daemon is too old for this; run 'lgs stop centurion', then 'lgs update'"}
 				}
 			}
 			return c, nil

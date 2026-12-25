@@ -14,8 +14,8 @@ import (
 
 // The programs of a built Centurion, without which the test is skipped.
 const (
-	envCenturion  = "LGTS_E2E_CENTURION"
-	envCenturiond = "LGTS_E2E_CENTURIOND"
+	envCenturion  = "LGS_E2E_CENTURION"
+	envCenturiond = "LGS_E2E_CENTURIOND"
 )
 
 // Against the real programs: start, join, answer a question and an approval,
@@ -173,7 +173,7 @@ func TestWithARealCenturion(t *testing.T) {
 	if err := c.Follow(short, next); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"run " + next, "Which colour for the shed?", "lgts centurion gate answer"} {
+	for _, want := range []string{"run " + next, "Which colour for the shed?", "lgs centurion gate answer"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in\n%s", want, out.String())
 		}

@@ -28,19 +28,19 @@ func TestRunExitCodes(t *testing.T) {
 	}{
 		{"no arguments print help", "", ExitOK, "uninstall", ""},
 		{"help", "--help", ExitOK, "centurion", ""},
-		{"version", "--version", ExitOK, "lgts test", ""},
+		{"version", "--version", ExitOK, "lgs test", ""},
 		{"unknown command", "frobnicate", ExitUsage, "", "unknown subcommand"},
-		{"repair without forma", "repair", ExitNoTool, "", "run 'lgts install'"},
+		{"repair without forma", "repair", ExitNoTool, "", "run 'lgs install'"},
 		{"catch-up with a bad limit", "catch-up --max-cost none", ExitUsage, "", "--max-cost takes US dollars"},
 		{"a project and all", "repair app --all", ExitUsage, "", "not both"},
-		{"a step without forma", "step repair-read", ExitFailed, "", "run 'lgts install'"},
+		{"a step without forma", "step repair-read", ExitFailed, "", "run 'lgs install'"},
 		{"unknown flag", "install --home /x", ExitUsage, "", "unknown flag"},
 		{"extra argument", "uninstall now", ExitUsage, "", "error"},
 		{"empty release", "install --release= --from-dir .", ExitUsage, "", "--release needs a name"},
-		{"update with nothing installed", "update", ExitFailed, "", "run 'lgts install'"},
+		{"update with nothing installed", "update", ExitFailed, "", "run 'lgs install'"},
 		{"check with nothing installed", "check", ExitFailed, "nothing is installed", ""},
 		{"uninstall with nothing installed", "uninstall", ExitFailed, "", "nothing is installed"},
-		{"a tool that is nowhere", "forma --help", ExitNoTool, "", "run 'lgts install'"},
+		{"a tool that is nowhere", "forma --help", ExitNoTool, "", "run 'lgs install'"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, errw bytes.Buffer

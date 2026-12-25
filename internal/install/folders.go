@@ -136,7 +136,7 @@ func (in *Installer) verifyFolders(ctx context.Context, m manifest.Manifest, cen
 			if ours[entry] {
 				add("%s: %s", what, problem)
 			} else {
-				in.say("in a folder lgts did not add, %s: %s", what, problem)
+				in.say("in a folder lgs did not add, %s: %s", what, problem)
 			}
 		}
 	}

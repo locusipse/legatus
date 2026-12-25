@@ -157,7 +157,7 @@ func (r *repo) refuses(want, name string, args ...string) {
 
 var versions = map[string]string{"forma": "0.3.0", "planar": "0.2.0", "centurion": "0.4.0", "centurion-explorer": "0.4.0", "planar-explorer": "0.1.0"}
 
-// archives fills dist with a fake release, with program as lgts for this
+// archives fills dist with a fake release, with program as lgs for this
 // machine.
 func (r *repo) archives(program []byte) {
 	r.t.Helper()
@@ -170,7 +170,7 @@ func (r *repo) archives(program []byte) {
 		if p == host() && program != nil {
 			body = string(program)
 		}
-		write(r.t, filepath.Join(r.dist, "lgts-"+p), body)
+		write(r.t, filepath.Join(r.dist, "lgs-"+p), body)
 	}
 	write(r.t, filepath.Join(r.dist, "forma-explorer.version"), "0.2.0\n")
 	r.script("build-workflows.sh", append([]string{"2027.1.0", r.dist}, platforms...)...)
@@ -189,15 +189,15 @@ func TestTheManifestListsEveryArchiveAndInstalls(t *testing.T) {
 		t.Skip("no release is built for " + host())
 	}
 	r := newRepo(t)
-	lgts := filepath.Join(r.root, "lgts")
+	lgs := filepath.Join(r.root, "lgs")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	build := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags", "-X main.version=2027.1.0", "-o", lgts, "../../cmd/lgts")
+	build := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags", "-X main.version=2027.1.0", "-o", lgs, "../../cmd/lgs")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatal(string(out), err)
 	}
-	r.archives([]byte(read(t, lgts)))
+	r.archives([]byte(read(t, lgs)))
 	r.script("manifest.sh", "2027.1.0", r.dist)
 	manifest := read(t, filepath.Join(r.dist, "release.txt"))
 	for _, want := range []string{
@@ -215,7 +215,7 @@ func TestTheManifestListsEveryArchiveAndInstalls(t *testing.T) {
 		t.Errorf("%d assets", n)
 	}
 	sums := read(t, filepath.Join(r.dist, "SHA256SUMS"))
-	for _, name := range []string{"release.txt", "install.sh", "lgts-darwin-arm64", "lgts-linux-arm64", "lgts-linux-x86_64"} {
+	for _, name := range []string{"release.txt", "install.sh", "lgs-darwin-arm64", "lgs-linux-arm64", "lgs-linux-x86_64"} {
 		if !strings.Contains(sums, "  "+name+"\n") {
 			t.Errorf("SHA256SUMS lacks %s", name)
 		}
@@ -224,14 +224,14 @@ func TestTheManifestListsEveryArchiveAndInstalls(t *testing.T) {
 	if out, err := run(t, r.root, r.env, "sh", filepath.Join(r.dist, "install.sh"), "--from-dir", r.dist); err != nil {
 		t.Fatal(out, err)
 	}
-	if out, err := run(t, r.root, r.env, filepath.Join(r.root, "home", ".legatus", "bin", "lgts"), "check"); err != nil {
+	if out, err := run(t, r.root, r.env, filepath.Join(r.root, "home", ".legatus", "bin", "lgs"), "check"); err != nil {
 		t.Fatal(out, err)
 	}
 }
 
 func TestTheManifestRefusesAnIncompleteRelease(t *testing.T) {
 	for want, spoil := range map[string]func(r *repo){
-		"no lgts-linux-x86_64": func(r *repo) { os.Remove(filepath.Join(r.dist, "lgts-linux-x86_64")) },
+		"no lgs-linux-x86_64": func(r *repo) { os.Remove(filepath.Join(r.dist, "lgs-linux-x86_64")) },
 		"not a component archive": func(r *repo) {
 			write(r.t, filepath.Join(r.dist, "other-1.0-linux-arm64.tar.gz"), "x")
 		},

@@ -1,4 +1,4 @@
-// Package price holds what every cost estimate of lgts assumes, in one place.
+// Package price holds what every cost estimate of lgs assumes, in one place.
 // An estimate is not a price: what enforces a cost is the limit a run is
 // given.
 package price

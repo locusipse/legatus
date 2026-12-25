@@ -1,9 +1,9 @@
 #!/bin/sh
-# Put lgts on this machine and run `lgts install`.
+# Put lgs on this machine and run `lgs install`.
 #
-# It downloads lgts-<platform> and SHA256SUMS from a release of
+# It downloads lgs-<platform> and SHA256SUMS from a release of
 # locusipse/legatus, refuses a program whose checksum does not match, and
-# runs `lgts install` with the options it was given. The repository is
+# runs `lgs install` with the options it was given. The repository is
 # private: sign in with `gh auth login`, or set GH_TOKEN. Nothing is stored.
 #
 # POSIX sh only: it needs uname, sha256sum or shasum, and gh or curl.
@@ -14,7 +14,7 @@ release=""
 from_dir=""
 tmp=""
 
-say() { printf 'lgts-install: %s\n' "$*" >&2; }
+say() { printf 'lgs-install: %s\n' "$*" >&2; }
 die() { say "error: $*"; exit 1; }
 
 # shellcheck disable=SC2329 # run by the trap below
@@ -23,19 +23,19 @@ trap cleanup EXIT INT TERM
 
 usage() {
 	cat <<'USAGE'
-Put lgts on this machine and install Forma, Planar and Centurion.
+Put lgs on this machine and install Forma, Planar and Centurion.
 
   install.sh [--release NAME] [--from-dir DIR] [--modify-path]
              [--copy-from-centurion | --fresh]
 
 Everything goes into ~/.legatus, or into the folder LEGATUS_HOME names.
-With an install under ~/.centurion, lgts asks whether to copy its data.
+With an install under ~/.centurion, lgs asks whether to copy its data.
 Outside a terminal it changes nothing until one of the last two options
 answers.
 USAGE
 }
 
-# Read the options this script needs; all of them go to lgts.
+# Read the options this script needs; all of them go to lgs.
 n=$#
 i=0
 while [ "$i" -lt "$n" ]; do
@@ -130,8 +130,8 @@ fetch() {
 	fi
 }
 
-program=lgts-$(platform)
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/lgts-install.XXXXXX")
+program=lgs-$(platform)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/lgs-install.XXXXXX")
 fetch SHA256SUMS
 fetch "$program"
 want=$(awk -v f="$program" '$2 == f || $2 == "*" f { print $1; exit }' "$tmp/SHA256SUMS")
@@ -140,7 +140,7 @@ got=$(sha256 "$tmp/$program")
 [ "$got" = "$want" ] || die "checksum mismatch for $program: expected $want, got $got"
 chmod 755 "$tmp/$program"
 
-# lgts reads later releases from where this one came from.
+# lgs reads later releases from where this one came from.
 if [ -z "$from_dir" ]; then
 	LEGATUS_REPO=$repo
 	export LEGATUS_REPO

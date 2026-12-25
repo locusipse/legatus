@@ -589,7 +589,7 @@ func (f *Facts) Task() (string, []string) {
 		say("%d existing projects are not named to the model, to fit its turn: it adds nothing to them", n)
 	}
 	if left > 0 {
-		say("%d repositories are past what one run takes (%d, fewer when their paths are long): run 'lgts .' again for them", left, maxRepositories)
+		say("%d repositories are past what one run takes (%d, fewer when their paths are long): run 'lgs .' again for them", left, maxRepositories)
 	}
 	return task, notes
 }

@@ -1,4 +1,4 @@
-// Package route passes a command to a tool: lgts replaces itself with the
+// Package route passes a command to a tool: lgs replaces itself with the
 // tool, so arguments, standard streams, signals and the exit code are the
 // tool's own.
 package route
@@ -24,7 +24,7 @@ func Find(home, self, name string) (string, error) {
 	_, err := manifest.Read(home)
 	if err == nil {
 		if !isProgram(launcher) {
-			return "", fmt.Errorf("%s is missing from the install; run 'lgts install' to put it back", launcher)
+			return "", fmt.Errorf("%s is missing from the install; run 'lgs install' to put it back", launcher)
 		}
 		return launcher, nil
 	}
@@ -46,7 +46,7 @@ func Find(home, self, name string) (string, error) {
 			return p, nil
 		}
 	}
-	return "", fmt.Errorf("%s is %w and not on PATH; run 'lgts install' to install it", name, ErrNotFound)
+	return "", fmt.Errorf("%s is %w and not on PATH; run 'lgs install' to install it", name, ErrNotFound)
 }
 
 // Exec replaces this process with program, which gets args as they are. It

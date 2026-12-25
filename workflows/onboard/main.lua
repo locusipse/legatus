@@ -2,7 +2,7 @@
 -- them form a project, code checks the proposal, and a person approves the
 -- plan and says which projects to extract. Nothing is written before that.
 -- Input: {"folder": path, "max_cost_usd": n, "env": {...}}.
--- Every read, check and write is done by `lgts step`, which asks forma.
+-- Every read, check and write is done by `lgs step`, which asks forma.
 local wf = require("centurion.workflow")
 
 local TURNS, TURN_USD, LEAST_USD = 3, 1.0, 0.05
@@ -13,10 +13,10 @@ local ROUNDS, ASKS, SLICES = 6, 3, 100
 local input = json.decode(workflow.input())
 local spent = 0
 
--- Runs one step of lgts, or returns nil and why it did not run.
+-- Runs one step of lgs, or returns nil and why it did not run.
 local function step(key, name, value)
   local ran = json.decode(workflow.activity(key, "centurion.check@1", json.encode({
-    name = key, argv = json.array({ "lgts", "step", name }), stdin = json.encode(value), env = input.env,
+    name = key, argv = json.array({ "lgs", "step", name }), stdin = json.encode(value), env = input.env,
   })))
   if not ran.passed or ran.stdout.truncated then
     return nil, ran.stderr.text ~= "" and ran.stderr.text or "the step " .. name .. " did not finish"
@@ -150,7 +150,7 @@ for round = 1, ROUNDS do
             local applied, failed = step(key, "onboard-apply", proposal)
             if applied == nil then
               return wf.fail("cut_short", "Making the projects was cut short (" .. failed ..
-                "). Run 'lgts .' again: it keeps what was made and goes on from there.")
+                "). Run 'lgs .' again: it keeps what was made and goes on from there.")
             elseif not applied.applied then
               return finish("Nothing was changed: " .. applied.why .. ".")
             elseif not applied.more then
@@ -162,14 +162,14 @@ for round = 1, ROUNDS do
             end
           end
           if summary == nil then
-            return wf.fail("cut_short", "Not all projects were made yet. Run 'lgts .' again to go on.")
+            return wf.fail("cut_short", "Not all projects were made yet. Run 'lgs .' again to go on.")
           end
           if #selected.extract > 0 then
-            summary = summary .. "\nTo extract what you chose, 'lgts .' goes on in your terminal; if it does not, run it again."
+            summary = summary .. "\nTo extract what you chose, 'lgs .' goes on in your terminal; if it does not, run it again."
           end
           return finish(summary)
         elseif selected.stale then
-          return finish("Nothing was changed: " .. selected.refused .. ". Run 'lgts .' again.")
+          return finish("Nothing was changed: " .. selected.refused .. ". Run 'lgs .' again.")
         end
         refused = selected.refused
       end

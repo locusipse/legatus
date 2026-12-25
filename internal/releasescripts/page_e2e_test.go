@@ -21,25 +21,25 @@ import (
 
 // Planar Explorer built by the release script, installed with a built planar
 // and a forma with its viewer, and run with nothing else on PATH. Centurion is
-// a stand-in. LGTS_E2E_PAGE is a checkout of planar-explorer, which is copied;
+// a stand-in. LGS_E2E_PAGE is a checkout of planar-explorer, which is copied;
 // Node.js is the one on PATH, in place of the pinned download.
 func TestPlanarExplorerInAnInstall(t *testing.T) {
-	page, planar, forma := os.Getenv("LGTS_E2E_PAGE"), os.Getenv("LGTS_E2E_PLANAR"), os.Getenv("LGTS_E2E_FORMA")
+	page, planar, forma := os.Getenv("LGS_E2E_PAGE"), os.Getenv("LGS_E2E_PLANAR"), os.Getenv("LGS_E2E_FORMA")
 	if page == "" || planar == "" || forma == "" {
-		t.Skip("LGTS_E2E_PAGE, LGTS_E2E_PLANAR and LGTS_E2E_FORMA name no real programs")
+		t.Skip("LGS_E2E_PAGE, LGS_E2E_PLANAR and LGS_E2E_FORMA name no real programs")
 	}
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := newRepo(t)
-	lgts := filepath.Join(r.root, "lgts")
-	build := exec.Command("go", "build", "-trimpath", "-ldflags", "-X main.version=2027.1.0", "-o", lgts, "../../cmd/lgts")
+	lgs := filepath.Join(r.root, "lgs")
+	build := exec.Command("go", "build", "-trimpath", "-ldflags", "-X main.version=2027.1.0", "-o", lgs, "../../cmd/lgs")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatal(string(out), err)
 	}
-	r.archives([]byte(read(t, lgts)))
+	r.archives([]byte(read(t, lgs)))
 	for c, program := range map[string]string{"planar": planar, "forma": forma} {
 		write(t, filepath.Join(r.dist, c+"-"+versions[c]+"-"+host()+".tar.gz"),
 			string(fake.Archive(t, map[string]string{"bin/" + c: read(t, program)})))
@@ -67,7 +67,7 @@ func TestPlanarExplorerInAnInstall(t *testing.T) {
 	if out, err := run(t, r.root, env, "sh", filepath.Join(r.dist, "install.sh"), "--from-dir", r.dist); err != nil {
 		t.Fatal(out, err)
 	}
-	program := filepath.Join(home, "bin", "lgts")
+	program := filepath.Join(home, "bin", "lgs")
 	person := func(env []string, args ...string) string {
 		t.Helper()
 		out, err := run(t, r.root, env, program, args...)
@@ -87,7 +87,7 @@ func TestPlanarExplorerInAnInstall(t *testing.T) {
 		t.Fatal(projects, err)
 	}
 
-	// Each runs until it is stopped, by lgts or by this test.
+	// Each runs until it is stopped, by lgs or by this test.
 	start := func(said *regexp.Regexp, args ...string) (*exec.Cmd, string, chan error) {
 		t.Helper()
 		cmd := exec.Command(program, args...)

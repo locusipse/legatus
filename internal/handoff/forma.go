@@ -24,7 +24,7 @@ import (
 type Tools struct {
 	Forma     string
 	Centurion string // needed for the dry run alone
-	Self      string // the running lgts, which is the stand-ins of the dry run
+	Self      string // the running lgs, which is the stand-ins of the dry run
 	Home      string // the Legatus home
 }
 
@@ -116,7 +116,7 @@ func (g Green) Lacking() []string {
 	return out
 }
 
-// Eval is an eval of a unit, as far as lgts reads it.
+// Eval is an eval of a unit, as far as lgs reads it.
 type Eval struct {
 	Method string `json:"method"`
 }
@@ -154,7 +154,7 @@ type Answer struct {
 	raw          map[string]json.RawMessage
 }
 
-// The refusals of a plan that lgts acts on.
+// The refusals of a plan that lgs acts on.
 const (
 	tooLarge = "too-large" // the node has more than one build can show
 	noUnit   = "node"      // the node has nothing to build

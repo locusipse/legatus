@@ -18,7 +18,7 @@ import (
 // everything.
 func scratch(t *testing.T) string {
 	t.Helper()
-	root, err := os.MkdirTemp("/tmp", "lgts-on-")
+	root, err := os.MkdirTemp("/tmp", "lgs-on-")
 	if err != nil {
 		t.Fatal(err)
 	}

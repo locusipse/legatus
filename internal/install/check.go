@@ -75,7 +75,7 @@ func (in *Installer) verify(ctx context.Context, m manifest.Manifest) []string {
 
 	for _, name := range ownFolders {
 		if in.foreignFolder(name) {
-			add("%s is a link or a file, not a folder lgts made", in.path(name))
+			add("%s is a link or a file, not a folder lgs made", in.path(name))
 		}
 	}
 	root := in.path("versions", m.Release)
@@ -107,14 +107,14 @@ func (in *Installer) verify(ctx context.Context, m manifest.Manifest) []string {
 			case !ok:
 				add("%s is missing or is not a file", p)
 			case digest(data) != digest(launcher(in.Home, c.Name, n)) || mode&0o100 == 0:
-				add("%s is not the launcher lgts wrote", p)
+				add("%s is not the launcher lgs wrote", p)
 			default:
 				intact[n] = true
 			}
 		}
 	}
 	if data, mode, ok := regular(in.path("bin", Program)); !ok || mode&0o100 == 0 || digest(data) != m.ProgramSHA256 {
-		add("%s is missing or is not the installed lgts", in.path("bin", Program))
+		add("%s is missing or is not the installed lgs", in.path("bin", Program))
 	}
 
 	marks, err := readFiles(root)
@@ -188,7 +188,7 @@ func version(ctx context.Context, program string, args []string) (string, error)
 func (in *Installer) available(ctx context.Context, old manifest.Manifest) {
 	ctx, cancel := context.WithTimeout(ctx, sourceWait)
 	defer cancel()
-	tmp, err := os.MkdirTemp("", "lgts-")
+	tmp, err := os.MkdirTemp("", "lgs-")
 	if err != nil {
 		in.say("could not check for another release: %v", err)
 		return
@@ -201,7 +201,7 @@ func (in *Installer) available(ctx context.Context, old manifest.Manifest) {
 	case m.Release == old.Release:
 		in.say("release %s is up to date", old.Release)
 	default:
-		in.say("release %s is available (installed: %s); run lgts update", m.Release, old.Release)
+		in.say("release %s is available (installed: %s); run lgs update", m.Release, old.Release)
 		if assets, err := m.For(in.Platform); err == nil {
 			in.reportComponents(old, m, assets)
 		}

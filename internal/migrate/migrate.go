@@ -1,5 +1,5 @@
 // Package migrate copies the data and settings of an install under
-// ~/.centurion into the Centurion home of an lgts install.
+// ~/.centurion into the Centurion home of an lgs install.
 //
 // The old folder is only read. The copy is made beside its place, checked,
 // and put there in one rename, so a failure leaves both sides as they were.
@@ -40,8 +40,8 @@ var programs = []string{"bin", "share", "current", "versions", "manifest.json", 
 
 // ctrnState is what ctrn kept beside the data, and why it is not copied.
 var ctrnState = map[string]string{
-	"ctrn.json":           "ctrn's own port and project settings; lgts has none",
-	"forma-projects.json": "ctrn's list of Forma projects; lgts keeps none",
+	"ctrn.json":           "ctrn's own port and project settings; lgs has none",
+	"forma-projects.json": "ctrn's list of Forma projects; lgs keeps none",
 	"forma-projects.lock": "the lock of that list",
 }
 
@@ -106,7 +106,7 @@ type Old struct {
 }
 
 // Find returns the old install of the user, or nil. A ~/.centurion that leads
-// into the Legatus home, such as the link lgts suggests, is not one.
+// into the Legatus home, such as the link lgs suggests, is not one.
 func Find(user, home string) (*Old, error) {
 	path := filepath.Join(user, ".centurion")
 	dir, err := filepath.EvalSymlinks(path)
@@ -118,7 +118,7 @@ func Find(user, home string) (*Old, error) {
 	}
 	real := resolve(home)
 	itself := sameFolder(dir, real)
-	// The link lgts suggests leads to this install's own Centurion home.
+	// The link lgs suggests leads to this install's own Centurion home.
 	if own := resolve(filepath.Join(home, "centurion")); sameFolder(dir, own) || within(dir, own) {
 		return nil, nil
 	}
@@ -165,7 +165,7 @@ func within(p, dir string) bool {
 }
 
 // HoldsData says whether the Centurion home dir holds anything but folders
-// and the configuration lgts writes, so a copy must not replace it.
+// and the configuration lgs writes, so a copy must not replace it.
 func HoldsData(dir, defaultConfig string) (bool, error) {
 	found := false
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -196,7 +196,7 @@ type Import struct {
 	Copy bool
 	// Sessions are further folders where ctrn recorded viewers.
 	Sessions []string
-	// DefaultConfig is the config.toml lgts writes, which holds no data.
+	// DefaultConfig is the config.toml lgs writes, which holds no data.
 	DefaultConfig string
 	Say           func(format string, args ...any)
 

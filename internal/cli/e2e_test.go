@@ -19,9 +19,9 @@ import (
 // test workflow, check it, then follow a run on a terminal and answer it.
 // Every home is temporary; uninstall stops its daemon.
 func TestInstallAndFollowWithARealCenturion(t *testing.T) {
-	centurion, centuriond := os.Getenv("LGTS_E2E_CENTURION"), os.Getenv("LGTS_E2E_CENTURIOND")
+	centurion, centuriond := os.Getenv("LGS_E2E_CENTURION"), os.Getenv("LGS_E2E_CENTURIOND")
 	if centurion == "" || centuriond == "" {
-		t.Skip("set LGTS_E2E_CENTURION and LGTS_E2E_CENTURIOND to a built Centurion")
+		t.Skip("set LGS_E2E_CENTURION and LGS_E2E_CENTURIOND to a built Centurion")
 	}
 	// A socket path is short.
 	root, err := os.MkdirTemp("/tmp", "lgi")
@@ -57,9 +57,9 @@ func TestInstallAndFollowWithARealCenturion(t *testing.T) {
 		comps["legatus"]["share/legatus/workflows/"+name] = string(data)
 	}
 	release := fake.Write(t, t.TempDir(), "1", platform, comps, program)
-	lgts(t, "install", "--from-dir", release, "--fresh")
-	t.Cleanup(func() { t.Log(lgts(t, "uninstall")) })
-	if out := lgts(t, "check"); !strings.Contains(out, "the install is sound") {
+	lgs(t, "install", "--from-dir", release, "--fresh")
+	t.Cleanup(func() { t.Log(lgs(t, "uninstall")) })
+	if out := lgs(t, "check"); !strings.Contains(out, "the install is sound") {
 		t.Fatal(out)
 	}
 
@@ -94,7 +94,7 @@ func TestInstallAndFollowWithARealCenturion(t *testing.T) {
 	term.Send("\r")
 	term.Wait("fence red.")
 	term.Send("q")
-	if code := term.Exit(); code != ExitOK || !strings.Contains(term.Text(), "lgts follow "+id) {
+	if code := term.Exit(); code != ExitOK || !strings.Contains(term.Text(), "lgs follow "+id) {
 		t.Fatal(code, term.Text())
 	}
 	term = faketerm.Start(t, command("follow", id))

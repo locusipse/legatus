@@ -23,7 +23,7 @@ import (
 // The tests run the built program, as a person would, in a fresh home and
 // against local releases of fake tools.
 
-// programs holds lgts built as releases 1 and 2.
+// programs holds lgs built as releases 1 and 2.
 var programs = map[string][]byte{}
 
 var platform string
@@ -35,12 +35,12 @@ func TestMain(m *testing.M) {
 		arch = "x86_64"
 	}
 	platform = runtime.GOOS + "-" + arch
-	dir, err := os.MkdirTemp("", "lgts-test-")
+	dir, err := os.MkdirTemp("", "lgs-test-")
 	if err != nil {
 		panic(err)
 	}
 	for _, rel := range []string{"1", "2"} {
-		out := filepath.Join(dir, "lgts-"+rel)
+		out := filepath.Join(dir, "lgs-"+rel)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags", "-X main.version="+rel, "-o", out, ".")
 		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
@@ -119,9 +119,9 @@ func (m *machine) run(program string, args ...string) result {
 	return finish(m.t, m.command(program, args...))
 }
 
-func (m *machine) lgts(args ...string) result {
+func (m *machine) lgs(args ...string) result {
 	m.t.Helper()
-	return m.run(filepath.Join(m.legatus, "bin", "lgts"), args...)
+	return m.run(filepath.Join(m.legatus, "bin", "lgs"), args...)
 }
 
 func (m *machine) bootstrap(args ...string) result {
@@ -165,15 +165,15 @@ func TestBootstrapInstallAndHomes(t *testing.T) {
 			t.Errorf("%s was made", own)
 		}
 	}
-	expect(t, m.lgts("--version"), 0, "lgts 1")
-	expect(t, m.lgts("check"), 0, "release 1 is up to date", "the install is sound")
+	expect(t, m.lgs("--version"), 0, "lgs 1")
+	expect(t, m.lgs("check"), 0, "release 1 is up to date", "the install is sound")
 
 	for tool, home := range map[string]string{
 		"forma": "FORMA_HOME=" + m.legatus + "/forma", "planar": "PLANAR_HOME=" + m.legatus + "/planar",
 		"centurion": "CENTURION_HOME=" + m.legatus + "/centurion",
 	} {
-		// Through lgts and straight from bin/, the home is the same.
-		expect(t, m.lgts(tool, "go"), 0, "program="+tool, home+"\n")
+		// Through lgs and straight from bin/, the home is the same.
+		expect(t, m.lgs(tool, "go"), 0, "program="+tool, home+"\n")
 		expect(t, m.run(filepath.Join(m.legatus, "bin", tool), "go"), 0, home+"\n")
 	}
 	for _, p := range []string{"centuriond", "centurion-explorer"} {
@@ -184,16 +184,16 @@ func TestBootstrapInstallAndHomes(t *testing.T) {
 
 	// planar finds the install's page, and the page its planar and forma.
 	bin := m.legatus + "/bin/"
-	expect(t, m.lgts("planar", "explorer", "--port", "0"), 0, "PLANAR_EXPLORER="+bin+"planar-explorer\n", "arg=[explorer]\narg=[--port]\narg=[0]\n")
+	expect(t, m.lgs("planar", "explorer", "--port", "0"), 0, "PLANAR_EXPLORER="+bin+"planar-explorer\n", "arg=[explorer]\narg=[--port]\narg=[0]\n")
 	expect(t, m.run(bin+"planar-explorer", "--no-open"), 0, "PLANAR_HOME="+m.legatus+"/planar\n",
 		"PLANAR_EXPLORER_PLANAR="+bin+"planar\n", "PLANAR_EXPLORER_FORMA="+bin+"forma\n", "arg=[--no-open]\n")
 
 	// What the person has set wins.
 	m.env = append(m.env, "FORMA_HOME=/their forma", "EXPLORER_DAEMON_COMMAND=/their/centuriond", "EXPLORER_CENTURION=/their/centurion", "PLANAR_EXPLORER=/their/page",
 		"PLANAR_EXPLORER_PLANAR=/their/planar", "PLANAR_EXPLORER_FORMA=/their/forma")
-	expect(t, m.lgts("planar", "go"), 0, "PLANAR_EXPLORER=/their/page\n")
+	expect(t, m.lgs("planar", "go"), 0, "PLANAR_EXPLORER=/their/page\n")
 	expect(t, m.run(filepath.Join(m.legatus, "bin", "planar-explorer")), 0, "PLANAR_EXPLORER_PLANAR=/their/planar\n", "PLANAR_EXPLORER_FORMA=/their/forma\n")
-	expect(t, m.lgts("forma", "go"), 0, "FORMA_HOME=/their forma\n")
+	expect(t, m.lgs("forma", "go"), 0, "FORMA_HOME=/their forma\n")
 	expect(t, m.run(filepath.Join(m.legatus, "bin", "centurion-explorer")), 0, "EXPLORER_DAEMON_COMMAND=/their/centuriond\n", "EXPLORER_CENTURION=/their/centurion\n")
 }
 
@@ -206,10 +206,10 @@ func TestAHomeBehindALink(t *testing.T) {
 	}
 	m.env[0] = "HOME=" + link
 	m.installed()
-	expect(t, m.lgts("check"), 0, "the install is sound")
-	expect(t, m.run(filepath.Join(link, ".legatus", "bin", "lgts"), "check"), 0, "the install is sound")
-	expect(t, m.lgts("update"), 0)
-	expect(t, m.lgts("forma", "go"), 0, "FORMA_HOME="+link+"/.legatus/forma\n")
+	expect(t, m.lgs("check"), 0, "the install is sound")
+	expect(t, m.run(filepath.Join(link, ".legatus", "bin", "lgs"), "check"), 0, "the install is sound")
+	expect(t, m.lgs("update"), 0)
+	expect(t, m.lgs("forma", "go"), 0, "FORMA_HOME="+link+"/.legatus/forma\n")
 }
 
 func TestAHomeWithOddCharacters(t *testing.T) {
@@ -217,8 +217,8 @@ func TestAHomeWithOddCharacters(t *testing.T) {
 	m.legatus = filepath.Join(m.user, `my "legatus" $HOME 'x'`)
 	m.env = append(m.env, "LEGATUS_HOME="+m.legatus)
 	m.installed()
-	expect(t, m.lgts("planar", "go"), 0, "PLANAR_HOME="+m.legatus+"/planar\n")
-	expect(t, m.lgts("check"), 0, "the install is sound")
+	expect(t, m.lgs("planar", "go"), 0, "PLANAR_HOME="+m.legatus+"/planar\n")
+	expect(t, m.lgs("check"), 0, "the install is sound")
 }
 
 func TestAToolGetsEverythingUnchanged(t *testing.T) {
@@ -234,24 +234,24 @@ esac
 `
 	m.publish("1", c)
 	expect(t, m.bootstrap("--from-dir", m.release), 0)
-	lgts := filepath.Join(m.legatus, "bin", "lgts")
+	lgs := filepath.Join(m.legatus, "bin", "lgs")
 
 	args := []string{"raw", "", "two words", "line\nbreak", "\xff\xfe", "--help", "--version", "--", "-h", "install", "$HOME", "*"}
-	cmd := m.command(lgts, append([]string{"forma"}, args...)...)
+	cmd := m.command(lgs, append([]string{"forma"}, args...)...)
 	cmd.Stdin = strings.NewReader("from stdin")
 	r := finish(t, cmd)
 	if want := strings.Join(args, "\x00") + "\x00from stdin"; r.out != want || r.err != "to-stderr\n" || r.code != 7 {
 		t.Fatalf("%q %q %d", r.out, r.err, r.code)
 	}
 
-	// No process stays between: the tool has lgts's process ID and gets its
+	// No process stays between: the tool has lgs's process ID and gets its
 	// signals.
-	cmd = m.command(lgts, "forma", "pid")
+	cmd = m.command(lgs, "forma", "pid")
 	r = finish(t, cmd)
 	if r.out != strconv.Itoa(cmd.Process.Pid)+"\n" {
-		t.Fatalf("pid %q, lgts was %d", r.out, cmd.Process.Pid)
+		t.Fatalf("pid %q, lgs was %d", r.out, cmd.Process.Pid)
 	}
-	cmd = m.command(lgts, "forma", "wait")
+	cmd = m.command(lgs, "forma", "wait")
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -273,40 +273,40 @@ esac
 
 func TestWithoutAnInstall(t *testing.T) {
 	m := newMachine(t)
-	lgts := filepath.Join(m.dir, "lgts")
-	if err := os.WriteFile(lgts, programs["1"], 0o755); err != nil {
+	lgs := filepath.Join(m.dir, "lgs")
+	if err := os.WriteFile(lgs, programs["1"], 0o755); err != nil {
 		t.Fatal(err)
 	}
-	expect(t, m.run(lgts, "planar", "list"), 127, "planar is not installed", "lgts install")
+	expect(t, m.run(lgs, "planar", "list"), 127, "planar is not installed", "lgs install")
 
-	// A link to lgts named for the tool is not the tool.
-	if err := os.Symlink(lgts, filepath.Join(m.tools, "forma")); err != nil {
+	// A link to lgs named for the tool is not the tool.
+	if err := os.Symlink(lgs, filepath.Join(m.tools, "forma")); err != nil {
 		t.Fatal(err)
 	}
-	expect(t, m.run(lgts, "forma"), 127, "forma is not installed")
+	expect(t, m.run(lgs, "forma"), 127, "forma is not installed")
 
 	if err := os.WriteFile(filepath.Join(m.tools, "planar"), []byte(fake.Script("planar", "path")), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	expect(t, m.run(lgts, "planar", "list"), 0, "release=path", "arg=[list]", "PLANAR_HOME=\n")
+	expect(t, m.run(lgs, "planar", "list"), 0, "release=path", "arg=[list]", "PLANAR_HOME=\n")
 }
 
-func TestUpdateReplacesLgtsFirst(t *testing.T) {
+func TestUpdateReplacesLgsFirst(t *testing.T) {
 	m := newMachine(t).installed()
 	m.publish("2", fake.Standard("2"))
-	expect(t, m.lgts("check"), 0, "release 2 is available", "the install is sound")
-	expect(t, m.lgts("--version"), 0, "lgts 1")
+	expect(t, m.lgs("check"), 0, "release 2 is available", "the install is sound")
+	expect(t, m.lgs("--version"), 0, "lgs 1")
 
-	expect(t, m.lgts("update"), 0, "replaced lgts", "moved from release 1 to 2", "planar: 1 -> 2")
-	expect(t, m.lgts("--version"), 0, "lgts 2")
-	expect(t, m.lgts("forma", "go"), 0, "release=2")
-	expect(t, m.lgts("check"), 0, "release 2 is up to date", "the install is sound")
+	expect(t, m.lgs("update"), 0, "replaced lgs", "moved from release 1 to 2", "planar: 1 -> 2")
+	expect(t, m.lgs("--version"), 0, "lgs 2")
+	expect(t, m.lgs("forma", "go"), 0, "release=2")
+	expect(t, m.lgs("check"), 0, "release 2 is up to date", "the install is sound")
 
 	// Back to the release before, by name.
 	m.publish("1", fake.Standard("1"))
-	expect(t, m.lgts("update", "--release", "1"), 0, "moved from release 2 to 1")
-	expect(t, m.lgts("--version"), 0, "lgts 1")
-	expect(t, m.lgts("check"), 0, "the install is sound")
+	expect(t, m.lgs("update", "--release", "1"), 0, "moved from release 2 to 1")
+	expect(t, m.lgs("--version"), 0, "lgs 1")
+	expect(t, m.lgs("check"), 0, "the install is sound")
 }
 
 func TestAFailedUpdateLeavesTheInstall(t *testing.T) {
@@ -315,9 +315,9 @@ func TestAFailedUpdateLeavesTheInstall(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(m.release, "forma-2-"+platform+".tar.gz"), []byte("cut"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	expect(t, m.lgts("update"), 1, "checksum mismatch")
-	expect(t, m.lgts("forma", "go"), 0, "release=1")
-	expect(t, m.lgts("check"), 0, "release 1 is installed", "the install is sound")
+	expect(t, m.lgs("update"), 1, "checksum mismatch")
+	expect(t, m.lgs("forma", "go"), 0, "release=1")
+	expect(t, m.lgs("check"), 0, "release 1 is installed", "the install is sound")
 }
 
 func TestCheckTellsBrokenFromFine(t *testing.T) {
@@ -325,14 +325,14 @@ func TestCheckTellsBrokenFromFine(t *testing.T) {
 	if err := os.Remove(filepath.Join(m.legatus, "bin", "planar")); err != nil {
 		t.Fatal(err)
 	}
-	expect(t, m.lgts("check"), 1, "broken:", "bin/planar is missing")
-	expect(t, m.lgts("planar"), 1, "lgts install")
-	expect(t, m.lgts("install", "--from-dir", m.release), 0)
-	expect(t, m.lgts("check"), 0)
+	expect(t, m.lgs("check"), 1, "broken:", "bin/planar is missing")
+	expect(t, m.lgs("planar"), 1, "lgs install")
+	expect(t, m.lgs("install", "--from-dir", m.release), 0)
+	expect(t, m.lgs("check"), 0)
 	if err := os.RemoveAll(m.release); err != nil {
 		t.Fatal(err)
 	}
-	expect(t, m.lgts("check"), 0, "could not check for another release", "the install is sound")
+	expect(t, m.lgs("check"), 0, "could not check for another release", "the install is sound")
 }
 
 func TestModifyPathAddsOneLine(t *testing.T) {
@@ -357,7 +357,7 @@ func TestUninstall(t *testing.T) {
 	if err := os.WriteFile(data, []byte("data"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	expect(t, m.lgts("uninstall"), 0, "kept the data")
+	expect(t, m.lgs("uninstall"), 0, "kept the data")
 	for _, p := range []string{"bin", "current", "versions", "share", "manifest.json", ".lock"} {
 		if _, err := os.Lstat(filepath.Join(m.legatus, p)); err == nil {
 			t.Errorf("%s was left", p)
@@ -378,7 +378,7 @@ func TestBootstrapRefusesAProgramItCannotVerify(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newMachine(t)
 			m.publish("1", fake.Standard("1"))
-			sums := fmt.Sprintf(tc.sums, "lgts-"+platform)
+			sums := fmt.Sprintf(tc.sums, "lgs-"+platform)
 			if err := os.WriteFile(filepath.Join(m.release, "SHA256SUMS"), []byte(sums), 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -392,7 +392,7 @@ func TestBootstrapRefusesAProgramItCannotVerify(t *testing.T) {
 
 func TestBootstrapDownloadsWithGh(t *testing.T) {
 	m := newMachine(t)
-	// The program stands in for lgts, so nothing goes to the network.
+	// The program stands in for lgs, so nothing goes to the network.
 	fake.Write(t, m.release, "1", platform, fake.Standard("1"), []byte("#!/bin/sh\necho \"ran $* from $LEGATUS_REPO\"\n"))
 	gh := `#!/bin/sh
 echo "$*" >>"$HOME/gh.log"
@@ -408,7 +408,7 @@ cp "` + m.release + `/$file" "$dir/"
 	}
 	expect(t, m.bootstrap("--release", "1"), 0, "ran install --release 1 from locusipse/legatus")
 	log, err := os.ReadFile(filepath.Join(m.user, "gh.log"))
-	if err != nil || !strings.Contains(string(log), "release download v1 -R locusipse/legatus -p lgts-"+platform) {
+	if err != nil || !strings.Contains(string(log), "release download v1 -R locusipse/legatus -p lgs-"+platform) {
 		t.Fatalf("%s %v", log, err)
 	}
 }

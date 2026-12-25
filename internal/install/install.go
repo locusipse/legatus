@@ -6,7 +6,7 @@
 // later step fails it puts current, bin/, share/ and manifest.json back, so
 // a failed install leaves the previous one working.
 //
-//	bin/               lgts and one launcher per program
+//	bin/               lgs and one launcher per program
 //	share/<name>/      copies of the components' share/ entries
 //	current            link to versions/<release>
 //	versions/          the current release and the one before it
@@ -38,21 +38,21 @@ import (
 )
 
 // Program is this program's name in bin/ and in a release.
-const Program = "lgts"
+const Program = "lgs"
 
 // Files an unpacked release keeps beside its components.
 const (
 	completeName = ".complete" // the release manifest; written last
 	filesName    = ".files.json"
-	cachedName   = ".lgts" // the release's lgts, so going back needs no download
+	cachedName   = ".lgs" // the release's lgs, so going back needs no download
 )
 
 var (
 	// ErrLocked means another install, update or uninstall holds the lock.
 	ErrLocked = errors.New("another install or update is running")
-	// ErrRestart means bin/lgts was replaced by the release's copy; the
+	// ErrRestart means bin/lgs was replaced by the release's copy; the
 	// caller runs that one instead.
-	ErrRestart = errors.New("lgts was replaced")
+	ErrRestart = errors.New("lgs was replaced")
 )
 
 // reached runs after each step of the switch; tests make it fail, to exercise
@@ -68,7 +68,7 @@ type Installer struct {
 	Release  string       // "" for the latest
 	Self     string       // path of the running program
 	// Restarted says the running program is the one a previous step of this
-	// run put in bin/, so it does not replace bin/lgts and restart again.
+	// run put in bin/, so it does not replace bin/lgs and restart again.
 	Restarted bool
 	Log       func(format string, args ...any)
 	Now       func() time.Time
@@ -119,7 +119,7 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	}
 	for _, name := range ownFolders {
 		if in.foreignFolder(name) {
-			return Result{}, fmt.Errorf("%s is a link or a file, not a folder lgts made; nothing was changed", in.path(name))
+			return Result{}, fmt.Errorf("%s is a link or a file, not a folder lgs made; nothing was changed", in.path(name))
 		}
 	}
 	if err := in.cleanStaging(); err != nil {
@@ -132,7 +132,7 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	if err := in.cleanPartial(slices.Concat(sortedKeys(old.Launchers), sortedKeys(j.Launchers))); err != nil {
 		return Result{}, err
 	}
-	tmp, err := os.MkdirTemp("", "lgts-")
+	tmp, err := os.MkdirTemp("", "lgs-")
 	if err != nil {
 		return Result{}, fmt.Errorf("create a temporary directory: %w", err)
 	}
@@ -146,13 +146,13 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	// An installed lgts is replaced first, so that a release can change how
+	// An installed lgs is replaced first, so that a release can change how
 	// it is installed. A first install puts it in bin/ with everything else.
 	if old.Release != "" && !in.Restarted && !sameContent(program, in.Self) {
 		if err := in.replaceProgram(program, old); err != nil {
 			return Result{}, err
 		}
-		in.say("replaced lgts with the copy in release %s", m.Release)
+		in.say("replaced lgs with the copy in release %s", m.Release)
 		return Result{}, ErrRestart
 	}
 	assets, err := m.For(in.Platform)
@@ -291,7 +291,7 @@ func (in *Installer) lock() (func(), error) {
 	}
 }
 
-// cleanPartial removes the temporary files a killed run left beside lgts, the
+// cleanPartial removes the temporary files a killed run left beside lgs, the
 // named launchers, manifest.json and the journal. It runs under the lock.
 func (in *Installer) cleanPartial(launchers []string) error {
 	for dir, names := range map[string][]string{
@@ -365,7 +365,7 @@ func (in *Installer) releaseManifest(ctx context.Context, tmp string) (release.M
 }
 
 // fetchProgram checks release.txt against SHA256SUMS and returns a verified
-// copy of the release's lgts: the running program, the one kept with the
+// copy of the release's lgs: the running program, the one kept with the
 // unpacked release, or a download.
 func (in *Installer) fetchProgram(ctx context.Context, rel, tmp string) (string, error) {
 	sumsPath := filepath.Join(tmp, "SHA256SUMS")
@@ -556,7 +556,7 @@ func validatePrograms(root string, assets []release.Asset) error {
 }
 
 // DefaultConfig is Centurion's configuration on a first install.
-const DefaultConfig = `# Centurion configuration. lgts writes this file once and never
+const DefaultConfig = `# Centurion configuration. lgs writes this file once and never
 # overwrites it; edit it freely.
 
 [daemon]
@@ -580,7 +580,7 @@ func (in *Installer) makeHomes() error {
 			return fmt.Errorf("create the %s home: %w", t.Name, err)
 		}
 	}
-	// The folder the workflows of Legatus are granted to run lgts in.
+	// The folder the workflows of Legatus are granted to run lgs in.
 	if err := os.MkdirAll(in.path("work"), 0o700); err != nil {
 		return err
 	}

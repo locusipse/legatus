@@ -27,7 +27,7 @@ import (
 type world struct {
 	t    *testing.T
 	root string
-	lgts string
+	lgs  string
 	// The project folders and the repository of app.
 	shop, app, repo string
 	shopID          string
@@ -48,7 +48,7 @@ func (w *world) run(dir, name string, args ...string) string {
 
 func (w *world) forma(dir string, args ...string) string {
 	w.t.Helper()
-	return w.run(dir, w.lgts, append([]string{"forma"}, args...)...)
+	return w.run(dir, w.lgs, append([]string{"forma"}, args...)...)
 }
 
 func (w *world) commit(folder, message string) {
@@ -153,9 +153,9 @@ func (w *world) links() []string {
 func newInstall(t *testing.T, replies fakehost.Replies) *world {
 	t.Helper()
 	programs := map[string]string{}
-	for name, env := range map[string]string{"centurion": "LGTS_E2E_CENTURION", "centuriond": "LGTS_E2E_CENTURIOND", "forma": "LGTS_E2E_FORMA", "planar": "LGTS_E2E_PLANAR"} {
+	for name, env := range map[string]string{"centurion": "LGS_E2E_CENTURION", "centuriond": "LGS_E2E_CENTURIOND", "forma": "LGS_E2E_FORMA", "planar": "LGS_E2E_PLANAR"} {
 		if programs[name] = os.Getenv(env); programs[name] == "" {
-			t.Skip("set LGTS_E2E_CENTURION, LGTS_E2E_CENTURIOND, LGTS_E2E_FORMA and LGTS_E2E_PLANAR to built programs")
+			t.Skip("set LGS_E2E_CENTURION, LGS_E2E_CENTURIOND, LGS_E2E_FORMA and LGS_E2E_PLANAR to built programs")
 		}
 	}
 	// A socket path is short.
@@ -167,11 +167,11 @@ func newInstall(t *testing.T, replies fakehost.Replies) *world {
 	if root, err = filepath.EvalSymlinks(root); err != nil {
 		t.Fatal(err)
 	}
-	w := &world{t: t, root: root, lgts: filepath.Join(root, ".legatus", "bin", "lgts"), repo: filepath.Join(root, "app")}
+	w := &world{t: t, root: root, lgs: filepath.Join(root, ".legatus", "bin", "lgs"), repo: filepath.Join(root, "app")}
 
-	// The real lgts: a step of a run is it, with only the settings granted.
-	built := filepath.Join(root, "lgts-built")
-	w.run("../..", "go", "build", "-o", built, "./cmd/lgts")
+	// The real lgs: a step of a run is it, with only the settings granted.
+	built := filepath.Join(root, "lgs-built")
+	w.run("../..", "go", "build", "-o", built, "./cmd/lgs")
 	program, err := os.ReadFile(built)
 	if err != nil {
 		t.Fatal(err)
@@ -228,8 +228,8 @@ func newInstall(t *testing.T, replies fakehost.Replies) *world {
 	}
 	w.run(root, built, "install", "--from-dir", release, "--fresh")
 	// Uninstall stops the daemon this test's commands started.
-	t.Cleanup(func() { w.run(root, w.lgts, "uninstall") })
-	if out := w.run(root, w.lgts, "check"); !strings.Contains(out, "the install is sound") {
+	t.Cleanup(func() { w.run(root, w.lgs, "uninstall") })
+	if out := w.run(root, w.lgs, "check"); !strings.Contains(out, "the install is sound") {
 		t.Fatal(out)
 	}
 	return w
@@ -303,9 +303,9 @@ func (w *world) write(name, text string) {
 	}
 }
 
-// command is a run of lgts in app's repository.
+// command is a run of lgs in app's repository.
 func (w *world) command(args ...string) *exec.Cmd {
-	cmd := exec.Command(w.lgts, args...)
+	cmd := exec.Command(w.lgs, args...)
 	cmd.Dir = w.repo
 	return cmd
 }
@@ -332,7 +332,7 @@ func decide(term *faketerm.Terminal, approve bool, reason string) {
 	term.Send("y")
 }
 
-var followID = regexp.MustCompile(`lgts follow ([A-Za-z0-9_-]+)`)
+var followID = regexp.MustCompile(`lgs follow ([A-Za-z0-9_-]+)`)
 
 func finished(t *testing.T, term *faketerm.Terminal, want string) {
 	t.Helper()
@@ -379,14 +379,14 @@ func TestRepairAndCatchUpWithTheRealPrograms(t *testing.T) {
 	}
 
 	// Nothing broken: it says so and starts nothing.
-	out := w.run(w.repo, w.lgts, "repair")
+	out := w.run(w.repo, w.lgs, "repair")
 	if !strings.Contains(out, "no link is broken in app") || followID.MatchString(out) {
 		t.Fatal(out)
 	}
-	if out = w.run(w.repo, w.lgts, "repair", "--all"); !strings.Contains(out, "no link is broken in app, shop") {
+	if out = w.run(w.repo, w.lgs, "repair", "--all"); !strings.Contains(out, "no link is broken in app, shop") {
 		t.Fatal(out)
 	}
-	out = w.run(w.repo, w.lgts, "catch-up")
+	out = w.run(w.repo, w.lgs, "catch-up")
 	if !strings.Contains(out, "no pinned link of app is behind") {
 		t.Fatal(out)
 	}
@@ -446,7 +446,7 @@ func TestRepairAndCatchUpWithTheRealPrograms(t *testing.T) {
 	term.Send("q")
 	term.Exit()
 	id := followID.FindStringSubmatch(term.Text())[1]
-	if out := w.run(w.repo, w.lgts, "follow", "--stop", id); !strings.Contains(out, "stopped") {
+	if out := w.run(w.repo, w.lgs, "follow", "--stop", id); !strings.Contains(out, "stopped") {
 		t.Fatal(out)
 	}
 	term = w.start("repair")
@@ -483,9 +483,9 @@ func TestRepairAndCatchUpWithTheRealPrograms(t *testing.T) {
 	}
 	// A failure below leaves no command of this test running.
 	t.Cleanup(func() { _ = cmd.Process.Kill() })
-	printed.wait(t, "lgts centurion gate reject ")
-	gate := regexp.MustCompile(`lgts centurion gate approve (\S+)`).FindStringSubmatch(printed.String())[1]
-	w.run(w.repo, w.lgts, "centurion", "gate", "approve", gate)
+	printed.wait(t, "lgs centurion gate reject ")
+	gate := regexp.MustCompile(`lgs centurion gate approve (\S+)`).FindStringSubmatch(printed.String())[1]
+	w.run(w.repo, w.lgs, "centurion", "gate", "approve", gate)
 	if err := cmd.Wait(); err != nil || !strings.Contains(printed.String(), "1 link repaired.") {
 		t.Fatal(err, printed.String())
 	}
@@ -539,7 +539,7 @@ func TestRepairAndCatchUpWithTheRealPrograms(t *testing.T) {
 	if status := w.run(w.app, "git", "status", "--porcelain"); status != "" {
 		t.Fatal(status)
 	}
-	if out := w.run(w.repo, w.lgts, "catch-up"); !strings.Contains(out, "no pinned link of app is behind") {
+	if out := w.run(w.repo, w.lgs, "catch-up"); !strings.Contains(out, "no pinned link of app is behind") {
 		t.Fatal(out)
 	}
 }
@@ -596,7 +596,7 @@ func (w *world) applying(term *faketerm.Terminal) int {
 // killStep kills the step of this test with the ID pid.
 func (w *world) killStep(pid int) {
 	w.t.Helper()
-	if command := w.run(w.root, "ps", "-o", "command=", "-p", strconv.Itoa(pid)); !strings.Contains(command, "lgts step ") {
+	if command := w.run(w.root, "ps", "-o", "command=", "-p", strconv.Itoa(pid)); !strings.Contains(command, "lgs step ") {
 		w.t.Fatal("not the step of this test", pid, command)
 	}
 	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
@@ -670,7 +670,7 @@ func TestFailedTurnsCountAgainstTheLimit(t *testing.T) {
 			}
 			w := newWorld(t, fakehost.Replies{Repair: replies})
 			w.expose("all gone", [2]string{"price", "prices a cart in cents"})
-			out := w.run(w.repo, w.lgts, "repair", "--max-cost", "1")
+			out := w.run(w.repo, w.lgs, "repair", "--max-cost", "1")
 			budgets, err := fakehost.Budgets(w.root)
 			for i, b := range budgets {
 				v, err := strconv.ParseFloat(b, 64)
@@ -831,7 +831,7 @@ func TestIgnoredFilesWithTheRealPrograms(t *testing.T) {
 		term = w.start(x.command)
 		w.waitLong(term, x.shown)
 		step := w.whileApplying(term)
-		w.run(w.repo, w.lgts, "follow", "--stop", id)
+		w.run(w.repo, w.lgs, "follow", "--stop", id)
 		term.Exit()
 		// The step puts the change back. On a busy machine it may be killed
 		// before it has, and the next command does.

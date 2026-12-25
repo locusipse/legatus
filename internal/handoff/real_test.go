@@ -14,12 +14,12 @@ import (
 // real centurion: what its units require from an earlier build counts as
 // built.
 func TestDryRunOfALaterBuildWithTheRealPrograms(t *testing.T) {
-	tools := Tools{Forma: os.Getenv("LGTS_E2E_FORMA"), Centurion: os.Getenv("LGTS_E2E_CENTURION")}
+	tools := Tools{Forma: os.Getenv("LGS_E2E_FORMA"), Centurion: os.Getenv("LGS_E2E_CENTURION")}
 	if tools.Forma == "" || tools.Centurion == "" {
-		t.Skip("set LGTS_E2E_CENTURION and LGTS_E2E_FORMA to built programs")
+		t.Skip("set LGS_E2E_CENTURION and LGS_E2E_FORMA to built programs")
 	}
-	tools.Self = filepath.Join(t.TempDir(), "lgts")
-	build := exec.Command("go", "build", "-o", tools.Self, "./cmd/lgts")
+	tools.Self = filepath.Join(t.TempDir(), "lgs")
+	build := exec.Command("go", "build", "-o", tools.Self, "./cmd/lgs")
 	build.Dir = "../.."
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatal(string(out))

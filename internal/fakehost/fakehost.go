@@ -17,7 +17,7 @@ import (
 )
 
 // Env names the file of replies for a test binary that runs as the host.
-const Env = "LGTS_FAKE_HOST"
+const Env = "LGS_FAKE_HOST"
 
 // Replies are the answers, by task. A list holds the first answer and those
 // given after each proposal that was not taken.

@@ -55,7 +55,7 @@ type Kept struct {
 	Summary string `json:"summary,omitempty"`
 }
 
-var errChanged = errors.New("the graph or the repositories changed since the plan was made; nothing is built. Run lgts handoff again")
+var errChanged = errors.New("the graph or the repositories changed since the plan was made; nothing is built. Run lgs handoff again")
 
 // current reads the cluster and plans it, only when it is green.
 func (t Tools) current(ctx context.Context, x stepInput) (links.Project, Plan, error) {
@@ -154,7 +154,7 @@ func (t Tools) Step(ctx context.Context, name string, in io.Reader, out io.Write
 			if err := t.Save(record); err != nil {
 				return err
 			}
-			answer = Kept{OK: true, Summary: fmt.Sprintf("Approved: %d units in %d builds. 'lgts handoff' goes on in your terminal with forma build; if it does not, run it again.", plan.Units(), len(plan.Builds))}
+			answer = Kept{OK: true, Summary: fmt.Sprintf("Approved: %d units in %d builds. 'lgs handoff' goes on in your terminal with forma build; if it does not, run it again.", plan.Units(), len(plan.Builds))}
 		}
 	default:
 		return fmt.Errorf("there is no step %q", name)
