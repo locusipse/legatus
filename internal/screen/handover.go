@@ -20,9 +20,8 @@ import (
 var (
 	// stopWait is how long a program has to end after it is asked to.
 	stopWait = 5 * time.Second
-	// interruptArrives is how long a Ctrl-C is waited for before the terminal
-	// goes back to the screen. The screen hears it too, and leaves when it
-	// notices it only after it has the terminal again.
+	// interruptArrives is how long a Ctrl-C is waited for that may be why a
+	// program failed: it reaches this process in its own time.
 	interruptArrives = 200 * time.Millisecond
 )
 
@@ -92,7 +91,6 @@ func hasMap(ctx context.Context, planar string) (stopped bool, err error) {
 	case ctx.Err() != nil:
 		return false, ctx.Err()
 	case asking.Err() != nil:
-		time.Sleep(interruptArrives)
 		return true, nil
 	case soon.Err() != nil:
 		return false, errors.New("planar did not say in time whether it has a map")
@@ -109,7 +107,8 @@ func hasMap(ctx context.Context, planar string) (stopped bool, err error) {
 // back however it ended.
 func give(ctx context.Context, in, out *os.File, pause bool, program string, args ...string) error {
 	restore := tool.SaveTerminal(in.Fd())
-	// Ctrl-C is the program's: it must not end this process.
+	// Ctrl-C is the program's: it must not end this process. Nothing reads it
+	// here, so one that comes late does not answer the prompt below.
 	interrupted := make(chan os.Signal, 1)
 	signal.Notify(interrupted, os.Interrupt, syscall.SIGQUIT)
 	defer signal.Stop(interrupted)
@@ -125,7 +124,6 @@ func give(ctx context.Context, in, out *os.File, pause bool, program string, arg
 	if errors.As(err, &exit) {
 		switch status, _ := exit.Sys().(syscall.WaitStatus); {
 		case status.Signaled() && status.Signal() == syscall.SIGINT:
-			time.Sleep(interruptArrives)
 			err = nil // the person stopped it
 		case status.Signaled():
 			fmt.Fprint(out, reset)
@@ -141,15 +139,8 @@ func give(ctx context.Context, in, out *os.File, pause bool, program string, arg
 		fmt.Fprintf(out, "\n%v\n", err)
 	}
 	if pause || err != nil {
-		// A Ctrl-C that was the program's is not an answer to the prompt.
-		select {
-		case <-interrupted:
-		default:
-		}
 		fmt.Fprint(out, "\nPress Enter to return to the screen. ")
-		if tool.AwaitEnter(ctx, in.Fd(), interrupted) {
-			time.Sleep(interruptArrives)
-		}
+		tool.AwaitEnter(ctx, in.Fd())
 	}
 	return err
 }
