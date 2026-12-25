@@ -166,6 +166,19 @@ func TestHereStartsARunAndThenExtracts(t *testing.T) {
 	}
 }
 
+func TestHereWithNoIdentityStartsNothing(t *testing.T) {
+	l := newFolder(t)
+	if err := os.Remove(l.root + "/.gitconfig"); err != nil {
+		t.Fatal(err)
+	}
+	cmd := l.in("w", ".")
+	cmd.Env = append(cmd.Env, "GIT_CONFIG_NOSYSTEM=1")
+	out, err := cmd.CombinedOutput()
+	if exit(err) != ExitFailed || !strings.Contains(string(out), "no identity to commit with") || len(l.d.Runs()) != 0 {
+		t.Error(err, string(out), l.d.Runs())
+	}
+}
+
 // A run that still carries out the plan is joined, also once every repository
 // is in a project.
 func TestHereJoinsARunThatIsStillAtWork(t *testing.T) {

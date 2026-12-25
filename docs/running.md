@@ -53,6 +53,37 @@ changes nothing:
 | 6 | Centurion's daemon does not start or answer |
 | 7 | An agent host (`claude` or `codex`) is not found |
 
+A repair, a catch-up and `lgts .` also commit. With no identity for git to
+commit with, they exit 1 before the run starts and before any model is paid
+for. `lgts handoff` is refused by Forma's plan in the same case.
+
+## What a step is given
+
+Centurion gives each run an empty home, so a step reads nothing of yours by
+itself: no `~/.gitconfig`, SSH key, credential helper or login. The command you
+type reads what the steps need and puts it in the run's input:
+
+- `PATH`, `TMPDIR` and `LEGATUS_HOME`.
+- `FORMA_HOME` and `PLANAR_HOME`, as absolute paths: what you set, else the
+  homes of the install, else `~/.forma` and `~/.planar`.
+- `LGTS_GIT`: the author and committer that `git var` gives outside every
+  repository and in each folder the run works in, the path of your global
+  ignore file (`core.excludesFile`, else `~/.config/git/ignore`) and
+  `init.defaultBranch`. It also holds `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`,
+  `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL` when you set them; a step's
+  git takes them over a repository's own settings, as yours does.
+- For `lgts .`, `FORMA_PLANAR` when you set it.
+
+A step writes `LGTS_GIT` to a temporary file and names it as git's global
+configuration, so a repository's own settings still win over it. Your other
+global git settings are not read by a step, among them `safe.directory`,
+`url.<base>.insteadOf`, `core.autocrlf`, `core.attributesFile`,
+`init.templateDir` and filters such as Git LFS's: set one that a project folder
+or repository needs in its own configuration. A new project has the identity and
+ignore file found outside every repository; a conditional include for Forma's
+home does not reach it. A `git` on `PATH` that needs your home to run, such as
+a version manager's shim, does not work in a step.
+
 ## Starting
 
 While a run does a piece of work, starting the same work again joins it. The

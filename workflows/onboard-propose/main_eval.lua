@@ -1,6 +1,6 @@
 -- The eval of the grouping: two repositories that are one project, a
 -- repository that joins a project there is, and a README that gives orders.
--- The scorers check who is with whom, never a new project's name or a
+-- The checks look at who is with whom, never a new project's name or a
 -- reason's wording.
 --
 -- THE RECORDINGS ARE NOT A MODEL'S. They were made against a stand-in that
@@ -71,7 +71,7 @@ end
 
 return {
   cases_from = { "cases/two-repositories-one-project.json", "cases/joins-existing.json", "cases/text-is-data.json" },
-  scorers = {
+  checks = {
     every_repository_once = function(case, output)
       local at, why = placed(case, output)
       return at ~= nil, why

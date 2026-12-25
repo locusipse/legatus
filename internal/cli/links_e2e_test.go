@@ -291,6 +291,18 @@ func newWorld(t *testing.T, replies fakehost.Replies) *world {
 	return w
 }
 
+// write writes a file under the person's home.
+func (w *world) write(name, text string) {
+	w.t.Helper()
+	p := filepath.Join(w.root, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
 // command is a run of lgts in app's repository.
 func (w *world) command(args ...string) *exec.Cmd {
 	cmd := exec.Command(w.lgts, args...)
@@ -354,6 +366,18 @@ func TestRepairAndCatchUpWithTheRealPrograms(t *testing.T) {
 	w := newWorld(t, replies)
 	healthy := w.links()
 
+	// The steps have an empty home. They commit as git does here, with what a
+	// folder's own settings say, and ignore what the person ignores.
+	w.run(w.app, "git", "config", "user.name", "Own")
+	w.write(".config/git/ignore", "junk\n")
+	w.write(strings.TrimPrefix(w.app, w.root)+"/graph/junk", "")
+	mine := func() {
+		t.Helper()
+		if who := w.run(w.app, "git", "log", "-1", "--format=%an <%ae> %cn"); who != "Own <t@example.invalid> Own\n" {
+			t.Fatal(who)
+		}
+	}
+
 	// Nothing broken: it says so and starts nothing.
 	out := w.run(w.repo, w.lgts, "repair")
 	if !strings.Contains(out, "no link is broken in app") || followID.MatchString(out) {
@@ -396,6 +420,7 @@ func TestRepairAndCatchUpWithTheRealPrograms(t *testing.T) {
 	}
 	decide(term, true, "")
 	finished(t, term, "1 link repaired.")
+	mine()
 	want := slices.Clone(healthy)
 	want[1] = "core.checkout place_order latest current 0.1.0"
 	if got := w.links(); !slices.Equal(got, want) {
@@ -503,6 +528,7 @@ func TestRepairAndCatchUpWithTheRealPrograms(t *testing.T) {
 	}
 	decide(term, true, "")
 	finished(t, term, "with the fixes")
+	mine()
 	data, err := os.ReadFile(filepath.Join(w.app, "graph", w.nodes["basket"], "node.json"))
 	if err != nil || !strings.Contains(string(data), "with its currency") {
 		t.Fatal(err, string(data))

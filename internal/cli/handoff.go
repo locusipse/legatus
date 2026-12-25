@@ -175,10 +175,21 @@ func (a *app) handoff(ctx context.Context, args *handoffArgs) error {
 			a.say("builds made before are on %s of %s and not merged: this goes on from them", tool.Line(r.From, 80), tool.Quoted(r.Name))
 		}
 	}
+	// forma's plan looks at each repository with the person's settings there.
+	folders := []string{p.Folder}
+	for _, r := range p.Repositories {
+		if r.Path != "" {
+			folders = append(folders, r.Path)
+		}
+	}
+	env, err := environment(ctx, t.Home, stepEnv, folders...)
+	if err != nil {
+		return err
+	}
 	if err := c.Start(ctx, run.Request{
 		Workflow: handoffWork,
 		Work:     "handoff:" + p.ID + ":" + g.Node.ID,
-		Input:    map[string]any{"project": p.ID, "node": g.Node.ID, "max_cost_usd": total, "env": environment(t.Home, stepEnv)},
+		Input:    map[string]any{"project": p.ID, "node": g.Node.ID, "max_cost_usd": total, "env": env},
 		Needs:    needHandoff,
 		Hosts:    []string{"claude"},
 		Limit:    "planning and the dry run call no model and cost nothing; nothing is built before you approve",

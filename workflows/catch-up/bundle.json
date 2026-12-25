@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "catch-up",
-  "version": 1,
+  "version": 2,
   "entry": "main.lua",
   "lua_version": "5.5",
   "engine_version": "lua-5.5-v11",
@@ -27,15 +27,12 @@
         ],
         "env": {
           "allow": [
-            "HOME",
             "PATH",
             "TMPDIR",
             "LEGATUS_HOME",
             "FORMA_HOME",
             "PLANAR_HOME",
-            "XDG_CONFIG_HOME",
-            "GIT_CONFIG_GLOBAL",
-            "GIT_CONFIG_NOSYSTEM"
+            "LGTS_GIT"
           ]
         },
         "max_deadline_ms": 300000,

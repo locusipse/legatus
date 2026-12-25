@@ -112,7 +112,6 @@ func (a *app) here(ctx context.Context, args *onboardArgs) error {
 	req := run.Request{
 		Workflow: onboardWork,
 		Work:     "onboard:" + folder,
-		Input:    map[string]any{"folder": folder, "max_cost_usd": limit, "env": environment(t.Home, onboardEnv)},
 		Needs:    needOnboard,
 		Hosts:    []string{"claude"},
 		Limit: fmt.Sprintf("at most %d model turns to propose projects, each at most $%.2f, and $%.2f in all with the extractions you choose (--max-cost sets it)",
@@ -120,6 +119,20 @@ func (a *app) here(ctx context.Context, args *onboardArgs) error {
 		Covers: []string{folder},
 	}
 	if fresh, _ := facts.New(); len(fresh) > 0 {
+		// A new project is a new repository that is committed in.
+		if err := tool.CanCommit(ctx, "/"); err != nil {
+			return err
+		}
+		// A repository may join any project there is.
+		var folders []string
+		for _, p := range facts.Projects {
+			folders = append(folders, p.Folder)
+		}
+		env, err := environment(ctx, t.Home, onboardEnv, folders...)
+		if err != nil {
+			return err
+		}
+		req.Input = map[string]any{"folder": folder, "max_cost_usd": limit, "env": env}
 		if err := c.Start(ctx, req); err != nil {
 			return err
 		}

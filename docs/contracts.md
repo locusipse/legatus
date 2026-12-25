@@ -21,7 +21,8 @@ Offered by each component; relied on by `lgts install`
 
 | Relied on | Used by | Status |
 |---|---|---|
-| `FORMA_HOME`, an absolute folder, is its home | launcher | Not in Forma 0.2.0 |
+| `FORMA_HOME`, an absolute folder, is its home | launcher, the steps of a run | Not in Forma 0.2.0 |
+| The git that Forma starts keeps `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_NOSYSTEM` | the identity and ignore file of a step's commits ([what a step is given](running.md#what-a-step-is-given)) | Tried against a build |
 | `forma --version` prints its version and does nothing else | check | |
 | `forma serve`: with `CTRN_CONTROL` set, listens there (below) | ps, stop | |
 
@@ -127,7 +128,7 @@ What Forma lacks, and what `lgts` does:
 
 | Relied on | Used by | Status |
 |---|---|---|
-| `PLANAR_HOME` names its home | launcher | Not read by Planar yet |
+| `PLANAR_HOME` names its home | launcher, the steps of a run | Tried against a build |
 | `planar project list --json` (optional): `projects` with `id`, `name`, `folder` and `requires` | `lgts repair --all`: a project Forma's list misses; `lgts .`: saying which new project the registry lacks | Tried against a build |
 | `planar --version` | check | |
 | `make dist` writes `dist/planar-aarch64-macos`, `-aarch64-linux-musl`, `-x86_64-linux-musl` and `dist/SHA256SUMS` | release | Needs a tag that has this target |
@@ -173,9 +174,10 @@ on the daemon's socket `<database>.sock`, with the scope `local`
 | `centurion.gate.answer`; a repeated `request_key` is replayed; `already_answered` and `run_ended` | answering |
 | `run.cancel` with `run_id` and `request_key` | `lgts follow --stop` |
 | `centurion gate approve`, `reject` and `answer` take an interaction ID | the commands printed outside a terminal |
-| `centurion.check@1` over a `process.exec` grant: a granted program's bare name, `stdin`, `env` names listed in `env.allow`, and `passed`, `stdout`, `stderr` | the steps of a repair or catch-up: `lgts step <name>` |
+| `centurion.check@1` over a `process.exec` grant: a granted program's bare name, `stdin`, `env` names listed in `env.allow`, and `passed`, `stdout`, `stderr` | the steps of a repair, catch-up, onboarding or handoff: `lgts step <name>` |
+| `process.exec` gives each root run an empty `HOME` of its own, sets `GIT_CONFIG_NOSYSTEM=1` and refuses a grant that names either | what the steps are [given](running.md#what-a-step-is-given) |
 | `centurion.turn@1` over `turn.call` with `response_schema` and `max_budget_usd`; `workflow.children` with narrowed `grants`; `wf.gate`, whose answer has the reason | the model turns and approvals |
-| `centurion eval` replays `testdata/<entry>_eval/recordings.jsonl` beside a bundle | the evals of the two model steps |
+| `centurion eval` replays `testdata/<entry>_eval/recordings.jsonl` beside a bundle; a function of an eval's `checks` returns true or false | the evals of the three model steps |
 | An agent host is the program `CENTURION_CLAUDE` or `CENTURION_CODEX` names, else `claude` or `codex` on the daemon's `PATH` | checking before a start |
 
 `lgts` checks for an agent host with its own environment. A daemon that was

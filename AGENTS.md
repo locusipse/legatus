@@ -15,6 +15,7 @@ It depends on the tools; none of them depends on it or names it. It holds only w
 | What `lgts` does, its commands and exit codes | [README.md](README.md); the command tree is in [internal/cli](internal/cli) |
 | Installing, updating, check, uninstall and the home's layout | [docs/install.md](docs/install.md), [internal/install](internal/install) |
 | The screen `lgts` opens alone | [docs/running.md](docs/running.md#the-screen), [docs/contracts.md](docs/contracts.md#the-screen), [internal/screen](internal/screen), [internal/cli/front.go](internal/cli/front.go) |
+| What a run's step is given of the person's: homes, git identity | [docs/running.md](docs/running.md#what-a-step-is-given), [internal/cli/environment.go](internal/cli/environment.go), [internal/tool/gituser.go](internal/tool/gituser.go) |
 | Passing commands to a tool | [internal/route](internal/route) |
 | Starting, following and answering work on Centurion | [docs/running.md](docs/running.md), [internal/run](internal/run) |
 | Link repair and catching up | [docs/running.md](docs/running.md#repairing-a-link), [internal/links](internal/links), [workflows/](workflows) |
