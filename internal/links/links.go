@@ -10,60 +10,21 @@
 package links
 
 import (
-	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"slices"
-	"strconv"
 	"strings"
-	"syscall"
-	"time"
-	"unicode"
-	"unicode/utf8"
-)
 
-// commandWait is how long one command may take.
-const commandWait = time.Minute
+	"github.com/locusipse/legatus/internal/tool"
+)
 
 // Tools are the programs the work asks.
 type Tools struct {
 	Forma  string
 	Planar string // "" when there is none
 	Home   string // the Legatus home
-}
-
-// run runs a command and returns what it wrote on stdout. Its error holds
-// what it wrote on stderr.
-func run(ctx context.Context, stdin []byte, program string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, commandWait)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, program, args...)
-	cmd.WaitDelay = time.Second
-	if stdin != nil {
-		cmd.Stdin = bytes.NewReader(stdin)
-	}
-	if a, ok := ctx.Value(applyingKey{}).(*applying); ok {
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		cmd.ExtraFiles = []*os.File{a.lock}
-	}
-	var errw bytes.Buffer
-	cmd.Stderr = &errw
-	out, err := cmd.Output()
-	if err != nil {
-		said := strings.TrimSpace(errw.String())
-		if said == "" {
-			said = err.Error()
-		}
-		return out, errors.New(said)
-	}
-	return out, nil
 }
 
 func (t Tools) forma(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
@@ -359,15 +320,6 @@ func recorded(links []Link, node, other, commit, otherName string, is func(Link)
 	return fmt.Errorf("project %s is not at commit %s, which was shown, any more", quoted(otherName), short(commit))
 }
 
-const maxName = 200
-
-// plain reports whether a name a project gave is one line as it is, so that
-// it is shown as what it is.
-func plain(name string) bool { return line(name, maxName) == name }
-
-// quoted is a name a project gave, in quotes on one line.
-func quoted(name string) string { return strconv.Quote(line(name, maxName)) }
-
 // named words the names of the item with the ID. When one cannot be shown as
 // it is, the ID says which item is meant.
 func named(names []string, id string) string {
@@ -387,32 +339,14 @@ func named(names []string, id string) string {
 	return s
 }
 
-// line makes text of a project one line of at most max bytes, so that it
-// cannot pose as other lines of what a person is shown.
-func line(text string, max int) string {
-	text = strings.Join(strings.FieldsFunc(text, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r)
-	}), " ")
-	if len(text) <= max {
-		return text
-	}
-	for max > 0 && !utf8.RuneStart(text[max]) {
-		max--
-	}
-	return text[:max] + " [cut]"
-}
+const maxName = tool.MaxName
 
-func digest(v any) string {
-	data, err := json.Marshal(v)
-	if err != nil {
-		panic(err) // only plain values are given
-	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
-}
-
-func random() string {
-	b := make([]byte, 6)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
-}
+// Text that a project gave is worded as internal/tool words it.
+var (
+	plain  = tool.Plain
+	quoted = tool.Quoted
+	line   = tool.Line
+	digest = tool.Digest
+	random = tool.Random
+	run    = tool.Run
+)

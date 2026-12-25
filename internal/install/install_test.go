@@ -909,3 +909,22 @@ func TestALinkedFolderIsLeftAlone(t *testing.T) {
 		})
 	}
 }
+
+// Forma starts Centurion itself, so its launcher says which and where.
+func TestFormaGetsTheInstallsCenturion(t *testing.T) {
+	f := newFixture(t)
+	c := fake.Standard("1")
+	c["forma"]["bin/forma"] = "#!/bin/sh\necho \"$CENTURION_HOME $CENTURION\"\n"
+	f.install(t, "1", c)
+	for want, env := range map[string][]string{
+		f.path("centurion") + " " + f.path("bin/centurion"): nil,
+		"/mine /other": {"CENTURION_HOME=/mine", "CENTURION=/other"},
+	} {
+		cmd := exec.Command(f.path("bin/forma"))
+		cmd.Env = append(os.Environ(), append([]string{"CENTURION_HOME=", "CENTURION=", "CTRN_CONTROL=/unused"}, env...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil || string(out) != want+"\n" {
+			t.Errorf("%q %v, want %s", out, err, want)
+		}
+	}
+}

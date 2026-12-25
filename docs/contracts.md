@@ -4,7 +4,8 @@ What the code relies on. No tool's code names Legatus; a change to any of
 these in a tool needs the matching change here. Status (2026-12-24): taken from
 the tools' sources. The workflow folders, starting, following, link repair and
 catching up have been tried against builds of Forma, Planar and Centurion, with
-a stand-in for the model; nothing else has been tried against a real tool.
+a stand-in for the model, and so has making projects from a folder;
+nothing else has been tried against a real tool.
 
 ## Release archives
 
@@ -66,12 +67,41 @@ And these it does without:
 Forma writes its view in `.forma/` of a folder it is asked about, which its
 `.gitignore` leaves out.
 
+### Projects from a folder of repositories
+
+Used by `lgts .` ([internal/onboard](../internal/onboard)).
+
+| Relied on | Used for |
+|---|---|
+| `forma .` | opening the project inside a repository |
+| `forma project list --json`: `id`, `name`, `folder`, and `repositories` with `name`, `remote` and `path` | which repositories are in a project |
+| `forma project new --name N --as R <dir>` and `forma project add --as R <project> <dir>`, where `<project>` is an ID or a name, which refuse a repository another project holds and tell Planar's registry | making the projects; `FORMA_PLANAR` names the program |
+| A project and repository name is letters, digits, `.`, `_` and `-`, not starting with `.` or `-` | checking a proposal before anyone approves it |
+| `forma drop --name N <folder> -`, which refuses a used name with `is already used by` and commits nothing; `forma query <folder> inbox` with `id` and `name`; a drop is the folder `graph/<id>` | keeping a requirement between two projects |
+| `forma extract` lists its workflows from a folder of Forma's home that Centurion's `config.toml` must name; when it does not, it prints the lines to add and exits 3 | starting each chosen extraction |
+| `forma extract --max-cost USD <id>` asks for its own approvals, keeps its limit, and exits 0 when done or left, 3 when it cannot run and 4 when it waits with no terminal | starting each chosen extraction |
+
+What Forma lacks, and what `lgts` does:
+
+| Missing in Forma | What `lgts` does |
+|---|---|
+| A requirement between two projects before the required one exposes an item (`link add` names an item) | a drop in the requiring project that says it, with the file or the reason it comes from, committed with git, also where git ignores its files; no link is made, and Planar's registry does not show it. The drop is `requires-<project>`; Forma takes no dot in a name, so a dot is written `-` and 8 characters of a digest of the project name follow |
+| The cost an extraction ran up | gives each chosen extraction its share of the limit as `--max-cost`, and starts it once for a plan |
+| A JSON answer of `project new` and `add`, with the project's ID | adds to a new project by its name, and lists all projects once after making them; the listing, and `project new` too, are slower the more projects there are |
+| What an extraction would cost, before there is a project | its own estimate from the number and size of the repositories |
+| Whether an extraction that exited 0 ended or was left with `q` | starts the next chosen one either way |
+| Whether a project was extracted by a command you ran | keeps it chosen, and starts `forma extract` again, which asks for approval |
+
+The repositories themselves are only read, with git, at `HEAD`: `config --get`,
+`rev-parse`, `log`, `ls-tree` and `cat-file`, with no hook, filter or
+`fsmonitor` and with `GIT_NO_LAZY_FETCH`.
+
 ## Planar
 
 | Relied on | Used by | Status |
 |---|---|---|
 | `PLANAR_HOME` names its home | launcher | Not read by Planar yet |
-| `planar project list --json` (optional): `projects` with `id`, `name`, `folder` and `requires` | `lgts repair --all`: a project Forma's list misses | Tried against a build |
+| `planar project list --json` (optional): `projects` with `id`, `name`, `folder` and `requires` | `lgts repair --all`: a project Forma's list misses; `lgts .`: saying which new project the registry lacks | Tried against a build |
 | `planar --version` | check | |
 | `make dist` writes `dist/planar-aarch64-macos`, `-aarch64-linux-musl`, `-x86_64-linux-musl` and `dist/SHA256SUMS` | release | Needs a tag that has this target |
 
@@ -82,6 +112,7 @@ Planar runs no service.
 | Relied on | Used by |
 |---|---|
 | `CENTURION_HOME` is its home, with `config.toml` | launcher, ps, stop |
+| Forma runs the program `CENTURION` names, and reads the database from `CENTURION_HOME` | Forma's launcher, which sets both |
 | The database is `[daemon] database` of `config.toml`, relative to the home, else `data/centurion.db`, unless `CENTURION_DATABASE` or `--database` says otherwise | ps, stop, migration |
 | The daemon holds `flock` on `<database>.serve.lock` (its process ID inside) and `<database>.centuriond.lock` (`pid N (what)`); a run without a daemon holds the second | ps, stop, migration |
 | `centurion --daemon join --json serve status` prints `{"served":false}` or `{"served":true,"daemon":{"pid","mode","reason","retires_in_ms","holds":[]}}`; `mode` is `on_demand` or `long_running`; `reason` is `within_cooldown` or `none` when idle | ps, stop, migration |

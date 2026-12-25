@@ -8,19 +8,11 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/locusipse/legatus/internal/tool"
 )
 
-// git runs git in a project folder with no hook and no signing, as forma
-// does.
-func git(ctx context.Context, dir string, args ...string) (string, error) {
-	out, err := run(ctx, nil, "git", append([]string{"-C", dir,
-		"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
-		"-c", "commit.gpgsign=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false"}, args...)...)
-	if err != nil {
-		return "", fmt.Errorf("git %s: %w", args[0], err)
-	}
-	return strings.TrimSpace(string(out)), nil
-}
+var git = tool.Git
 
 const graph = "graph"
 

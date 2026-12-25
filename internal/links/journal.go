@@ -13,61 +13,18 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/locusipse/legatus/internal/atomicfile"
+	"github.com/locusipse/legatus/internal/tool"
 )
 
-// An apply is what the commands of a change in progress share: run gives each
-// a process group of its own, so that a stop sent to this process does not end
-// it half way, and the lock, so that the lock is held while it lives.
-type applying struct {
-	lock *os.File
-	stop chan os.Signal
-}
-
-type applyingKey struct{}
-
-// stopped reports, once, that this process was asked to stop.
-func stopped(ctx context.Context) bool {
-	a, ok := ctx.Value(applyingKey{}).(*applying)
-	if !ok {
-		return false
-	}
-	select {
-	case <-a.stop:
-		return true
-	default:
-		return false
-	}
-}
-
-// exclusive runs change while no other lgts changes a project, so that what it
-// reads stays true until it has written. An interrupt waits for its end.
+// exclusive runs change while no other lgts changes a project.
 func (t Tools) exclusive(ctx context.Context, change func(context.Context) error) error {
-	held := make(chan os.Signal, 1)
-	signal.Notify(held, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	defer signal.Stop(held)
-
-	dir := filepath.Join(t.Home, "work")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	lock, err := os.OpenFile(filepath.Join(dir, "apply.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return fmt.Errorf("lock %s: %w", lock.Name(), err)
-	}
-	a := &applying{lock, held}
-	return change(context.WithValue(context.WithoutCancel(ctx), applyingKey{}, a))
+	return tool.Exclusive(ctx, filepath.Join(t.Home, "work", "apply.lock"), change)
 }
 
 // A journal is what is known of a change that has not ended.
@@ -175,7 +132,7 @@ func (tx *transaction) step(ctx context.Context) error {
 			return err
 		}
 	}
-	if stopped(ctx) {
+	if tool.Stopped(ctx) {
 		return errors.New("it was stopped")
 	}
 	return nil

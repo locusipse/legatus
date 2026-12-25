@@ -17,6 +17,8 @@ It depends on the tools; none of them depends on it or names it. It holds only w
 | Passing commands to a tool | [internal/route](internal/route) |
 | Starting, following and answering work on Centurion | [docs/running.md](docs/running.md), [internal/run](internal/run) |
 | Link repair and catching up | [docs/running.md](docs/running.md#repairing-a-link), [internal/links](internal/links), [workflows/](workflows) |
+| Projects from a folder of repositories, `lgts .` | [docs/running.md](docs/running.md#projects-from-a-folder-of-repositories), [docs/contracts.md](docs/contracts.md#projects-from-a-folder-of-repositories), [internal/onboard](internal/onboard), [internal/cli/onboard.go](internal/cli/onboard.go) |
+| Running a tool's command, git, and wording a project's text | [internal/tool](internal/tool) |
 | The workflow folders, and their tables in Centurion's `config.toml` | [docs/install.md](docs/install.md), [workflows/](workflows), [internal/folders](internal/folders) |
 | Listing and stopping services | [docs/contracts.md](docs/contracts.md), [internal/service](internal/service) |
 | The move from `~/.centurion` | [docs/moving-from-ctrn.md](docs/moving-from-ctrn.md), [internal/migrate](internal/migrate) |
@@ -50,11 +52,13 @@ Register every new top-level document in this table.
 With `LGTS_E2E_CENTURION` and `LGTS_E2E_CENTURIOND` naming a built
 Centurion's programs, `go test` also installs, starts and follows runs against
 them, in temporary homes. With `LGTS_E2E_FORMA` and `LGTS_E2E_PLANAR` too,
-`lgts repair` and `lgts catch-up` run on two linked projects, with a stand-in
-for the model. With all four, pass `-timeout 30m`: `internal/cli` takes longer
+`lgts repair` and `lgts catch-up` run on two linked projects, and `lgts .` on a
+folder of repositories, with a stand-in
+for the model. With the last two alone, `internal/onboard` runs its apply tests
+on them. With all four, pass `-timeout 30m`: `internal/cli` takes longer
 than the default. Without them those tests are skipped.
 
-The evals beside the two model steps replay their recordings in the same
+The evals beside the three model steps replay their recordings in the same
 tests. After a change to a turn, record them again with
 `LGTS_RECORD=1 go test -run TestEvals ./internal/workflows`; the recordings are
 the stand-in's, not a model's.

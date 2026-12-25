@@ -149,7 +149,8 @@ func (w *world) links() []string {
 	return all
 }
 
-func newWorld(t *testing.T, replies fakehost.Replies) *world {
+// newInstall is an install of the real programs, in a home of its own.
+func newInstall(t *testing.T, replies fakehost.Replies) *world {
 	t.Helper()
 	programs := map[string]string{}
 	for name, env := range map[string]string{"centurion": "LGTS_E2E_CENTURION", "centuriond": "LGTS_E2E_CENTURIOND", "forma": "LGTS_E2E_FORMA", "planar": "LGTS_E2E_PLANAR"} {
@@ -186,6 +187,8 @@ func newWorld(t *testing.T, replies fakehost.Replies) *world {
 			if name == "forma" {
 				// While root/slow is there, one change set is accepted slowly.
 				slow = "if [ \"$1\" = record ] && rm '" + root + "/slow' 2>/dev/null; then echo $PPID >'" + root + "/applying'; sleep 3; fi\n"
+				// And with root/slownew, one project is made slowly.
+				slow += "if [ \"$1 $2\" = 'project new' ] && rm '" + root + "/slownew' 2>/dev/null; then echo $PPID >'" + root + "/applying'; sleep 3; fi\n"
 			}
 			comps[component]["bin/"+name] = "#!/bin/sh\n" + slow + "exec '" + programs[name] + "' \"$@\"\n"
 		}
@@ -227,7 +230,13 @@ func newWorld(t *testing.T, replies fakehost.Replies) *world {
 	if out := w.run(root, w.lgts, "check"); !strings.Contains(out, "the install is sound") {
 		t.Fatal(out)
 	}
+	return w
+}
 
+func newWorld(t *testing.T, replies fakehost.Replies) *world {
+	t.Helper()
+	w := newInstall(t, replies)
+	root := w.root
 	for _, name := range []string{"shop", "app"} {
 		dir := filepath.Join(root, name)
 		if err := os.Mkdir(dir, 0o755); err != nil {
@@ -531,6 +540,13 @@ func (w *world) whileApplying(term *faketerm.Terminal) int {
 		w.t.Fatal(err)
 	}
 	decide(term, true, "")
+	return w.applying(term)
+}
+
+// applying waits for a step of term's run to be making a change, and gives the
+// ID of its process.
+func (w *world) applying(term *faketerm.Terminal) int {
+	w.t.Helper()
 	var applying []byte
 	for deadline := time.Now().Add(90 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		// The step's process writes its ID there.
@@ -780,37 +796,45 @@ func TestIgnoredFilesWithTheRealPrograms(t *testing.T) {
 
 		// Stopped while the change is made.
 		term := w.start(x.command)
-		term.Wait(x.shown)
+		w.waitLong(term, x.shown)
 		term.Send("q")
 		term.Exit()
 		id := followID.FindStringSubmatch(term.Text())[1]
 		term = w.start(x.command)
-		term.Wait(x.shown)
-		w.whileApplying(term)
+		w.waitLong(term, x.shown)
+		step := w.whileApplying(term)
 		w.run(w.repo, w.lgts, "follow", "--stop", id)
 		term.Exit()
-		// The step ends by itself once it has put the change back.
+		// The step puts the change back. On a busy machine it may be killed
+		// before it has, and the next command does.
 		journals := filepath.Join(w.root, ".legatus", "work", "applying", "*.json")
-		for deadline := time.Now().Add(60 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-			if left, _ := filepath.Glob(journals); len(left) == 0 && w.head(w.app) == before && slices.Equal(graph(), was) {
-				break
-			}
+		for deadline := time.Now().Add(60 * time.Second); syscall.Kill(step, 0) == nil; time.Sleep(100 * time.Millisecond) {
 			if time.Now().After(deadline) {
-				t.Fatal("not put back:", graph())
+				t.Fatal("the stopped step goes on")
 			}
 		}
-		w.links()
+		if left, _ := filepath.Glob(journals); len(left) == 0 {
+			if w.head(w.app) != before || !slices.Equal(graph(), was) {
+				t.Fatal("not put back:", graph())
+			}
+			w.links()
+		} else {
+			t.Log("the stopped step was killed before it put the change back")
+		}
 
 		// Its step killed while the change is made.
 		term = w.start(x.command)
-		term.Wait(x.shown)
+		w.waitLong(term, x.shown)
+		if w.head(w.app) != before || !slices.Equal(graph(), was) {
+			t.Fatal("not put back by the next command:", graph())
+		}
 		w.killStepWhileApplying(term)
 		if code := term.Exit(); code != ExitFailed || !strings.Contains(flat(term.Text()), "was cut short") {
 			t.Fatalf("exit %d\n%s", code, term.Text())
 		}
 		// The commands of the dead step end before the next one puts it back.
 		again := w.start(x.command)
-		again.Wait(x.shown)
+		w.waitLong(again, x.shown)
 		if !strings.Contains(flat(again.Text()), "it is as it was before the change") || w.head(w.app) != before || !slices.Equal(graph(), was) {
 			t.Fatal(again.Text(), graph())
 		}

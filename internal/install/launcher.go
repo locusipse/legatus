@@ -25,6 +25,12 @@ func launcher(dir, component, name string) []byte {
 	if tool, ok := home.ToolOf(component); ok {
 		set(tool.Setting, filepath.Join(dir, tool.Name))
 	}
+	// Forma starts Centurion for an extraction. It looks in ~/.centurion and
+	// on PATH, which is not where this install's Centurion is.
+	if component == "forma" {
+		set("CENTURION_HOME", filepath.Join(dir, "centurion"))
+		set("CENTURION", filepath.Join(dir, "bin", "centurion"))
+	}
 	// Explorer's own launcher looks for the daemon in <home>/bin, and the
 	// programs are not in Centurion's home. It finds Centurion's store
 	// beside the database it reads from config.toml.
