@@ -13,9 +13,10 @@ import (
 	"github.com/locusipse/legatus/internal/service"
 )
 
-// How long a daemon has to answer, and how often it is tried.
+// How long a daemon has to answer, a new one on a busy machine included, and
+// how often it is tried.
 var (
-	startWait = 10 * time.Second
+	startWait = 30 * time.Second
 	retry     = 50 * time.Millisecond
 )
 

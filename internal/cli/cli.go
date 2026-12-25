@@ -91,6 +91,15 @@ func (a *app) tree() etcli.Cmd {
 			{Name: "check", Desc: "Verify the install and look for another release", Run: etcli.Handle(a.check)},
 			{Name: "uninstall", Desc: "Remove the programs; keep data and settings", Run: etcli.Handle(a.uninstall)},
 			{
+				Name: "here", Desc: "Also 'lgts .': open this repository's project, or make projects of a folder's repositories",
+				LongDesc: "lgts . opens the project of the repository you are in, as forma . does. In a folder\n" +
+					"that holds repositories, it reads what their build files state, has a model propose\n" +
+					"which form projects, shows the plan and what extracting would cost, and makes what\n" +
+					"you approve. The repositories are not written.",
+				Flags: []etcli.Flag{{Long: "--max-cost", ValueName: "USD", Desc: "The most it may spend in all, extractions included (default 20)"}},
+				Run:   etcli.Handle(a.here),
+			},
+			{
 				Name: "repair", Desc: "Repair links of a project that point at nothing",
 				Flags: []etcli.Flag{
 					{Long: "--all", Kind: etcli.Bool, Default: false, Desc: "Look at every project"},
@@ -139,11 +148,21 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version s
 	// The steps of a run are not commands a person uses, so the tree does not
 	// list them.
 	if len(args) == 2 && args[0] == "step" {
-		if err := a.step(ctx, args[1], os.Stdin); err != nil {
+		var err error
+		if strings.HasPrefix(args[1], "onboard-") {
+			err = a.onboardStep(ctx, args[1])
+		} else {
+			err = a.step(ctx, args[1], os.Stdin)
+		}
+		if err != nil {
 			a.say("error: %v", err)
 			return ExitFailed
 		}
 		return ExitOK
+	}
+	// "." is no name a command tree takes: the command is "here" there.
+	if len(args) > 0 && args[0] == "." {
+		args = append([]string{"here"}, args[1:]...)
 	}
 	return etcli.Run(ctx, a.tree(), etcli.Options{
 		Args:    append([]string{"lgts"}, args...),

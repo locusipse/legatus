@@ -1,5 +1,5 @@
 // Package fakehost stands in for `claude` in tests of the workflows: it
-// answers their two model turns from replies written by hand. Its replies say
+// answers their model turns from replies written by hand. Its replies say
 // nothing about what a model would propose.
 package fakehost
 
@@ -24,6 +24,8 @@ type Replies struct {
 	Repair map[string][]Repair `json:"repair"`
 	// CatchUp is the drafts.
 	CatchUp []CatchUp `json:"catch_up"`
+	// Onboard is the groupings, by the first repository of the facts.
+	Onboard map[string][]Onboard `json:"onboard"`
 }
 
 // Repair is what replaces an item.
@@ -54,6 +56,14 @@ type Edit struct {
 	Node     string         `json:"node"`
 	Manifest map[string]any `json:"manifest,omitempty"`
 	Text     string         `json:"text,omitempty"`
+}
+
+// Onboard is one grouping of repositories into projects, as the model's
+// object. Fails and USD are as for a Repair.
+type Onboard struct {
+	Reply json.RawMessage `json:"reply,omitempty"`
+	Fails string          `json:"fails,omitempty"`
+	USD   float64         `json:"usd,omitempty"`
 }
 
 // Budgets are the cost limits of the turns the script in dir was called for,
@@ -114,6 +124,9 @@ type task struct {
 	Old      struct{ Names []string }
 	Nodes    []struct{ ID, Name string }
 	Feedback []json.RawMessage `json:"feedback"`
+	Facts    struct {
+		Repositories []struct{ Repository string }
+	}
 }
 
 // taskOf is the last JSON object of the prompt that names a task.
@@ -179,6 +192,21 @@ func answer(file string, in io.Reader, out io.Writer) error {
 			return fmt.Errorf("it died")
 		case FailsShape:
 			said, cost = map[string]any{"items": "price"}, reply.USD
+		}
+	case "onboard":
+		if len(x.Facts.Repositories) == 0 {
+			return fmt.Errorf("no repository to group")
+		}
+		reply, ok := pick(r.Onboard[x.Facts.Repositories[0].Repository], len(x.Feedback))
+		if !ok {
+			return fmt.Errorf("no grouping for %s", x.Facts.Repositories[0].Repository)
+		}
+		said = reply.Reply
+		switch reply.Fails {
+		case FailsDies:
+			return fmt.Errorf("it died")
+		case FailsShape:
+			said, cost = map[string]any{"projects": "none"}, reply.USD
 		}
 	case "catch-up":
 		reply, ok := pick(r.CatchUp, len(x.Feedback))

@@ -13,3 +13,8 @@
   it, `--stop` stops it.
 - `lgts repair` repairs links between projects that point at nothing.
 - `lgts catch-up` brings a project's pinned links forward.
+- `lgts .` opens the project of a repository, or makes projects of a folder's
+  repositories: a model proposes them, you approve the plan and its estimate,
+  and Forma makes and, if chosen, extracts them.
+- Forma's launcher names the install's Centurion (`CENTURION`,
+  `CENTURION_HOME`), so that `forma extract` finds it.

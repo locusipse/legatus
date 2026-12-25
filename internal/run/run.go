@@ -339,6 +339,44 @@ func (c *Client) Start(ctx context.Context, req Request) error {
 	return c.follow(ctx, d, id, c.Views[req.Workflow])
 }
 
+// running reports whether there is a run id that has not ended.
+func running(ctx context.Context, dc *conn, id string) (bool, error) {
+	now, err := get(ctx, dc, id)
+	var refused *apiError
+	if errors.As(err, &refused) && refused.Code == "not_found" {
+		return false, nil
+	}
+	return err == nil && !now.Ended, err
+}
+
+// Join follows the run that is doing the work of req, and reports whether
+// there was one. It starts none.
+func (c *Client) Join(ctx context.Context, req Request) (bool, error) {
+	_, r, unlock, err := c.claim(req)
+	if err != nil {
+		return false, err
+	}
+	unlock()
+	if r.Run == "" {
+		return false, nil
+	}
+	d, err := c.daemon()
+	if err != nil {
+		return false, err
+	}
+	dc, err := d.connect(ctx)
+	if err != nil {
+		return false, err
+	}
+	on, err := running(ctx, dc, r.Run)
+	dc.Close()
+	if err != nil || !on {
+		return false, err
+	}
+	c.joining(r)
+	return true, c.follow(ctx, d, r.Run, c.Views[req.Workflow])
+}
+
 // begin returns the run that does the work: the one already doing it, else a
 // new one.
 func (c *Client) begin(ctx context.Context, d *daemon, dc *conn, centurion string, names []string, req Request) (string, error) {
@@ -354,14 +392,11 @@ func (c *Client) begin(ctx context.Context, d *daemon, dc *conn, centurion strin
 	}
 	defer unlock()
 	if r.Run != "" {
-		now, err := get(ctx, dc, r.Run)
-		var refused *apiError
-		switch {
-		case err == nil && !now.Ended:
+		if on, err := running(ctx, dc, r.Run); err != nil {
+			return "", err
+		} else if on {
 			c.joining(r)
 			return r.Run, nil
-		case err != nil && (!errors.As(err, &refused) || refused.Code != "not_found"):
-			return "", err
 		}
 		r = record{}
 	}
@@ -445,13 +480,10 @@ func (c *Client) overlapping(ctx context.Context, dc *conn, req Request) (record
 			!slices.ContainsFunc(req.Covers, func(x string) bool { return slices.Contains(r.Covers, x) }) {
 			continue
 		}
-		now, err := get(ctx, dc, r.Run)
-		var refused *apiError
-		switch {
-		case err == nil && !now.Ended:
-			return r, nil
-		case err != nil && (!errors.As(err, &refused) || refused.Code != "not_found"):
+		if on, err := running(ctx, dc, r.Run); err != nil {
 			return record{}, err
+		} else if on {
+			return r, nil
 		}
 	}
 	return record{}, nil

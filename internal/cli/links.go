@@ -70,9 +70,9 @@ func (a *app) step(ctx context.Context, name string, in io.Reader) error {
 }
 
 // environment is the settings a run's steps are given.
-func environment(home string) map[string]string {
+func environment(home string, names []string) map[string]string {
 	env := map[string]string{}
-	for _, name := range stepEnv {
+	for _, name := range names {
 		if v, ok := os.LookupEnv(name); ok {
 			env[name] = v
 		}
@@ -86,11 +86,16 @@ func maxCost(flag *string, bound float64) (float64, error) {
 	if flag == nil {
 		return bound, nil
 	}
-	v, err := strconv.ParseFloat(*flag, 64)
+	return usd(*flag, bound)
+}
+
+// usd reads a --max-cost, and takes at most most of it.
+func usd(flag string, most float64) (float64, error) {
+	v, err := strconv.ParseFloat(flag, 64)
 	if err != nil || math.IsNaN(v) || v < leastUSD {
 		return 0, fmt.Errorf("%w: --max-cost takes US dollars, at least %.2f", errUsage, leastUSD)
 	}
-	return math.Min(v, bound), nil
+	return math.Min(v, most), nil
 }
 
 // needForma are commands of forma the work uses: an older forma refuses them.
@@ -187,7 +192,7 @@ func (a *app) repair(ctx context.Context, args *repairArgs) error {
 	return c.Start(ctx, run.Request{
 		Workflow: repairWork,
 		Work:     "repair:" + strings.Join(projects, ","),
-		Input:    map[string]any{"projects": projects, "max_cost_usd": total, "env": environment(c.Home)},
+		Input:    map[string]any{"projects": projects, "max_cost_usd": total, "env": environment(c.Home, stepEnv)},
 		Needs:    needForma,
 		Hosts:    []string{"claude"},
 		Limit:    limit(n*turns, total),
@@ -262,7 +267,7 @@ func (a *app) catchUp(ctx context.Context, args *catchUpArgs) error {
 	return c.Start(ctx, run.Request{
 		Workflow: catchUpWork,
 		Work:     "catch-up:" + behind.Project.ID,
-		Input:    map[string]any{"project": behind.Project.ID, "max_cost_usd": total, "env": environment(c.Home)},
+		Input:    map[string]any{"project": behind.Project.ID, "max_cost_usd": total, "env": environment(c.Home, stepEnv)},
 		Needs:    needForma,
 		Hosts:    hosts,
 		Limit:    most,

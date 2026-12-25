@@ -109,6 +109,97 @@ the other project's latest commit: there is no choice of an earlier version.
 A draft may write a node's `intent`, `invariants`, `accept` and prose, and
 only of a node whose link is touched.
 
+## Projects from a folder of repositories
+
+```sh
+cd ~/src            # a folder that holds repositories and is in none
+lgts .              # read them, propose projects, make what you approve
+lgts . --max-cost 8 # spend at most 8 USD, extractions included (default 20)
+```
+
+Inside a repository `lgts .` is `forma .`; a repository that holds others opens
+its own project, and says so. A folder with no repository to look at is an
+error. When every repository is already in a project, no run starts, nothing is
+spent, and the projects are listed.
+
+1. The repositories are found and read, with no model: at most 4 folders down,
+   no symbolic link followed, without worktrees, submodules, bare repositories
+   and vendored or build folders. A repository inside another, such as a clone
+   in a folder that the outer one ignores, is not taken: it is named as
+   skipped. What is skipped is said. Build files are read at each repository's
+   last commit and parsed, never run; one over 512 KB, or past the first 100 of
+   a repository, is named and not read. A dependency of one repository on
+   another is taken from them; one on anything outside the folder is not, and
+   neither is one by a package name that several repositories have, which is
+   said. A build file that cannot be parsed is named. No repository is
+   written. [The forms read](#the-dependencies-that-are-read) are listed below.
+2. A model proposes which of the repositories that are in no project form one,
+   their names, and requirements no file states. Code checks the proposal: each
+   repository once, no unknown name, no stated dependency dropped or turned
+   round. An existing project may gain a repository. A turn takes only so much:
+   in a large folder READMEs are shortened first, then some of each
+   repository's dependencies and other facts are left out of what the model is
+   given. The plan says what was left out and still keeps every dependency.
+3. The plan is shown for approval: each project with its repositories, each
+   requirement with the file it was read from or the reason it was judged,
+   what will be written, an estimate of what extracting would cost and how it
+   was made, and the limit. A long plan is shown in parts, each approved.
+   Rejecting with a reason asks for another proposal, at most 3 in all.
+4. You say which projects to extract now: `all`, `none`, numbers or names, with
+   an optional `limit N` that lowers the limit. The rest are only registered.
+   Nothing is written before this answer.
+5. The projects are made with `forma project new` and `add`. A requirement is
+   kept as a note (a drop) committed in the requiring project: Forma links to
+   an item the other project exposes, and before an extraction there is none.
+6. Each chosen project is extracted with `forma extract`, one after another, in
+   the same terminal, with Forma's own approvals. Each is given its share of
+   the limit as `--max-cost`. Outside a terminal, and after `lgts follow`, run
+   the printed commands or `lgts .` again.
+
+Forma's first extraction may ask you to add its workflow folder to Centurion's
+`config.toml`; it prints the lines, and the extraction stays chosen until
+`lgts .` can start it.
+
+A project that cannot be made does not stop the others: it is listed with the
+reason. `lgts .` again goes on from what is there, after a stop or a kill too,
+with no project or note made twice; what was approved and not made is shown
+again with no model turn. A plan starts each extraction once; a later plan that
+chooses the project again starts it again. What was chosen and has not started
+stays chosen, also when making the projects was cut short or its project could
+not be made yet: the next question names it, and whatever you answer it keeps
+its share, within the limit of the latest plan;
+`--max-cost` lowers the shares so that together they are within it, and says so.
+An extraction you ran yourself with a printed command stays chosen too: the
+next `lgts .` in a terminal starts Forma again, and rejecting Forma's approval
+takes it off. Two `lgts .` on one folder join one
+run. One run takes at most 300 repositories, fewer when their paths are very
+long; run `lgts .` again for the rest.
+Forma makes a project more slowly the more projects there are, so a folder of
+hundreds of repositories can take an hour or more. The plan is carried out in
+steps of a few minutes, and each goes on where the one before it came; the run
+screen says how many projects are made and at how many requirements the notes
+were looked at. After a stop, `lgts .` goes on from there.
+The record is in `work/onboard/` of the Legatus home.
+
+### The dependencies that are read
+
+Check the plan for any dependency that is stated in another way. A model may
+propose it, marked as judged.
+
+| File | Read |
+|---|---|
+| `go.mod`, `go.work` | `module`; `require` (not `// indirect`), `replace` and `use` |
+| `package.json` | `name`; `dependencies`, `devDependencies`, `peerDependencies` and `optionalDependencies` by name, folder (`file:`, `link:`, `portal:`, `./`, `../`), Git URL, `owner/repository`, `npm:` alias or archive address; `resolutions` with a folder or address; `workspaces` |
+| `Cargo.toml` | the package name; `workspace.members`; each table of dependencies with `path`, `git` and `package`; `patch` |
+| `pyproject.toml` | the project name; `project.dependencies`, `project.optional-dependencies` and `dependency-groups`; the Poetry dependency tables; `tool.uv.sources` |
+| `CMakeLists.txt`, `*.cmake` | `project`, `find_package`, `add_subdirectory`, and `GIT_REPOSITORY`, `URL` and `SOURCE_DIR` of `FetchContent_Declare` and `ExternalProject_Add` |
+| `.gitmodules` at the root | each `url` |
+| `build.zig.zon` | the name; each dependency's `.path` or `.url` |
+
+Among what is not read are `overrides` in `package.json`, Cargo's `[replace]`
+and a top-level `dependencies.name.path` key, and `build-system.requires` in
+`pyproject.toml`.
+
 ## Cost
 
 A model turn costs at most 1 US dollar and lasts at most 5 minutes. A broken
@@ -117,11 +208,15 @@ the most the run can cost before the first call; `--max-cost USD` lowers it,
 and no turn starts past it. A failed turn that reports no cost counts as its
 whole limit.
 
+For `lgts .` a turn is also at most 1 USD and at most 3 are made; a turn that
+fails without saying its cost is charged its whole limit.
+
 ## A change that is cut short
 
 An apply writes down in `work/applying/` of the Legatus home what it is about
 to change, before it changes it. A change that fails, or that is stopped, is
-put back at once. One whose process was killed, as in a reboot or a crash, is
+put back at once. One whose process was killed, as in a reboot or a crash, or
+because it had not ended five seconds after a stop on a busy machine, is
 put back by the next apply, `lgts repair` or `lgts catch-up` of that project,
 which says so. What is not committed in the project's `graph/` then is kept in
 `git stash list`. A commit that reads like the one the change was about to

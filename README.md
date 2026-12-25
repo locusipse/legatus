@@ -39,6 +39,7 @@ If you have an install under `~/.centurion`, read
 | `lgts uninstall` | Removes the programs and keeps each tool's data and settings |
 | `lgts ps` | Lists the running local services |
 | `lgts stop [tool]` | Stops the viewers, open or not, and the daemon if it is idle |
+| `lgts .` | In a repository, opens its project as `forma .` does. In a folder of repositories, makes projects of them: a model proposes, you approve ([running work](docs/running.md#projects-from-a-folder-of-repositories)) |
 | `lgts repair [project]` | Repairs links that point at nothing: a model proposes, you approve. `--all` looks at every project ([running work](docs/running.md#repairing-a-link)) |
 | `lgts catch-up [project]` | Brings a project's pinned links forward, with the fixes it needs, on one approval |
 | `lgts follow <run>` | Shows work that was started and takes your answers; `--stop` stops it ([running work](docs/running.md)) |
@@ -56,7 +57,8 @@ Each tool keeps its data in a folder of the Legatus home: `forma`, `planar`,
 `centurion`. The programs in `~/.legatus/bin` set the tool's own setting
 (`FORMA_HOME`, `PLANAR_HOME`, `CENTURION_HOME`) and run it, so a tool started
 from `PATH` and through `lgts` finds the same home. A value you have set
-yourself wins.
+yourself wins. Forma's program in `bin/` also names the install's
+Centurion, which Forma starts for an extraction.
 
 The released Forma and Planar do not read their setting yet, so they still use
 `~/.forma` and their usual ledger.

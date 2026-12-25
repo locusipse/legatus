@@ -28,6 +28,19 @@ var replies = fakehost.Replies{
 		{Node: "core.basket", Manifest: map[string]any{"intent": "shows the price of a basket with its currency"}},
 		{Node: "core.totals", Manifest: map[string]any{"intent": "adds prices given in whole euros"}},
 	}, Why: "The price changed."}},
+	Onboard: map[string][]fakehost.Onboard{
+		"billing": {grouping(`{"name":"billing","existing":false,"repositories":["billing"],"why":"It is published on its own."},` +
+			`{"name":"notes","existing":false,"repositories":["notes"],"why":"Unrelated."},` +
+			`{"name":"shop","existing":false,"repositories":["shop-api","shop-migrations"],"why":"One release tags both."}`)},
+		"shop-admin": {grouping(`{"name":"shop","existing":true,"repositories":["shop-admin"],"why":"Released with the shop."},` +
+			`{"name":"weather","existing":false,"repositories":["weather"],"why":"Released on its own."}`)},
+		"clock": {grouping(`{"name":"clock","existing":false,"repositories":["clock"],"why":"Released on its own."},` +
+			`{"name":"ledger","existing":false,"repositories":["ledger"],"why":"Released on its own."}`)},
+	},
+}
+
+func grouping(projects string) fakehost.Onboard {
+	return fakehost.Onboard{Reply: []byte(`{"projects":[` + projects + `],"requires":[]}`)}
 }
 
 // The evals beside the model steps replay their recordings with a built
@@ -37,7 +50,7 @@ func TestEvals(t *testing.T) {
 	if centurion == "" {
 		t.Skip("set LGTS_E2E_CENTURION to a built Centurion")
 	}
-	for _, name := range []string{"repair-propose", "catch-up-draft"} {
+	for _, name := range []string{"repair-propose", "catch-up-draft", "onboard-propose"} {
 		t.Run(name, func(t *testing.T) {
 			tmp := t.TempDir()
 			args := []string{"--daemon", "never", "--database", filepath.Join(tmp, "unused.db"), "eval", "--out", filepath.Join(tmp, "out")}
