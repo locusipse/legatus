@@ -1,4 +1,4 @@
-// Package onboard does the work of `lgts .` in a folder that holds
+// Package onboard does the work of `lgs .` in a folder that holds
 // repositories: it reads what they state, checks a proposal of projects made
 // from that, and makes the approved projects with forma's commands.
 //

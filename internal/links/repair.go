@@ -291,7 +291,7 @@ func (t Tools) replace(ctx context.Context, x Proposal, c Card) error {
 				return err
 			}
 		}
-		d, err := t.drop(ctx, c.Project.Folder, fmt.Sprintf("lgts repair: %s no longer exposes %s, which %s requires.", quoted(c.OtherN), c.name(), quoted(c.Node.Name)))
+		d, err := t.drop(ctx, c.Project.Folder, fmt.Sprintf("lgs repair: %s no longer exposes %s, which %s requires.", quoted(c.OtherN), c.name(), quoted(c.Node.Name)))
 		if err != nil {
 			return err
 		}

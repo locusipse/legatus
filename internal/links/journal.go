@@ -22,7 +22,7 @@ import (
 	"github.com/locusipse/legatus/internal/tool"
 )
 
-// exclusive runs change while no other lgts changes a project.
+// exclusive runs change while no other lgs changes a project.
 func (t Tools) exclusive(ctx context.Context, change func(context.Context) error) error {
 	return tool.Exclusive(ctx, filepath.Join(t.Home, "work", "apply.lock"), change)
 }
@@ -179,7 +179,7 @@ type restored struct {
 }
 
 // removed is where the refs of such commits are.
-const removed = "refs/lgts/removed/"
+const removed = "refs/lgs/removed/"
 
 // restore puts the graph and HEAD back to where the change began. Done at once,
 // it touches only what the change covers. later means that the process which
@@ -256,7 +256,7 @@ func (j journal) restore(ctx context.Context, later bool) (done restored, err er
 	}
 	if later && dirty != "" {
 		if _, err := git(ctx, p.Folder, "stash", "push", "--quiet",
-			"-m", "lgts: what an interrupted change left", "--", graph); err != nil {
+			"-m", "lgs: what an interrupted change left", "--", graph); err != nil {
 			return done, err
 		}
 		done.stashed = true

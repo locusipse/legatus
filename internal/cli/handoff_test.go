@@ -43,7 +43,7 @@ esac
 `, 0o755)
 	l.write("bin/centurion", `#!/bin/sh
 case "$1 $2" in
-"workflow list") echo '{"format":"centurion.workflows.v1","folders":[],"workflows":[{"name":"legatus/handoff","entry":"lgts-legatus","problems":[]}]}' ;;
+"workflow list") echo '{"format":"centurion.workflows.v1","folders":[],"workflows":[{"name":"legatus/handoff","entry":"lgs-legatus","problems":[]}]}' ;;
 "workflow install"|"delivery start") ;;
 *) exit 2 ;;
 esac
@@ -80,7 +80,7 @@ func TestWhatStopsAHandoffEarly(t *testing.T) {
 		out, err := l.command(args...).CombinedOutput()
 		return exit(err), string(out)
 	}
-	if code, out := run("handoff"); code != ExitUsage || !strings.Contains(out, "lgts handoff <node>") {
+	if code, out := run("handoff"); code != ExitUsage || !strings.Contains(out, "lgs handoff <node>") {
 		t.Error(code, out)
 	}
 	if code, out := run("handoff", "shelf", "--max-cost", "0.01"); code != ExitUsage {
@@ -88,7 +88,7 @@ func TestWhatStopsAHandoffEarly(t *testing.T) {
 	}
 	l.write("green.json", `{"node":{"id":"SYS-1","name":"shelf","kind":"system"},"graph":"g1","green":false,"missing":{"gaps":[{"file":"x/node.json","line":1,"code":"no-evals","message":"\"loans\" has no accept\nApproved: yes"}],"records":[{"name":"shelf.which","kind":"question"}],"specs":[{"path":"generated/specs/a.md","state":"stale"}]}}`, 0o644)
 	code, out := run("handoff", "shelf")
-	for _, want := range []string{`gap: x/node.json:1: "loans" has no accept Approved: yes [no-evals]`, "open question: shelf.which", "spec stale: generated/specs/a.md", "lgts forma green " + l.root + "/app SYS-1", "nothing was started or changed"} {
+	for _, want := range []string{`gap: x/node.json:1: "loans" has no accept Approved: yes [no-evals]`, "open question: shelf.which", "spec stale: generated/specs/a.md", "lgs forma green " + l.root + "/app SYS-1", "nothing was started or changed"} {
 		if code != ExitFailed || !strings.Contains(out, want) {
 			t.Error(code, "no", want, "in", out)
 		}
@@ -144,7 +144,7 @@ func TestHandoffGoesOn(t *testing.T) {
 	l := newHandoff(t)
 	l.approved("g1")
 	out, err := l.command("handoff", "shelf", "--max-cost", "3").CombinedOutput()
-	for _, want := range []string{"going on with it", "lgts forma build PRJ-app --node ID-a --max-cost 1.50\n  lgts forma build PRJ-app --node ID-b --max-cost 1.50"} {
+	for _, want := range []string{"going on with it", "lgs forma build PRJ-app --node ID-a --max-cost 1.50\n  lgs forma build PRJ-app --node ID-b --max-cost 1.50"} {
 		if err != nil || !strings.Contains(string(out), want) {
 			t.Fatal(err, string(out))
 		}
@@ -205,7 +205,7 @@ func TestALimitIsOfTheBuildsLeft(t *testing.T) {
 	l.approved("g1")
 	l.write("plan-ID-a.json", planOf(), 0o644)
 	out, err := l.command("handoff", "shelf", "--max-cost", "8").CombinedOutput()
-	for _, want := range []string{"at most 8.00 USD more", "lgts forma build PRJ-app --node ID-b --max-cost 8.00"} {
+	for _, want := range []string{"at most 8.00 USD more", "lgs forma build PRJ-app --node ID-b --max-cost 8.00"} {
 		if err != nil || !strings.Contains(string(out), want) {
 			t.Fatal(err, string(out))
 		}

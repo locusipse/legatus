@@ -55,3 +55,33 @@ docker_platform() {
 toolchain_ref() {
 	printf '%s:%s-%s\n' "$TOOLCHAIN_IMAGE" "$TOOLCHAIN_TAG" "$(docker_platform "$1" | cut -d/ -f2)"
 }
+
+# stage_node PLATFORM STAGE: make STAGE anew with the pinned Node.js runtime
+# of PLATFORM in STAGE/node. Its archive is downloaded from nodejs.org once
+# into build/cache and checked against versions.env.
+stage_node() {
+	check_platform "$1"
+	case $1 in
+	darwin-arm64) node_platform=darwin-arm64; sum=$NODE_SHA256_DARWIN_ARM64 ;;
+	linux-arm64) node_platform=linux-arm64; sum=$NODE_SHA256_LINUX_ARM64 ;;
+	linux-x86_64) node_platform=linux-x64; sum=$NODE_SHA256_LINUX_X86_64 ;;
+	*) die "no Node.js pin for $1" ;;
+	esac
+	cache="$REPO_ROOT/build/cache"
+	name="node-v$NODE_VERSION-$node_platform"
+	file="$name.tar.gz"
+	mkdir -p "$cache"
+	if [ ! -f "$cache/$file" ]; then
+		say "downloading $file"
+		curl -fsSL -o "$cache/$file.part" "https://nodejs.org/dist/v$NODE_VERSION/$file"
+		mv "$cache/$file.part" "$cache/$file"
+	fi
+	got=$(sha256 "$cache/$file")
+	[ "$got" = "$sum" ] || die "checksum mismatch for $file: expected $sum, got $got"
+	rm -rf "$2"
+	mkdir -p "$2/node/bin"
+	tar -xzf "$cache/$file" -C "$2/node" "$name/bin/node" "$name/LICENSE"
+	mv "$2/node/$name/bin/node" "$2/node/bin/node"
+	mv "$2/node/$name/LICENSE" "$2/node/LICENSE"
+	rm -rf "${2:?}/node/$name"
+}

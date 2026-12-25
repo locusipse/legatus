@@ -15,7 +15,7 @@ import (
 	"github.com/locusipse/legatus/internal/manifest"
 )
 
-// Uninstall removes lgts, the launchers, the share/ entries, versions/,
+// Uninstall removes lgs, the launchers, the share/ entries, versions/,
 // current and manifest.json. It keeps each tool's home, with its data and
 // settings, and any file it did not write.
 func (in *Installer) Uninstall(ctx context.Context) error {
@@ -46,7 +46,7 @@ func (in *Installer) Uninstall(ctx context.Context) error {
 			return nil
 		}
 		if data, _, ok := regular(p); !ok || !ours(digest(data)) {
-			in.say("left %s, which lgts did not write", p)
+			in.say("left %s, which lgs did not write", p)
 			return nil
 		}
 		return os.Remove(p)
@@ -76,13 +76,13 @@ func (in *Installer) Uninstall(ctx context.Context) error {
 		}
 		p := in.path("share", n)
 		if _, err := os.Lstat(p); err == nil && !j.ourShare(n, p) {
-			in.say("left %s, which lgts did not write", p)
+			in.say("left %s, which lgs did not write", p)
 			continue
 		}
 		shares = append(shares, n)
 	}
 	if in.foreignFolder("share") {
-		in.say("left %s, which is not a folder lgts made", in.path("share"))
+		in.say("left %s, which is not a folder lgs made", in.path("share"))
 		shares = nil
 	}
 	for _, n := range shares {

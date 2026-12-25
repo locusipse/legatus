@@ -19,8 +19,8 @@ import (
 	"github.com/locusipse/legatus/internal/faketerm"
 )
 
-// commandEnv makes the test binary run as lgts.
-const commandEnv = "LGTS_TEST_COMMAND"
+// commandEnv makes the test binary run as lgs.
+const commandEnv = "LGS_TEST_COMMAND"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(fakehost.Env) != "" {
@@ -32,7 +32,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// running is a run of a stand-in daemon, and the lgts commands that see it.
+// running is a run of a stand-in daemon, and the lgs commands that see it.
 func running(t *testing.T) (*fakedaemon.Daemon, func(args ...string) *exec.Cmd) {
 	t.Helper()
 	root, err := os.MkdirTemp("/tmp", "lgf")
@@ -64,14 +64,14 @@ func running(t *testing.T) (*fakedaemon.Daemon, func(args ...string) *exec.Cmd) 
 }
 
 func TestFollowOnATerminal(t *testing.T) {
-	d, lgts := running(t)
+	d, lgs := running(t)
 	d.Open("r1", fakedaemon.Gate{ID: "g1", Kind: "question", Prompt: "Which colour?", Choices: []string{"red", "blue"}})
 
 	// Leaving says how to come back and stops nothing.
-	term := faketerm.Start(t, lgts("follow", "r1"))
+	term := faketerm.Start(t, lgs("follow", "r1"))
 	term.Wait("colour?")
 	term.Send("q")
-	if code := term.Exit(); code != ExitOK || !strings.Contains(term.Text(), "lgts follow r1") {
+	if code := term.Exit(); code != ExitOK || !strings.Contains(term.Text(), "lgs follow r1") {
 		t.Fatal(code, term.Text())
 	}
 	if len(d.Answers()) != 0 || len(d.Runs()) != 1 {
@@ -85,7 +85,7 @@ func TestFollowOnATerminal(t *testing.T) {
 		}
 		d.End(run, "completed", `"It is blue."`)
 	}
-	term = faketerm.Start(t, lgts("follow", "r1"))
+	term = faketerm.Start(t, lgs("follow", "r1"))
 	term.Wait("colour?")
 	term.Send("2")
 	term.Send("\r")
@@ -106,25 +106,25 @@ func TestFollowOnATerminal(t *testing.T) {
 }
 
 func TestFollowWithoutATerminal(t *testing.T) {
-	d, lgts := running(t)
+	d, lgs := running(t)
 	d.Open("r1", fakedaemon.Gate{ID: "g1", Kind: "approval", Prompt: "Go on?"})
 	d.OnAnswer = func(string, fakedaemon.Answer) {}
 
 	// It says how to answer, answers nothing, and an interrupt leaves it.
 	var out syncBuffer
-	cmd := lgts("follow", "r1")
+	cmd := lgs("follow", "r1")
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	out.wait(t, "lgts centurion gate reject g1")
+	out.wait(t, "lgs centurion gate reject g1")
 	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
 		t.Fatal(err)
 	}
 	if err := cmd.Wait(); err != nil {
 		t.Fatal(err, out.String())
 	}
-	for _, want := range []string{"run r1\n", "lgts centurion gate approve g1", "to come back: lgts follow r1"} {
+	for _, want := range []string{"run r1\n", "lgs centurion gate approve g1", "to come back: lgs follow r1"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("no %q in\n%s", want, out.String())
 		}
@@ -135,15 +135,15 @@ func TestFollowWithoutATerminal(t *testing.T) {
 
 	// A failed run exits 1 with its reason; stopping and an unknown ID.
 	d.End("r1", "failed", `{"code":"rejected","message":"Nothing was changed."}`)
-	got, err := lgts("follow", "r1").CombinedOutput()
+	got, err := lgs("follow", "r1").CombinedOutput()
 	if exit(err) != ExitFailed || !strings.Contains(string(got), "Nothing was changed.") {
 		t.Fatal(err, string(got))
 	}
 	d.Add("r2", "")
-	if got, err = lgts("follow", "--stop", "r2").CombinedOutput(); err != nil || d.Calls("run.cancel") != 1 {
+	if got, err = lgs("follow", "--stop", "r2").CombinedOutput(); err != nil || d.Calls("run.cancel") != 1 {
 		t.Fatal(err, string(got))
 	}
-	got, err = lgts("follow", "nothing").CombinedOutput()
+	got, err = lgs("follow", "nothing").CombinedOutput()
 	if exit(err) != ExitFailed || !strings.Contains(string(got), "no work with the ID nothing") {
 		t.Fatal(err, string(got))
 	}

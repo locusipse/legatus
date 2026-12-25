@@ -9,13 +9,13 @@ nothing else has been tried against a real tool.
 
 ## Release archives
 
-Offered by each component; relied on by `lgts install`
+Offered by each component; relied on by `lgs install`
 ([internal/install](../internal/install/install.go)).
 
 - `<component>-<version>-<platform>.tar.gz` with `bin/` and optionally
   `share/`.
 - Programs: `forma`, `planar`, `centurion`, `centuriond`,
-  `centurion-explorer`. No component ships `lgts`, and no two share a name.
+  `centurion-explorer`, `planar-explorer`. No component ships `lgs`, and no two share a name.
 
 ## Forma
 
@@ -28,8 +28,8 @@ Offered by each component; relied on by `lgts install`
 
 ### Links between projects
 
-Used by `lgts repair` and `lgts catch-up` ([internal/links](../internal/links)).
-`lgts` opens no file of a project.
+Used by `lgs repair` and `lgs catch-up` ([internal/links](../internal/links)).
+`lgs` opens no file of a project.
 
 | Relied on | Used for |
 |---|---|
@@ -45,9 +45,9 @@ Used by `lgts repair` and `lgts catch-up` ([internal/links](../internal/links)).
 | A project folder is a git repository of its own, with its graph in `graph/` | the uses of git below |
 | A node is a folder of `graph/`, where Forma writes `node.json`, `text.md`, `change.diff` and `report.json` | telling the files of a change that git ignores from the person's |
 
-Forma has no command for these, so `lgts` uses git in the project folder:
+Forma has no command for these, so `lgs` uses git in the project folder:
 
-| Missing in Forma | What `lgts` does |
+| Missing in Forma | What `lgs` does |
 |---|---|
 | Removing or re-pointing a link (`link remove`, `link replace`) | removes the entry by a change set |
 | The commit a project is at | `git rev-parse HEAD` in its folder |
@@ -70,7 +70,7 @@ Forma writes its view in `.forma/` of a folder it is asked about, which its
 
 ### Projects from a folder of repositories
 
-Used by `lgts .` ([internal/onboard](../internal/onboard)).
+Used by `lgs .` ([internal/onboard](../internal/onboard)).
 
 | Relied on | Used for |
 |---|---|
@@ -82,9 +82,9 @@ Used by `lgts .` ([internal/onboard](../internal/onboard)).
 | `forma extract` lists its workflows from a folder of Forma's home that Centurion's `config.toml` must name; when it does not, it prints the lines to add and exits 3 | starting each chosen extraction |
 | `forma extract --max-cost USD <id>` asks for its own approvals, keeps its limit, and exits 0 when done or left, 3 when it cannot run and 4 when it waits with no terminal | starting each chosen extraction |
 
-What Forma lacks, and what `lgts` does:
+What Forma lacks, and what `lgs` does:
 
-| Missing in Forma | What `lgts` does |
+| Missing in Forma | What `lgs` does |
 |---|---|
 | A requirement between two projects before the required one exposes an item (`link add` names an item) | a drop in the requiring project that says it, with the file or the reason it comes from, committed with git, also where git ignores its files; no link is made, and Planar's registry does not show it. The drop is `requires-<project>`; Forma takes no dot in a name, so a dot is written `-` and 8 characters of a digest of the project name follow |
 | The cost an extraction ran up | gives each chosen extraction its share of the limit as `--max-cost`, and starts it once for a plan |
@@ -99,7 +99,7 @@ The repositories themselves are only read, with git, at `HEAD`: `config --get`,
 
 ### Handing a cluster over
 
-Used by `lgts handoff` ([internal/handoff](../internal/handoff)).
+Used by `lgs handoff` ([internal/handoff](../internal/handoff)).
 
 | Relied on | Used for |
 |---|---|
@@ -113,12 +113,12 @@ Used by `lgts handoff` ([internal/handoff](../internal/handoff)).
 | `centurion --daemon never --database D delivery start <name> --input J --key K --local --wait --json` runs in its own process up to a gate or the end, with a budget for a build; `gate approve <run> --local`; `workflow install` | the dry run |
 | `git ls-tree -r -l` in a repository at the plan's `base`, with nothing fetched | the sizes of files, for the estimate; a file of a partial clone that is not on the machine is not counted |
 
-What Forma lacks, and what `lgts` does:
+What Forma lacks, and what `lgs` does:
 
-| Missing in Forma | What `lgts` does |
+| Missing in Forma | What `lgs` does |
 |---|---|
-| A dry run of a build (`forma build --dry-run`) | rewrites the program path in a copy of the folder, and stands in for the steps and the model. A new step of a build makes the dry run fail until `lgts` knows it |
-| The builds a cluster needs when one cannot hold it | cuts it by the nodes under it and the units' `waits`, and asks `build-step plan` for each; the 60-unit limit is written into `lgts` |
+| A dry run of a build (`forma build --dry-run`) | rewrites the program path in a copy of the folder, and stands in for the steps and the model. A new step of a build makes the dry run fail until `lgs` knows it |
+| The builds a cluster needs when one cannot hold it | cuts it by the nodes under it and the units' `waits`, and asks `build-step plan` for each; the 60-unit limit is written into `lgs` |
 | A list of the green clusters | says how to name a node |
 | What a build would cost | its own estimate |
 | Whether a build that exited 0 built everything | asks `build-step plan` again |
@@ -129,11 +129,35 @@ What Forma lacks, and what `lgts` does:
 | Relied on | Used by | Status |
 |---|---|---|
 | `PLANAR_HOME` names its home | launcher, the steps of a run | Tried against a build |
-| `planar project list --json` (optional): `projects` with `id`, `name`, `folder` and `requires` | `lgts repair --all`: a project Forma's list misses; `lgts .`: saying which new project the registry lacks | Tried against a build |
+| `planar project list --json` (optional): `projects` with `id`, `name`, `folder` and `requires` | `lgs repair --all`: a project Forma's list misses; `lgs .`: saying which new project the registry lacks | Tried against a build |
 | `planar --version` | check | |
 | `make dist` writes `dist/planar-aarch64-macos`, `-aarch64-linux-musl`, `-x86_64-linux-musl` and `dist/SHA256SUMS` | release | Needs a tag that has this target |
+| `planar explorer` runs the program `PLANAR_EXPLORER` names, and gives it `PLANAR_EXPLORER_PLANAR` | `lgs planar explorer` | Tried against a build |
 
-Planar runs no service.
+Planar runs no service of its own.
+
+## Planar Explorer
+
+| Relied on | Used by | Status |
+|---|---|---|
+| `PLANAR_EXPLORER_PLANAR` and `PLANAR_EXPLORER_FORMA` name the programs it runs | launcher | Tried against a build |
+| `npm ci && npm run build` makes `dist/src/main.js` and `dist/web/`, with no file needed outside them but `package.json` and the production packages | release | |
+| Its arguments are `--port` and `--no-open` | passed unchanged | |
+| The first port it listens on is the page's, on `127.0.0.1` | ps | |
+| `SIGTERM`'s handler ends it and the Forma viewers it started | stop | |
+
+The page has no control socket of its own.
+[release/planar-explorer-control.cjs](../release/planar-explorer-control.cjs),
+which its archive's launcher loads into the page's process, gives it the one
+described below. It runs the page's `SIGTERM` handler for `stop` without
+sending a signal, and takes `CTRN_CONTROL` out of the environment, so that
+nothing the page starts listens there.
+
+The launcher of `planar` in `bin/` sets `PLANAR_EXPLORER` to `<home>/bin/planar-explorer`
+when the install has it. The launcher of `planar-explorer` sets
+`PLANAR_EXPLORER_PLANAR` and `PLANAR_EXPLORER_FORMA` to the launchers in `bin/`
+and puts that folder first on `PATH`, where Forma looks for Planar. A value
+already set wins.
 
 ## Centurion
 
@@ -152,7 +176,7 @@ Planar runs no service.
 | A command `centurion` does not know exits 2; another failure does not | telling an old Centurion from a `config.toml` it refuses |
 | `centurion workflow install <prefix/name>` installs that workflow under its prefixed name; the socket starts installed ones only | starting work |
 
-`serve stop` stops a busy daemon too, so `lgts stop` asks first and stops only
+`serve stop` stops a busy daemon too, so `lgs stop` asks first and stops only
 one that is `on_demand`, idle, unheld and has no unfinished run. A daemon
 started by hand does not say whether it is working and is left running.
 
@@ -172,15 +196,15 @@ on the daemon's socket `<database>.sock`, with the scope `local`
 | `centurion.run.get` (`centurion.run.v1`) and `run.follow` of each run in it, with sequences without gaps | following |
 | `result.result` is what the workflow finished with; a failure's `error.message` says why | the run screen |
 | `centurion.gate.answer`; a repeated `request_key` is replayed; `already_answered` and `run_ended` | answering |
-| `run.cancel` with `run_id` and `request_key` | `lgts follow --stop` |
+| `run.cancel` with `run_id` and `request_key` | `lgs follow --stop` |
 | `centurion gate approve`, `reject` and `answer` take an interaction ID | the commands printed outside a terminal |
-| `centurion.check@1` over a `process.exec` grant: a granted program's bare name, `stdin`, `env` names listed in `env.allow`, and `passed`, `stdout`, `stderr` | the steps of a repair, catch-up, onboarding or handoff: `lgts step <name>` |
+| `centurion.check@1` over a `process.exec` grant: a granted program's bare name, `stdin`, `env` names listed in `env.allow`, and `passed`, `stdout`, `stderr` | the steps of a repair, catch-up, onboarding or handoff: `lgs step <name>` |
 | `process.exec` gives each root run an empty `HOME` of its own, sets `GIT_CONFIG_NOSYSTEM=1` and refuses a grant that names either | what the steps are [given](running.md#what-a-step-is-given) |
 | `centurion.turn@1` over `turn.call` with `response_schema` and `max_budget_usd`; `workflow.children` with narrowed `grants`; `wf.gate`, whose answer has the reason | the model turns and approvals |
 | `centurion eval` replays `testdata/<entry>_eval/recordings.jsonl` beside a bundle; a function of an eval's `checks` returns true or false | the evals of the three model steps |
 | An agent host is the program `CENTURION_CLAUDE` or `CENTURION_CODEX` names, else `claude` or `codex` on the daemon's `PATH` | checking before a start |
 
-`lgts` checks for an agent host with its own environment. A daemon that was
+`lgs` checks for an agent host with its own environment. A daemon that was
 already running may have another.
 
 A daemon on a database named only by `CENTURION_DATABASE` or `--database`
@@ -188,7 +212,7 @@ belongs to no home and is not listed.
 
 ## The screen
 
-What `lgts` alone asks ([internal/screen](../internal/screen)). Each command
+What `lgs` alone asks ([internal/screen](../internal/screen)). Each command
 runs when its section is shown, or on its key.
 
 | Relied on | Used for |
@@ -200,9 +224,9 @@ runs when its section is shown, or on its key.
 | Of a serving daemon: `welcome.ops` lists `run.list` and `bundle.list`; `run.list` with `status` `live`, `limit` and `after` (`runs` with `id`, `definition_id`, `root_run_id`, `status`, `input`, `created_at`, and `next`); `bundle.list` (`bundles` with `name`, `definition_id`; a retired bundle is not listed, and its runs are named from the home's records or counted); a run that waits for the person is `waiting_user` | Work |
 | With no daemon: `centurion --database <database> --daemon never --json run list`, an array of the unfinished runs with the same fields, `[]` when there is none | Work |
 | A run's `input` names what it works on as `project`, `projects`, `folder` and `node` | Work |
-| What `lgts ps` relies on | Services |
+| What `lgs ps` relies on | Services |
 
-`lgts` starts no daemon to look, and runs `centurion run list` only when the
+`lgs` starts no daemon to look, and runs `centurion run list` only when the
 database exists, so none is made. These commands may write by themselves:
 `forma project list` brings Forma's home and Planar's registry into agreement
 when they differ; when forma finds a planar this can make files that were not
@@ -237,15 +261,17 @@ that path.
 
 ## The control socket of a viewer
 
-Offered by `forma serve` and Explorer, on the unix socket `CTRN_CONTROL`
+Offered by `forma serve`, Centurion Explorer and Planar Explorer, on the unix socket `CTRN_CONTROL`
 names. One line in, one line of JSON out:
 
 - `status` answers `{"pid","uptime_ms","retires_in_ms"}`; `retires_in_ms` is
   -1 while active and -2 with no timeout.
 - `stop <its own pid>` shuts it down and answers. Another ID is ignored.
 
-The launchers set it to `<home>/run/f<pid>.sock` or `e<pid>.sock`, where
-`<pid>` is the viewer's own. `lgts` accepts an answer only with that ID. A
+The launchers set it to `<home>/run/f<pid>.sock`, `e<pid>.sock` or
+`p<pid>.sock` (Forma, Centurion Explorer, Planar Explorer), where `<pid>` is the
+viewer's own. Planar Explorer's `status` also answers `url`, which `lgs ps`
+shows when it is a port of `127.0.0.1`. `lgs` accepts an answer only with that ID. A
 home too long for a unix socket path (103 bytes) gets no socket.
 
 ## An install under ~/.centurion

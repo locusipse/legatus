@@ -11,7 +11,7 @@ import (
 	"github.com/locusipse/legatus/internal/tool"
 )
 
-// services lists what lgts ps lists.
+// services lists what lgs ps lists.
 func (s *Source) services(ctx context.Context, l *lines) {
 	if s.Services.Viewers == "" {
 		l.note("viewers", "Viewers cannot be listed: the home's path is too long for a socket.",
@@ -29,7 +29,7 @@ func (s *Source) services(ctx context.Context, l *lines) {
 		}
 		state := tool.Line(v.State, saidMax)
 		l.add(etui.Item{ID: fmt.Sprintf("service-%d-%d", v.PID, i), Title: name + "  pid " + pid + "  " + state},
-			fmt.Sprintf("%s\nPID: %s\nState: %s\n\nTo stop it, type: lgts stop\n%s", name, pid, state, s.Unseen))
+			fmt.Sprintf("%s\nPID: %s\nState: %s\n\nTo stop it, type: lgs stop\n%s", name, pid, state, s.Unseen))
 	}
 	if len(list) == 0 && err == nil {
 		l.note("none", "No services are running.", s.Unseen)
@@ -44,7 +44,7 @@ func (s *Source) install(l *lines) {
 		return
 	}
 	about := fmt.Sprintf("Installed in %s\nOn: %s\nFrom: %s\n\n"+
-		"To verify it and look for another release, type: lgts check\nTo update, type: lgts update",
+		"To verify it and look for another release, type: lgs check\nTo update, type: lgs update",
 		tool.Line(s.Home, pathMax), tool.Line(m.InstalledAt, nameMax), tool.Line(m.Source, pathMax))
 	l.note("release", "release "+tool.Line(m.Release, nameMax), about)
 	for _, c := range m.Components {

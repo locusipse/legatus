@@ -73,7 +73,7 @@ func (a *app) oldInstall(in *install.Installer, copyOld, fresh bool) error {
 		if copyOld, err = a.ask(old.Path, in.Home); err != nil {
 			return err
 		}
-		// The answer holds if lgts replaces itself and starts again.
+		// The answer holds if lgs replaces itself and starts again.
 		a.args = append(a.args, copyFlag)
 	}
 	imp := &migrate.Import{
@@ -96,7 +96,7 @@ func (a *app) ask(path, home string) (bool, error) {
 	if in == nil {
 		return false, fmt.Errorf("found an install at %s; %s. Nothing was changed", path, choose)
 	}
-	fmt.Fprintf(a.stderr, "lgts: found an install at %s.\n"+
+	fmt.Fprintf(a.stderr, "lgs: found an install at %s.\n"+
 		"Its services are stopped and its data and settings copied into %s. The old folder stays until you delete it.\n"+
 		"Copy it? [yes/no] ", path, home)
 	line, err := bufio.NewReader(in).ReadString('\n')

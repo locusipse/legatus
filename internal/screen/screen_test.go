@@ -193,12 +193,12 @@ func TestProjectOfTheDirectoryComesFirst(t *testing.T) {
 		t.Error(keys(items[0]))
 	}
 	for _, a := range items[0].Actions[1:] {
-		if !strings.Contains(a.Confirm, "lgts "+map[string]string{"p": "repair", "u": "catch-up"}[a.Key]+" PRJ-app") {
+		if !strings.Contains(a.Confirm, "lgs "+map[string]string{"p": "repair", "u": "catch-up"}[a.Key]+" PRJ-app") {
 			t.Error(a.Confirm)
 		}
 	}
 	d := w.detail(viewProjects, "PRJ-app")
-	for _, s := range []string{"lgts handoff <node> PRJ-app", "\"web\"  \"/code/web\"", "current directory"} {
+	for _, s := range []string{"lgs handoff <node> PRJ-app", "\"web\"  \"/code/web\"", "current directory"} {
 		if !strings.Contains(d, s) {
 			t.Errorf("no %q in\n%s", s, d)
 		}
@@ -384,7 +384,7 @@ func TestProjectsThatCannotBeRead(t *testing.T) {
 	w = newWorld(t)
 	w.projects([]map[string]any{})
 	items = w.items(viewProjects)
-	if len(items) != 1 || !strings.Contains(items[0].Title, "lgts .") {
+	if len(items) != 1 || !strings.Contains(items[0].Title, "lgs .") {
 		t.Error(titles(items))
 	}
 }
@@ -408,7 +408,7 @@ func TestWorkWaitingComesFirst(t *testing.T) {
 	if got := titles(items); got != want {
 		t.Fatalf("got\n%s", got)
 	}
-	if keys(items[0]) != "o" || items[0].Tone != etui.Attention || !strings.Contains(w.detail(viewWork, "r-old"), "lgts follow r-old") {
+	if keys(items[0]) != "o" || items[0].Tone != etui.Attention || !strings.Contains(w.detail(viewWork, "r-old"), "lgs follow r-old") {
 		t.Error(keys(items[0]), w.detail(viewWork, "r-old"))
 	}
 	if w.started() || d.Calls("run.start_bundle") != 0 {
@@ -460,13 +460,13 @@ func TestWorkThatCannotBeRead(t *testing.T) {
 	}{
 		"no centurion": {func(w *world) { os.Remove(filepath.Join(w.root, "l/bin/centuriond")) }, "is missing from the install"},
 		"fails":        {db, "run list failed"},
-		"unknown":      {func(w *world) { db(w); w.write("runs.json", `{"runs":1}`, 0o644) }, "lgts does not know"},
-		"null":         {func(w *world) { db(w); w.write("runs.json", `null`, 0o644) }, "lgts does not know"},
+		"unknown":      {func(w *world) { db(w); w.write("runs.json", `{"runs":1}`, 0o644) }, "lgs does not know"},
+		"null":         {func(w *world) { db(w); w.write("runs.json", `null`, 0o644) }, "lgs does not know"},
 		"no definitions": {func(w *world) {
 			d := w.daemon()
 			d.Make("r", "", "legatus/repair", `{}`, time.Now())
 			d.Undefined()
-		}, "lgts does not know"},
+		}, "lgs does not know"},
 		"old daemon": {func(w *world) { w.daemon().Without("run.list") }, "cannot list runs"},
 	} {
 		w := newWorld(t)
@@ -501,7 +501,7 @@ func TestWorkOfABundleThatIsNotListed(t *testing.T) {
 	if got := titles(items); got != want {
 		t.Fatalf("got\n%s", got)
 	}
-	if keys(items[0]) != "" || !strings.Contains(w.detail(viewWork, items[0].ID), "lgts centurion run list") {
+	if keys(items[0]) != "" || !strings.Contains(w.detail(viewWork, items[0].ID), "lgs centurion run list") {
 		t.Error(keys(items[0]), w.detail(viewWork, items[0].ID))
 	}
 }
@@ -515,7 +515,7 @@ func TestServicesAndInstall(t *testing.T) {
 	if got != "[] release 2027.1.0\n[] forma 0.3.0\n[] planar 0.4.0\n" {
 		t.Error(got)
 	}
-	if d := w.detail(viewInstall, ":release"); !strings.Contains(d, "lgts check") {
+	if d := w.detail(viewInstall, ":release"); !strings.Contains(d, "lgs check") {
 		t.Error(d)
 	}
 }

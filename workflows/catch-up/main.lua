@@ -3,7 +3,7 @@
 -- a person approves the fixes and the moved links together. Nothing changes
 -- before that.
 -- Input: {"project": ID, "max_cost_usd": n, "env": {...}}.
--- Every read, check and write is done by `lgts step`, which asks forma.
+-- Every read, check and write is done by `lgs step`, which asks forma.
 local wf = require("centurion.workflow")
 
 local TURNS, TURN_USD, LEAST_USD = 3, 1.0, 0.05
@@ -11,10 +11,10 @@ local TURNS, TURN_USD, LEAST_USD = 3, 1.0, 0.05
 local input = json.decode(workflow.input())
 local spent = 0
 
--- Runs one step of lgts, or returns nil and why it did not run.
+-- Runs one step of lgs, or returns nil and why it did not run.
 local function step(key, name, value)
   local ran = json.decode(workflow.activity(key, "centurion.check@1", json.encode({
-    name = key, argv = json.array({ "lgts", "step", name }), stdin = json.encode(value), env = input.env,
+    name = key, argv = json.array({ "lgs", "step", name }), stdin = json.encode(value), env = input.env,
   })))
   if not ran.passed or ran.stdout.truncated then
     return nil, ran.stderr.text ~= "" and ran.stderr.text or "the step " .. name .. " did not finish"
@@ -98,7 +98,7 @@ for turn = 1, touched and TURNS or 1 do
       local applied, failed = step("apply", "catch-up-apply", draft)
       if applied == nil then
         return wf.fail("cut_short", "The change to " .. read.label .. " was cut short (" .. failed ..
-          "). Run 'lgts catch-up' for that project again: it puts back what is half made.")
+          "). Run 'lgs catch-up' for that project again: it puts back what is half made.")
       end
       local before = applied.note ~= "" and ". Before that, " .. applied.note or ""
       if not applied.applied then

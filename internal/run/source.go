@@ -130,7 +130,7 @@ func (s *source) Follow(ctx context.Context, after uint64) (etui.Stream, error) 
 		return nil, err
 	}
 	st := &stream{s: s, c: c, after: after, subs: map[uint64]string{}}
-	_, err = c.call(ctx, "daemon.hold", map[string]string{"reason": "lgts is following a run"}, nil)
+	_, err = c.call(ctx, "daemon.hold", map[string]string{"reason": "lgs is following a run"}, nil)
 	if err == nil {
 		err = st.refresh(ctx)
 	}

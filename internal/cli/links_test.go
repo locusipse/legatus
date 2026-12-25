@@ -87,7 +87,7 @@ esac
 `, 0o755)
 	var list []string
 	for _, name := range []string{"legatus/repair", "legatus/catch-up"} {
-		list = append(list, `{"name":"`+name+`","entry":"lgts-legatus","problems":[]}`)
+		list = append(list, `{"name":"`+name+`","entry":"lgs-legatus","problems":[]}`)
 	}
 	l.write("bin/centurion", `#!/bin/sh
 case "$1 $2" in
@@ -162,7 +162,7 @@ func TestRepairOnATerminal(t *testing.T) {
 	// A step has an empty home: it is told where the tools keep their data and
 	// who commits, and is given nothing else of the person's.
 	if in.Env["FORMA_HOME"] != l.root+"/.forma" || in.Env["PLANAR_HOME"] != l.root+"/.planar" ||
-		!strings.Contains(in.Env["LGTS_GIT"], `"author_email":"t@example.invalid"`) {
+		!strings.Contains(in.Env["LGS_GIT"], `"author_email":"t@example.invalid"`) {
 		t.Errorf("%+v", in.Env)
 	}
 	for _, name := range []string{"HOME", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"} {
@@ -291,7 +291,7 @@ func TestRepairsThatOverlap(t *testing.T) {
 	start("PRJ-app")
 	cmd := l.command("repair", "--all")
 	said, err := cmd.CombinedOutput()
-	if exit(err) != ExitFailed || !strings.Contains(string(said), "lgts follow run-2") || len(l.d.Runs()) != 2 {
+	if exit(err) != ExitFailed || !strings.Contains(string(said), "lgs follow run-2") || len(l.d.Runs()) != 2 {
 		t.Fatal(err, string(said), l.d.Runs())
 	}
 }
@@ -299,7 +299,7 @@ func TestRepairsThatOverlap(t *testing.T) {
 func TestAListingThatFailsIsNotAnOldCenturion(t *testing.T) {
 	l := newLinked(t)
 	l.link("latest", "broken", 0)
-	for status, want := range map[int]string{1: "config.toml", 2: "lgts update"} {
+	for status, want := range map[int]string{1: "config.toml", 2: "lgs update"} {
 		l.write("bin/centurion", fmt.Sprintf("#!/bin/sh\necho 'error: a table header is not closed' >&2\nexit %d\n", status), 0o755)
 		out, err := l.command("repair").CombinedOutput()
 		code := map[int]int{1: 5, 2: 4}[status]

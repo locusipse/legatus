@@ -15,7 +15,7 @@ import (
 // bundles name them by these words, which the install replaces with the paths
 // of its home. The result is the same for every run of an install.
 const (
-	grantProgram = `"@LGTS@"` // bin/lgts
+	grantProgram = `"@LGS@"`  // bin/lgs
 	grantWork    = `"@WORK@"` // work/
 )
 

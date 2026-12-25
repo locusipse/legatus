@@ -31,7 +31,7 @@ esac
 `, 0o755)
 	l.write("bin/centurion", `#!/bin/sh
 case "$1 $2" in
-"workflow list") echo '{"format":"centurion.workflows.v1","folders":[],"workflows":[{"name":"legatus/onboard","entry":"lgts-legatus","problems":[]}]}' ;;
+"workflow list") echo '{"format":"centurion.workflows.v1","folders":[],"workflows":[{"name":"legatus/onboard","entry":"lgs-legatus","problems":[]}]}' ;;
 "workflow install") ;;
 *) exit 2 ;;
 esac
@@ -116,12 +116,12 @@ func TestEveryRepositoryInAProject(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err = l.in("w", ".").CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "lgts forma extract --max-cost 2.50 PRJ-shop") || l.asked() != "" {
+	if err != nil || !strings.Contains(string(out), "lgs forma extract --max-cost 2.50 PRJ-shop") || l.asked() != "" {
 		t.Fatal(err, string(out), l.asked())
 	}
 	// --max-cost holds them too.
 	out, err = l.in("w", ".", "--max-cost", "0.5").CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "lgts forma extract --max-cost 0.50 PRJ-shop") ||
+	if err != nil || !strings.Contains(string(out), "lgs forma extract --max-cost 0.50 PRJ-shop") ||
 		!strings.Contains(string(out), "at most 0.50 USD in all") || l.asked() != "" {
 		t.Fatal(err, string(out), l.asked())
 	}
@@ -209,7 +209,7 @@ func TestHereJoinsARunThatIsStillAtWork(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = second.Process.Kill() })
 	out.wait(t, "already under way")
-	out.wait(t, "lgts centurion gate ")
+	out.wait(t, "lgs centurion gate ")
 	decide(term, true, "")
 	if code := term.Exit(); code != 0 {
 		t.Fatal(code, term.Text())

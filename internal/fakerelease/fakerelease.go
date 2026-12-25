@@ -43,7 +43,8 @@ func Script(name, rel string) string {
 		s += `[ -z "${CENTURION_HOME:-}" ] || echo "$* database=${CENTURION_DATABASE:-}" >>"$CENTURION_HOME/calls"` + "\n"
 	}
 	s += "echo 'program=" + name + " release=" + rel + "'\n"
-	for _, v := range []string{"FORMA_HOME", "PLANAR_HOME", "CENTURION_HOME", "EXPLORER_DAEMON_COMMAND", "EXPLORER_CENTURION"} {
+	for _, v := range []string{"FORMA_HOME", "PLANAR_HOME", "CENTURION_HOME", "EXPLORER_DAEMON_COMMAND", "EXPLORER_CENTURION",
+		"PLANAR_EXPLORER", "PLANAR_EXPLORER_PLANAR", "PLANAR_EXPLORER_FORMA"} {
 		s += `echo "` + v + `=${` + v + `:-}"` + "\n"
 	}
 	return s + "for a in \"$@\"; do printf 'arg=[%s]\\n' \"$a\"; done\nexit \"${FAKE_EXIT:-0}\"\n"
@@ -64,8 +65,16 @@ func Standard(rel string) Components {
 		"planar":             bin("planar"),
 		"centurion":          bin("centurion", "centuriond"),
 		"centurion-explorer": bin("centurion-explorer"),
+		"planar-explorer":    bin("planar-explorer"),
 	}
 	c["centurion"]["share/centurion/plugin.json"] = "plugin-" + rel
+	return c
+}
+
+// WithoutPlanarExplorer makes c the components of a release made before
+// Planar Explorer was one.
+func WithoutPlanarExplorer(c Components) Components {
+	delete(c, "planar-explorer")
 	return c
 }
 
@@ -117,7 +126,7 @@ func Archive(t testing.TB, files map[string]string) []byte {
 }
 
 // Write writes release rel into dir: one archive per component,
-// release.txt, program as lgts for platform, and SHA256SUMS. It replaces the
+// release.txt, program as lgs for platform, and SHA256SUMS. It replaces the
 // release already there.
 func Write(t testing.TB, dir, rel, platform string, comps Components, program []byte) string {
 	t.Helper()
@@ -140,7 +149,7 @@ func Write(t testing.TB, dir, rel, platform string, comps Components, program []
 	}
 	text := []byte(strings.Join(lines, "\n") + "\n")
 	write("release.txt", text, 0o644)
-	write("lgts-"+platform, program, 0o755)
-	write("SHA256SUMS", []byte(Sum(text)+"  release.txt\n"+Sum(program)+"  lgts-"+platform+"\n"), 0o644)
+	write("lgs-"+platform, program, 0o755)
+	write("SHA256SUMS", []byte(Sum(text)+"  release.txt\n"+Sum(program)+"  lgs-"+platform+"\n"), 0o644)
 	return dir
 }

@@ -154,7 +154,7 @@ func (c *Client) daemon() (*daemon, error) {
 	if db, err = filepath.Abs(db); err != nil {
 		return nil, err
 	}
-	return &daemon{database: db, program: program, client: "lgts/" + c.Version}, nil
+	return &daemon{database: db, program: program, client: "lgs/" + c.Version}, nil
 }
 
 func (c *Client) command(ctx context.Context, program string, args ...string) ([]byte, error) {
@@ -189,7 +189,7 @@ func (c *Client) listed(ctx context.Context, centurion, name string) ([]string, 
 	var exit *exec.ExitError
 	switch {
 	case errors.As(err, &exit) && exit.ExitCode() == 2:
-		return nil, fail(ExitOld, "this Centurion cannot do this (%v); run 'lgts update'", err)
+		return nil, fail(ExitOld, "this Centurion cannot do this (%v); run 'lgs update'", err)
 	case err != nil:
 		home, herr := c.centurionHome()
 		if herr != nil {
@@ -198,14 +198,14 @@ func (c *Client) listed(ctx context.Context, centurion, name string) ([]string, 
 		return nil, fail(ExitNotListed, "Centurion cannot list its workflows (%v); correct what it says, in %s if it names that file", err, filepath.Join(home, "config.toml"))
 	}
 	if json.Unmarshal(out, &l) != nil || l.Format != "centurion.workflows.v1" {
-		return nil, fail(ExitOld, "this Centurion answers in a way lgts does not know; run 'lgts update'")
+		return nil, fail(ExitOld, "this Centurion answers in a way lgs does not know; run 'lgs update'")
 	}
 	for _, w := range l.Workflows {
 		if w.Name != name {
 			continue
 		}
 		if len(w.Problems) > 0 {
-			return nil, fail(ExitNotListed, "Centurion cannot do this: %s; run 'lgts check'", w.Problems[0])
+			return nil, fail(ExitNotListed, "Centurion cannot do this: %s; run 'lgs check'", w.Problems[0])
 		}
 		names := []string{name}
 		for _, o := range l.Workflows {
@@ -215,7 +215,7 @@ func (c *Client) listed(ctx context.Context, centurion, name string) ([]string, 
 		}
 		return names, nil
 	}
-	return nil, fail(ExitNotListed, "Centurion does not list what lgts needs for this (%s); run 'lgts install', then 'lgts check'", name)
+	return nil, fail(ExitNotListed, "Centurion does not list what lgs needs for this (%s); run 'lgs install', then 'lgs check'", name)
 }
 
 var hostNames = map[string]string{"claude": "Claude Code", "codex": "Codex"}
@@ -298,7 +298,7 @@ func (c *Client) Check(ctx context.Context, needs []Need) error {
 			return err
 		}
 		if _, err := c.command(ctx, program, n.Args...); err != nil {
-			return fail(ExitOld, "%s is too old for this ('%s %s' failed); run 'lgts update'", n.Tool, n.Tool, strings.Join(n.Args, " "))
+			return fail(ExitOld, "%s is too old for this ('%s %s' failed); run 'lgs update'", n.Tool, n.Tool, strings.Join(n.Args, " "))
 		}
 	}
 	return nil
@@ -562,11 +562,11 @@ func (c *Client) Cancel(ctx context.Context, id string) error {
 }
 
 // ComeBack is the command that shows a run again.
-func ComeBack(id string) string { return "lgts follow " + id }
+func ComeBack(id string) string { return "lgs follow " + id }
 
 // answerHint says how to answer from the command line.
 func answerHint(p etui.Prompt) string {
-	gate := "lgts centurion gate "
+	gate := "lgs centurion gate "
 	if p.Kind == etui.Question {
 		if len(p.Choices) > 0 {
 			return gate + "answer " + p.ID + " " + strings.Join(p.Choices, "|")

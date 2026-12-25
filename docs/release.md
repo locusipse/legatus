@@ -13,9 +13,10 @@ tools. No real build has run.
 |---|---|---|
 | centurion | its tag `vX.Y.Z` | `centurion-X.Y.Z-<platform>.tar.gz`: `bin/`, `share/`, and on macOS `lib/` |
 | centurion-explorer | its tag | `centurion-explorer-X.Y.Z-<platform>.tar.gz`: `bin/`, `app/`, `node/` |
+| planar-explorer | its tag | `planar-explorer-X.Y.Z-<platform>.tar.gz`: `bin/`, `app/`, `node/`, `control.cjs` |
 | forma | its tag | `forma-X.Y.Z-<platform>.tar.gz`: `bin/forma` with Forma Explorer embedded |
 | planar | its tag | `planar-X.Y.Z-<platform>.tar.gz`: `bin/planar` |
-| legatus | `v<release>` | `release.txt`, `install.sh`, `lgts-<platform>`, `legatus-<release>-<platform>.tar.gz` (`share/legatus/workflows/`), `SHA256SUMS` |
+| legatus | `v<release>` | `release.txt`, `install.sh`, `lgs-<platform>`, `legatus-<release>-<platform>.tar.gz` (`share/legatus/workflows/`), `SHA256SUMS` |
 
 ## release.txt
 
@@ -26,11 +27,12 @@ forma-explorer <version>
 asset <component> <version> <platform> <owner/repo> <tag> <file> <sha256>
 ```
 
-Every platform has one `asset` line for each of the four tools' components and
-one for `legatus`, whose archive holds no program. `lgts` also installs a
-release without a `legatus` line. Names
+`release/manifest.sh` writes one `asset` line for each platform and each of the
+five components above and one for `legatus`, whose archive holds no program.
+`lgs` also installs a release without a `legatus` or a `planar-explorer` line,
+as releases made before them are. Names
 hold only letters, digits and `. _ + -`. `#` starts a comment line.
-`SHA256SUMS` covers `release.txt`, `install.sh`, each `lgts-<platform>` and
+`SHA256SUMS` covers `release.txt`, `install.sh`, each `lgs-<platform>` and
 the archives.
 
 ## Steps
@@ -40,13 +42,13 @@ the archives.
 
    ```sh
    make release-doctor CENTURION_TAG=... EXPLORER_TAG=... FORMA_TAG=... \
-     FORMA_EXPLORER_TAG=... PLANAR_TAG=...
+     FORMA_EXPLORER_TAG=... PLANAR_TAG=... PLANAR_EXPLORER_TAG=...
    ```
 
 3. Build the Linux toolchain images once, and after a pin in
    [versions.env](../release/versions.env) changes: `make toolchain-image`.
 4. Build into `build/dist/<release>/` with `make release RELEASE=...` and the
-   five tags. Sources are cloned at their tags into `build/src/`.
+   six tags. Sources are cloned at their tags into `build/src/`.
 
    A rebuilt archive differs from one already published under the same name,
    and publishing refuses it. To reuse a published archive, download it into
@@ -57,7 +59,7 @@ the archives.
    ```sh
    trial=$(mktemp -d)
    HOME="$trial" sh "build/dist/$RELEASE/install.sh" --from-dir "$PWD/build/dist/$RELEASE" --fresh
-   HOME="$trial" "$trial/.legatus/bin/lgts" check
+   HOME="$trial" "$trial/.legatus/bin/lgs" check
    ```
 
 6. Publish:

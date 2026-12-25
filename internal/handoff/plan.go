@@ -481,7 +481,7 @@ func (p Plan) Head() string {
 	if hidden > 0 {
 		how := "Forma cannot list them in one either: hand over a node under this one to see all of its units."
 		if p.Whole {
-			how = fmt.Sprintf("'lgts forma build-step plan %s --node %s' lists them.", p.Project.ID, tool.Line(p.Node.ID, 80))
+			how = fmt.Sprintf("'lgs forma build-step plan %s --node %s' lists them.", p.Project.ID, tool.Line(p.Node.ID, 80))
 		}
 		line("Cut here: %d more units are not shown. %s", hidden, how)
 	}

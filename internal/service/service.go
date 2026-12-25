@@ -1,5 +1,5 @@
 // Package service finds and stops the local services of one install:
-// centuriond, Centurion Explorer and Forma's viewer.
+// centuriond, Centurion Explorer, Planar Explorer and Forma's viewer.
 //
 // It finds them only by what the tools record or answer: centuriond's locks
 // and its own status and stop commands, and the control socket a viewer
@@ -21,7 +21,7 @@ import (
 // Service is one running service, or something that looks like one and
 // could not be verified.
 type Service struct {
-	Tool  string // "centurion" or "forma"
+	Tool  string // "centurion", "forma" or "planar"
 	Name  string
 	PID   int // 0 when unknown
 	State string
@@ -38,7 +38,7 @@ type Set struct {
 	Centurion string
 	// CLI is the centurion program that asks the daemon, or "".
 	CLI string
-	// Viewers is the folder of the control sockets the launchers of an lgts
+	// Viewers is the folder of the control sockets the launchers of an lgs
 	// install give their viewers, or "".
 	Viewers string
 	// Sessions are folders where ctrn recorded the viewers it started.
@@ -86,9 +86,7 @@ func (s Set) Stop(ctx context.Context, tool string, report func(Service)) error 
 		}
 		report(v)
 	}
-	if tool == "" || tool == "forma" || tool == "centurion" {
-		s.removeStale()
-	}
+	s.removeStale()
 	return errors.Join(errs...)
 }
 

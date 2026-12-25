@@ -104,7 +104,7 @@ func (w *world) projects() map[string]project {
 	if err := json.Unmarshal([]byte(out), &list); err != nil {
 		w.t.Fatal(err, out)
 	}
-	registry := w.run(w.root, w.lgts, "planar", "project", "list", "--json")
+	registry := w.run(w.root, w.lgs, "planar", "project", "list", "--json")
 	all := map[string]project{}
 	for _, p := range list {
 		if _, twice := all[p.Name]; twice || !strings.Contains(registry, p.ID) {
@@ -115,9 +115,9 @@ func (w *world) projects() map[string]project {
 	return all
 }
 
-// lgtsIn is a run of lgts in dir.
-func (w *world) lgtsIn(dir string, args ...string) *exec.Cmd {
-	cmd := exec.Command(w.lgts, args...)
+// lgsIn is a run of lgs in dir.
+func (w *world) lgsIn(dir string, args ...string) *exec.Cmd {
+	cmd := exec.Command(w.lgs, args...)
 	cmd.Dir = dir
 	return cmd
 }
@@ -176,7 +176,7 @@ func TestHereWithTheRealPrograms(t *testing.T) {
 	folder := w.folder()
 	before := w.state(folder)
 
-	term := faketerm.Start(t, w.lgtsIn(folder, ".", "--max-cost", "6"))
+	term := faketerm.Start(t, w.lgsIn(folder, ".", "--max-cost", "6"))
 	term.Wait("go into 1 projects")
 	decide(term, false, "they ship apart")
 	term.Wait("go into 4 projects")
@@ -205,7 +205,7 @@ func TestHereWithTheRealPrograms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := w.run(folder, w.lgts, ".")
+	out := w.run(folder, w.lgs, ".")
 	again, err := fakehost.Budgets(w.root)
 	if err != nil || len(again) != len(turns) || followID.MatchString(out) || !strings.Contains(out, "already in a project; no model is called") {
 		t.Fatal(err, turns, again, out)
@@ -224,7 +224,7 @@ func TestHereWithTheRealPrograms(t *testing.T) {
 	t.Setenv("CENTURION_CLAUDE", fakehost.Script(t, w.root, replies))
 	// The daemon that runs has the old host.
 	w.killDaemon()
-	term = faketerm.Start(t, w.lgtsIn(folder, "."))
+	term = faketerm.Start(t, w.lgsIn(folder, "."))
 	term.Wait("go into 1 projects")
 	approve(term)
 	term.Wait("Which projects should be extracted")
@@ -247,7 +247,7 @@ func TestHereWithoutATerminal(t *testing.T) {
 
 	start := func() (*exec.Cmd, *syncBuffer) {
 		var out syncBuffer
-		cmd := w.lgtsIn(folder, ".")
+		cmd := w.lgsIn(folder, ".")
 		cmd.Stdout, cmd.Stderr = &out, &out
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
@@ -257,21 +257,21 @@ func TestHereWithoutATerminal(t *testing.T) {
 		return cmd, &out
 	}
 	first, one := start()
-	one.wait(t, "lgts centurion gate reject ")
+	one.wait(t, "lgs centurion gate reject ")
 	second, two := start()
 	two.wait(t, "already under way")
-	two.wait(t, "lgts centurion gate reject ")
-	gate := regexp.MustCompile(`lgts centurion gate approve (\S+)`).FindStringSubmatch(one.String())[1]
-	w.run(folder, w.lgts, "centurion", "gate", "approve", gate)
-	one.wait(t, "lgts centurion gate answer ")
-	gate = regexp.MustCompile(`lgts centurion gate answer (\S+)`).FindStringSubmatch(one.String())[1]
-	w.run(folder, w.lgts, "centurion", "gate", "answer", gate, "billing limit 3")
+	two.wait(t, "lgs centurion gate reject ")
+	gate := regexp.MustCompile(`lgs centurion gate approve (\S+)`).FindStringSubmatch(one.String())[1]
+	w.run(folder, w.lgs, "centurion", "gate", "approve", gate)
+	one.wait(t, "lgs centurion gate answer ")
+	gate = regexp.MustCompile(`lgs centurion gate answer (\S+)`).FindStringSubmatch(one.String())[1]
+	w.run(folder, w.lgs, "centurion", "gate", "answer", gate, "billing limit 3")
 	for cmd, out := range map[*exec.Cmd]*syncBuffer{first: one, second: two} {
 		if err := cmd.Wait(); err != nil {
 			t.Fatal(err, out.String())
 		}
 		text := out.String()
-		if !strings.Contains(text, "4 projects made.") || !regexp.MustCompile(`lgts forma extract --max-cost [0-9.]+ PRJ-`).MatchString(text) ||
+		if !strings.Contains(text, "4 projects made.") || !regexp.MustCompile(`lgs forma extract --max-cost [0-9.]+ PRJ-`).MatchString(text) ||
 			strings.Contains(strings.ToLower(text), "workflow") {
 			t.Fatal(text)
 		}
@@ -280,7 +280,7 @@ func TestHereWithoutATerminal(t *testing.T) {
 }
 
 // A step killed while it makes the projects leaves some made: the run says
-// so, and 'lgts .' again goes on with no model turn and no duplicate.
+// so, and 'lgs .' again goes on with no model turn and no duplicate.
 func TestHereAfterAStepThatDies(t *testing.T) {
 	replies := groupings()
 	replies.Onboard["billing"] = replies.Onboard["billing"][1:]
@@ -288,7 +288,7 @@ func TestHereAfterAStepThatDies(t *testing.T) {
 	folder := w.folder()
 	before := w.state(folder)
 
-	term := faketerm.Start(t, w.lgtsIn(folder, "."))
+	term := faketerm.Start(t, w.lgsIn(folder, "."))
 	term.Wait("go into 4 projects")
 	approve(term)
 	term.Wait("Which projects should be extracted")
@@ -304,7 +304,7 @@ func TestHereAfterAStepThatDies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	term = faketerm.Start(t, w.lgtsIn(folder, "."))
+	term = faketerm.Start(t, w.lgsIn(folder, "."))
 	// The killed step's forma may have made its project by now, or not: what
 	// is left is shown again.
 	term.Wait("go into")
@@ -340,7 +340,7 @@ func TestHereStartsFormasExtraction(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	term := faketerm.Start(t, w.lgtsIn(folder, "."))
+	term := faketerm.Start(t, w.lgsIn(folder, "."))
 	term.Wait("go into 4 projects")
 	approve(term)
 	term.Wait("Which projects should be extracted")

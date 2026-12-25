@@ -33,13 +33,13 @@ const reset = "\x1b[?1049l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\
 // probeWait is how long planar has to say whether it has a map.
 var probeWait = 5 * time.Second
 
-var errNoMap = errors.New("this planar has no map; 'lgts update' installs one that has")
+var errNoMap = errors.New("this planar has no map; 'lgs update' installs one that has")
 
 type handover = func(ctx context.Context, in, out *os.File) error
 
-// lgts runs a command of Legatus's own, exactly as typed, and keeps what it
+// lgs runs a command of Legatus's own, exactly as typed, and keeps what it
 // said on the screen until the person goes back.
-func (s *Source) lgts(command, id string) handover {
+func (s *Source) lgs(command, id string) handover {
 	return func(ctx context.Context, in, out *os.File) error {
 		s.forget()
 		return give(ctx, in, out, true, s.Self, command, id)

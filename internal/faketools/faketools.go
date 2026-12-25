@@ -21,7 +21,7 @@ import (
 )
 
 // modeEnv says which fake a test binary runs as.
-const modeEnv = "LGTS_FAKE"
+const modeEnv = "LGS_FAKE"
 
 // State is what the fake centurion answers, from <home>/fake.json.
 type State struct {
@@ -159,7 +159,7 @@ func served(db string) int {
 	return pid
 }
 
-// cli answers the commands lgts runs. It finds the database at
+// cli answers the commands lgs runs. It finds the database at
 // <home>/data/centurion.db.
 func cli(args []string) error {
 	home := os.Getenv("CENTURION_HOME")
@@ -224,6 +224,7 @@ func cli(args []string) error {
 }
 
 // Viewer listens on the control socket as a viewer does, until told to stop.
+// It names the address FAKE_VIEWER_URL holds, when it holds one.
 func Viewer(socket string) error {
 	if socket == "" {
 		return errors.New("no control socket")
@@ -244,7 +245,11 @@ func Viewer(socket string) error {
 		line, _ := bufio.NewReader(io.LimitReader(c, 64)).ReadString('\n')
 		stop := line == fmt.Sprintf("stop %d\n", os.Getpid())
 		if stop || line == "status\n" {
-			_ = json.NewEncoder(c).Encode(map[string]int{"pid": os.Getpid(), "retires_in_ms": 1000})
+			answer := map[string]any{"pid": os.Getpid(), "retires_in_ms": 1000}
+			if url := os.Getenv("FAKE_VIEWER_URL"); url != "" {
+				answer["url"] = url
+			}
+			_ = json.NewEncoder(c).Encode(answer)
 		}
 		c.Close()
 		if stop {

@@ -18,7 +18,7 @@ import (
 )
 
 // howToMake says how a person gets a first project.
-const howToMake = "To make one, type: lgts .\n" +
+const howToMake = "To make one, type: lgs .\n" +
 	"in a repository, or in a folder that holds repositories."
 
 // projectList asks forma for its projects, and keeps their names.
@@ -215,7 +215,7 @@ func (s *Source) projects(ctx context.Context, l *lines) {
 		if partial != nil {
 			return // there is one, which cannot be read
 		}
-		l.note("none", "No projects yet: type lgts . to make one", howToMake)
+		l.note("none", "No projects yet: type lgs . to make one", howToMake)
 		return
 	}
 	list = slices.Clone(list) // the order is changed
@@ -266,19 +266,19 @@ func (s *Source) project(l *lines, p links.Project, here, old bool, about string
 	}
 	if !safeID.MatchString(p.ID) {
 		item.ID = fmt.Sprintf(":project-%d", len(l.items))
-		d.WriteString("\nIts ID is not one lgts gives to a command.\n")
+		d.WriteString("\nIts ID is not one lgs gives to a command.\n")
 		l.add(item, d.String())
 		return
 	}
 	id := p.ID
-	fmt.Fprintf(&d, "ID: %s\n\no opens it in Forma.\np repairs its broken links: lgts repair %s\n"+
-		"u brings its pinned links forward: lgts catch-up %s\n\n"+
-		"To hand a cluster of its graph over to be built, type:\n  lgts handoff <node> %s\n", id, id, id, id)
+	fmt.Fprintf(&d, "ID: %s\n\no opens it in Forma.\np repairs its broken links: lgs repair %s\n"+
+		"u brings its pinned links forward: lgs catch-up %s\n\n"+
+		"To hand a cluster of its graph over to be built, type:\n  lgs handoff <node> %s\n", id, id, id, id)
 	legatus := func(key, label, command, what string) etui.Action {
 		return etui.Action{Key: key, Label: label,
-			Confirm: fmt.Sprintf("This runs: lgts %s %s\nfor the project %s. It may call a model, which costs money, "+
+			Confirm: fmt.Sprintf("This runs: lgs %s %s\nfor the project %s. It may call a model, which costs money, "+
 				"and %s.", command, id, name, what),
-			Handover: s.lgts(command, id)}
+			Handover: s.lgs(command, id)}
 	}
 	item.Actions = []etui.Action{
 		{Key: "o", Label: "open in Forma", Handover: s.openProject(id)},

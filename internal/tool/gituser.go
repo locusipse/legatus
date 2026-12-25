@@ -17,7 +17,7 @@ import (
 
 // GitSettingsVar is the variable a step is given the settings in; the
 // workflows' grants allow it.
-const GitSettingsVar = "LGTS_GIT"
+const GitSettingsVar = "LGS_GIT"
 
 // identityVars are the variables of a person's that say who commits. Git takes
 // them over every configuration, a repository's too, and so does a step's.
@@ -136,7 +136,7 @@ func UseGitSettings(given string) (release func(), err error) {
 	if err := json.Unmarshal([]byte(given), &s); err != nil {
 		return nil, fmt.Errorf("%s: %w", GitSettingsVar, err)
 	}
-	dir, err := os.MkdirTemp("", "lgts-git-")
+	dir, err := os.MkdirTemp("", "lgs-git-")
 	if err != nil {
 		return nil, err
 	}

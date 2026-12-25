@@ -16,7 +16,7 @@ import (
 	"github.com/locusipse/legatus/internal/tool"
 )
 
-const fakeEnv = "LGTS_TEST_FAKE_FORMA"
+const fakeEnv = "LGS_TEST_FAKE_FORMA"
 
 func TestMain(m *testing.M) {
 	if os.Getenv(fakeEnv) != "" {
@@ -49,7 +49,7 @@ func fakeForma(args []string) error {
 	}
 	// stop asks the caller to stop while its command runs, which then fails.
 	stop := func(name string) error {
-		if os.Getenv("LGTS_TEST_STOP") != name {
+		if os.Getenv("LGS_TEST_STOP") != name {
 			return nil
 		}
 		if err := syscall.Kill(os.Getppid(), syscall.SIGTERM); err != nil {
@@ -62,7 +62,7 @@ func fakeForma(args []string) error {
 		if err := stop(filepath.Base(dir)); err != nil {
 			return err
 		}
-		if no := os.Getenv("LGTS_TEST_REFUSE"); no != "" && filepath.Base(dir) == no {
+		if no := os.Getenv("LGS_TEST_REFUSE"); no != "" && filepath.Base(dir) == no {
 			return errors.New("refused")
 		}
 		for _, x := range projects {
@@ -128,7 +128,7 @@ func fakeForma(args []string) error {
 		if err := stop(args[2]); err != nil {
 			return err
 		}
-		if no := os.Getenv("LGTS_TEST_REFUSE_DROP"); no != "" && args[2] == no {
+		if no := os.Getenv("LGS_TEST_REFUSE_DROP"); no != "" && args[2] == no {
 			return errors.New("refused")
 		}
 		// As forma, which takes no dot in a drop's name.
@@ -151,7 +151,7 @@ func fakeForma(args []string) error {
 // names them, else the stand-in and no planar.
 func testTools(t *testing.T, root string) Tools {
 	t.Helper()
-	forma, planar := os.Getenv("LGTS_E2E_FORMA"), os.Getenv("LGTS_E2E_PLANAR")
+	forma, planar := os.Getenv("LGS_E2E_FORMA"), os.Getenv("LGS_E2E_PLANAR")
 	if forma != "" && planar != "" {
 		t.Setenv("FORMA_PLANAR", planar)
 		return Tools{Forma: forma, Planar: planar, Home: root + "/l"}
@@ -268,7 +268,7 @@ func TestAProjectThatCannotBeMade(t *testing.T) {
 		t.Skip("the stand-in refuses; forma does not on request")
 	}
 	ctx := context.Background()
-	t.Setenv("LGTS_TEST_REFUSE", "api")
+	t.Setenv("LGS_TEST_REFUSE", "api")
 	got, err := tools.Apply(ctx, approved(t, tools, w, "all", proposal()))
 	if err != nil {
 		t.Fatal(err)
@@ -279,7 +279,7 @@ func TestAProjectThatCannotBeMade(t *testing.T) {
 	}
 	// The next run finds what is left and adds it to the project that was
 	// begun, with no new proposal.
-	t.Setenv("LGTS_TEST_REFUSE", "")
+	t.Setenv("LGS_TEST_REFUSE", "")
 	read, err := tools.read(ctx, w)
 	if err != nil || read.Resume == nil {
 		t.Fatal(read, err)
@@ -427,10 +427,10 @@ func TestAChoiceOfAProjectThatFailedStays(t *testing.T) {
 	root := scratch(t)
 	w := folder(t, root)
 	// Only the stand-in refuses a repository on request.
-	t.Setenv("LGTS_E2E_FORMA", "")
+	t.Setenv("LGS_E2E_FORMA", "")
 	tools := testTools(t, root)
 	ctx := context.Background()
-	t.Setenv("LGTS_TEST_REFUSE", "lib")
+	t.Setenv("LGS_TEST_REFUSE", "lib")
 	if _, err := tools.Apply(ctx, approved(t, tools, w, "lib", proposal())); err != nil {
 		t.Fatal(err)
 	}
@@ -449,7 +449,7 @@ func TestAChoiceOfAProjectThatFailedStays(t *testing.T) {
 	if len(ran) != 0 {
 		t.Fatal("a project that was not made was extracted", ran)
 	}
-	t.Setenv("LGTS_TEST_REFUSE", "")
+	t.Setenv("LGS_TEST_REFUSE", "")
 	read, err := tools.read(ctx, w)
 	if err != nil || read.Resume == nil {
 		t.Fatal(read, err)
@@ -491,12 +491,12 @@ func TestNotesThatOutlastAStepAreEachTriedOnce(t *testing.T) {
 		w := folder(t, root)
 		if refused {
 			// Only the stand-in refuses on request.
-			t.Setenv("LGTS_E2E_FORMA", "")
+			t.Setenv("LGS_E2E_FORMA", "")
 		}
 		tools := testTools(t, root)
 		if refused {
-			t.Setenv("LGTS_TEST_REFUSE", "docs")
-			t.Setenv("LGTS_TEST_REFUSE_DROP", "requires-lib")
+			t.Setenv("LGS_TEST_REFUSE", "docs")
+			t.Setenv("LGS_TEST_REFUSE_DROP", "requires-lib")
 		}
 		ctx := context.Background()
 		a := approved(t, tools, w, "none", proposal())
@@ -535,8 +535,8 @@ func TestNotesThatOutlastAStepAreEachTriedOnce(t *testing.T) {
 			t.Fatalf("%+v", got)
 		}
 		// Finishing tries again what was refused.
-		t.Setenv("LGTS_TEST_REFUSE", "")
-		t.Setenv("LGTS_TEST_REFUSE_DROP", "")
+		t.Setenv("LGS_TEST_REFUSE", "")
+		t.Setenv("LGS_TEST_REFUSE_DROP", "")
 		done, _, err := tools.Finish(ctx, w)
 		if err != nil || !done.Done || len(done.Result.Failed) != 0 || !slices.Equal(listing(t, tools), whole) {
 			t.Fatal(done.Result, err)
@@ -604,12 +604,12 @@ func TestStepsAnswerInJSON(t *testing.T) {
 
 // A project that was removed since is made again when the same proposal is
 // approved again, and each time a plan is carried out whole is counted, so
-// that 'lgts .' knows to look for extractions.
+// that 'lgs .' knows to look for extractions.
 func TestTheSameApprovalAgainMakesWhatIsGone(t *testing.T) {
 	root := scratch(t)
 	w := folder(t, root)
 	// Only the stand-in keeps its projects in a file that can be emptied.
-	t.Setenv("LGTS_E2E_FORMA", "")
+	t.Setenv("LGS_E2E_FORMA", "")
 	tools := testTools(t, root)
 	ctx := context.Background()
 	a := approved(t, tools, w, "none", proposal())
@@ -649,7 +649,7 @@ func TestAnExtractionChosenAgainIsNotDropped(t *testing.T) {
 	}
 	started()
 	got, err := tools.Apply(ctx, first)
-	if err != nil || !strings.Contains(got.Summary, `"lib" was started for this plan and is not started again; to run it: lgts forma extract`) {
+	if err != nil || !strings.Contains(got.Summary, `"lib" was started for this plan and is not started again; to run it: lgs forma extract`) {
 		t.Fatal(got.Summary, err)
 	}
 	repo(t, w+"/lib-ui", nil)
@@ -789,11 +789,11 @@ func TestAStopWhileACommandFails(t *testing.T) {
 		made []string
 	}{{"api", []string{"shop: web"}}, {"requires-lib", whole}} {
 		t.Run(at.name, func(t *testing.T) {
-			t.Setenv("LGTS_E2E_FORMA", "") // the stand-in sends the stop
+			t.Setenv("LGS_E2E_FORMA", "") // the stand-in sends the stop
 			root := scratch(t)
 			w := folder(t, root)
 			tools := testTools(t, root)
-			t.Setenv("LGTS_TEST_STOP", at.name)
+			t.Setenv("LGS_TEST_STOP", at.name)
 			_, err := tools.Apply(context.Background(), approved(t, tools, w, "none", proposal()))
 			if err == nil || !strings.Contains(err.Error(), "it was stopped") {
 				t.Fatal(err)

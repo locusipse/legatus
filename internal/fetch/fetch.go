@@ -167,7 +167,7 @@ func (g GitHub) fetch(ctx context.Context, repo, tag, file, dest string) (string
 
 func (g GitHub) headers(req *http.Request, accept string) {
 	req.Header.Set("Accept", accept)
-	req.Header.Set("User-Agent", "lgts")
+	req.Header.Set("User-Agent", "lgs")
 	if g.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+g.Token)
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")

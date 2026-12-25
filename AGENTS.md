@@ -4,7 +4,7 @@ Guidance for agents working in legatus.
 
 ## What this repository is
 
-Legatus puts Forma, Planar and Centurion behind one command, `lgts`: it installs and updates them, and runs the workflows that need more than one of them.
+Legatus puts Forma, Planar and Centurion behind one command, `lgs`: it installs and updates them, and runs the workflows that need more than one of them.
 
 It depends on the tools; none of them depends on it or names it. It holds only work that crosses tools: a workflow that touches one tool lives with that tool.
 
@@ -12,17 +12,18 @@ It depends on the tools; none of them depends on it or names it. It holds only w
 
 | If the work is about… | Read first |
 |---|---|
-| What `lgts` does, its commands and exit codes | [README.md](README.md); the command tree is in [internal/cli](internal/cli) |
+| What `lgs` does, its commands and exit codes | [README.md](README.md); the command tree is in [internal/cli](internal/cli) |
 | Installing, updating, check, uninstall and the home's layout | [docs/install.md](docs/install.md), [internal/install](internal/install) |
-| The screen `lgts` opens alone | [docs/running.md](docs/running.md#the-screen), [docs/contracts.md](docs/contracts.md#the-screen), [internal/screen](internal/screen), [internal/cli/front.go](internal/cli/front.go) |
+| The screen `lgs` opens alone | [docs/running.md](docs/running.md#the-screen), [docs/contracts.md](docs/contracts.md#the-screen), [internal/screen](internal/screen), [internal/cli/front.go](internal/cli/front.go) |
 | What a run's step is given of the person's: homes, git identity | [docs/running.md](docs/running.md#what-a-step-is-given), [internal/cli/environment.go](internal/cli/environment.go), [internal/tool/gituser.go](internal/tool/gituser.go) |
 | Passing commands to a tool | [internal/route](internal/route) |
 | Starting, following and answering work on Centurion | [docs/running.md](docs/running.md), [internal/run](internal/run) |
 | Link repair and catching up | [docs/running.md](docs/running.md#repairing-a-link), [internal/links](internal/links), [workflows/](workflows) |
-| Projects from a folder of repositories, `lgts .` | [docs/running.md](docs/running.md#projects-from-a-folder-of-repositories), [docs/contracts.md](docs/contracts.md#projects-from-a-folder-of-repositories), [internal/onboard](internal/onboard), [internal/cli/onboard.go](internal/cli/onboard.go) |
-| Handing a cluster over, `lgts handoff`, and its dry run | [docs/running.md](docs/running.md#handing-a-cluster-over-to-be-built), [docs/contracts.md](docs/contracts.md#handing-a-cluster-over), [internal/handoff](internal/handoff), [internal/standin](internal/standin), [internal/cli/handoff.go](internal/cli/handoff.go) |
+| Projects from a folder of repositories, `lgs .` | [docs/running.md](docs/running.md#projects-from-a-folder-of-repositories), [docs/contracts.md](docs/contracts.md#projects-from-a-folder-of-repositories), [internal/onboard](internal/onboard), [internal/cli/onboard.go](internal/cli/onboard.go) |
+| Handing a cluster over, `lgs handoff`, and its dry run | [docs/running.md](docs/running.md#handing-a-cluster-over-to-be-built), [docs/contracts.md](docs/contracts.md#handing-a-cluster-over), [internal/handoff](internal/handoff), [internal/standin](internal/standin), [internal/cli/handoff.go](internal/cli/handoff.go) |
 | Running a tool's command, git, and wording a project's text | [internal/tool](internal/tool) |
 | The workflow folders, and their tables in Centurion's `config.toml` | [docs/install.md](docs/install.md), [workflows/](workflows), [internal/folders](internal/folders) |
+| Planar Explorer in an install | [docs/contracts.md](docs/contracts.md#planar-explorer), [release/build-planar-explorer.sh](release/build-planar-explorer.sh), [internal/install/launcher.go](internal/install/launcher.go) |
 | Listing and stopping services | [docs/contracts.md](docs/contracts.md), [internal/service](internal/service) |
 | The move from `~/.centurion` | [docs/moving-from-ctrn.md](docs/moving-from-ctrn.md), [internal/migrate](internal/migrate) |
 | What one tool relies on in another | [docs/contracts.md](docs/contracts.md) |
@@ -52,18 +53,21 @@ Register every new top-level document in this table.
 `make check` (Go and ShellCheck). The release script tests run `sh`, `git`,
 `make`, `tar` and `shasum`.
 
-With `LGTS_E2E_CENTURION` and `LGTS_E2E_CENTURIOND` naming a built
+With `LGS_E2E_CENTURION` and `LGS_E2E_CENTURIOND` naming a built
 Centurion's programs, `go test` also installs, starts and follows runs against
-them, in temporary homes. With `LGTS_E2E_FORMA` and `LGTS_E2E_PLANAR` too,
-`lgts repair` and `lgts catch-up` run on two linked projects, `lgts .` on a
-folder of repositories, and `lgts handoff` through to a built branch, with a
+them, in temporary homes. With `LGS_E2E_FORMA` and `LGS_E2E_PLANAR` too,
+`lgs repair` and `lgs catch-up` run on two linked projects, `lgs .` on a
+folder of repositories, and `lgs handoff` through to a built branch, with a
 stand-in for the model. With the last two alone, `internal/onboard` runs its apply tests
-on them. With all four, pass `-timeout 30m`: `internal/cli` takes longer
+on them. With `LGS_E2E_PAGE` naming a checkout of Planar Explorer,
+`LGS_E2E_PLANAR` and a `LGS_E2E_FORMA` built with its viewer,
+`internal/releasescripts` builds the page's archive, installs it and runs it;
+that needs `node` and `npm`. With all four of the first, pass `-timeout 30m`: `internal/cli` takes longer
 than the default. Without them those tests are skipped.
 
 The evals beside the three model steps replay their recordings in the same
 tests. After a change to a turn, record them again with
-`LGTS_RECORD=1 go test -run TestEvals ./internal/workflows`; the recordings are
+`LGS_RECORD=1 go test -run TestEvals ./internal/workflows`; the recordings are
 the stand-in's, not a model's.
 
 ## Git

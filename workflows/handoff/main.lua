@@ -1,8 +1,8 @@
 -- Hands a cluster of a project's graph over to be built: it plans the builds,
 -- runs each against stand-ins, and a person approves the plan. It builds
--- nothing and calls no model; `lgts handoff` starts `forma build` after it.
+-- nothing and calls no model; `lgs handoff` starts `forma build` after it.
 -- Input: {"project": ID, "node": ID, "max_cost_usd": n or 0, "env": {...}}.
--- Every read, check and write is done by `lgts step`, which asks forma.
+-- Every read, check and write is done by `lgs step`, which asks forma.
 local wf = require("centurion.workflow")
 
 local input = json.decode(workflow.input())
@@ -11,12 +11,12 @@ local function finish(text)
   return wf.finish({ summary = text, cost_usd = 0 })
 end
 
--- Runs one step of lgts.
+-- Runs one step of lgs.
 -- With again, a step whose daemon died during it is run once more: only for one
 -- that writes nothing.
 local function step(key, name, value, deadline_ms, again)
   local ran = json.decode(workflow.activity(key, "centurion.check@1", json.encode({
-    name = key, argv = json.array({ "lgts", "step", name }), stdin = json.encode(value), env = input.env,
+    name = key, argv = json.array({ "lgs", "step", name }), stdin = json.encode(value), env = input.env,
     deadline_ms = deadline_ms,
   }), { attempt_timeout_ms = deadline_ms + 60000, retry = { max_attempts = again and 2 or 1 } }))
   if not ran.passed or ran.stdout.truncated then

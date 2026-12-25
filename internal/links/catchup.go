@@ -83,7 +83,7 @@ func (t Tools) Behind(ctx context.Context, ref string) (Behind, error) {
 		}
 		switch {
 		case l.State == stateBroken:
-			out.Notes = append(out.Notes, fmt.Sprintf("a link of %s points at nothing: 'lgts repair' repairs it", quoted(l.NodeName)))
+			out.Notes = append(out.Notes, fmt.Sprintf("a link of %s points at nothing: 'lgs repair' repairs it", quoted(l.NodeName)))
 			continue
 		case l.State == stateUnresolved:
 			out.Notes = append(out.Notes, fmt.Sprintf("a link of %s cannot be read: %s", quoted(l.NodeName), line(l.Problem, maxText)))
@@ -154,7 +154,7 @@ func (t Tools) Behind(ctx context.Context, ref string) (Behind, error) {
 // copied runs f on a throwaway copy of the project folder, so that forma can
 // try a change there.
 func (t Tools) copied(ctx context.Context, p Project, f func(folder string) error) error {
-	tmp, err := os.MkdirTemp("", "lgts-copy-")
+	tmp, err := os.MkdirTemp("", "lgs-copy-")
 	if err != nil {
 		return err
 	}
@@ -171,7 +171,7 @@ func (t Tools) copied(ctx context.Context, p Project, f func(folder string) erro
 func (t Tools) usedBy(ctx context.Context, p Project, ids []string) ([]UsedBy, error) {
 	out := []UsedBy{}
 	err := t.copied(ctx, p, func(folder string) error {
-		d, err := t.drop(ctx, folder, "lgts catch-up reads the graph.")
+		d, err := t.drop(ctx, folder, "lgs catch-up reads the graph.")
 		if err != nil {
 			return err
 		}
@@ -347,7 +347,7 @@ func (t Tools) checkDraft(ctx context.Context, x Draft) (Behind, []Edit, Checked
 	}
 	if len(edits) > 0 {
 		err = t.copied(ctx, b.Project, func(folder string) error {
-			d, err := t.drop(ctx, folder, "lgts catch-up tries a change set.")
+			d, err := t.drop(ctx, folder, "lgs catch-up tries a change set.")
 			if err == nil {
 				_, err = t.propose(ctx, folder, d, why(x), edits)
 			}
@@ -438,7 +438,7 @@ func (t Tools) forward(ctx context.Context, b Behind, x Draft, edits []Edit) err
 		if len(edits) == 0 {
 			return nil
 		}
-		d, err := t.drop(ctx, b.Project.Folder, "lgts catch-up: fixes for what changed in the projects this one requires.")
+		d, err := t.drop(ctx, b.Project.Folder, "lgs catch-up: fixes for what changed in the projects this one requires.")
 		if err != nil {
 			return err
 		}

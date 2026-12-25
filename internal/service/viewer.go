@@ -24,12 +24,13 @@ import (
 // socketMax is the longest path of a unix socket on macOS.
 const socketMax = 103
 
-var viewerSocket = regexp.MustCompile(`^([ef])([0-9]{1,10})\.sock$`)
+var viewerSocket = regexp.MustCompile(`^([efp])([0-9]{1,10})\.sock$`)
 
 // Viewer prefixes: a launcher names a socket <prefix><its process ID>.sock.
 const (
 	ExplorerPrefix = "e"
 	FormaPrefix    = "f"
+	PlanarPrefix   = "p"
 )
 
 // SocketsFit says whether a viewer's socket in dir is short enough to open.
@@ -40,7 +41,12 @@ func SocketsFit(dir string) bool {
 type viewerStatus struct {
 	PID       int    `json:"pid"`
 	Remaining *int64 `json:"retires_in_ms"`
+	// URL is where the page is, when the viewer says.
+	URL string `json:"url"`
 }
+
+// pageURL is the only address that is shown: a port of this machine.
+var pageURL = regexp.MustCompile(`^http://127\.0\.0\.1:[0-9]{1,5}/$`)
 
 // ask sends one line to a control socket and reads the answer, which must
 // name the process expected.
@@ -93,12 +99,15 @@ func viewer(name, tool, path string, pid int) (Service, error) {
 	case ms >= 0:
 		state = "idle, exits in " + (time.Duration(ms) * time.Millisecond).Round(time.Second).String()
 	}
+	if pageURL.MatchString(s.URL) {
+		state += ", " + s.URL
+	}
 	return Service{Tool: tool, Name: name, PID: pid, State: state, stop: func(context.Context) error {
 		if _, err := ask(path, "stop "+strconv.Itoa(pid), pid, 10*time.Second); err != nil {
 			return err
 		}
 		// The answer comes before the process has let go of its socket.
-		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(30 * time.Millisecond) {
+		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(30 * time.Millisecond) {
 			if _, err := ask(path, "status", pid, time.Second); err != nil {
 				return nil
 			}
@@ -132,8 +141,11 @@ func (s Set) viewers() ([]Service, error) {
 			continue
 		}
 		name, tool := "Forma viewer", "forma"
-		if m[1] == ExplorerPrefix {
+		switch m[1] {
+		case ExplorerPrefix:
 			name, tool = "Centurion Explorer", "centurion"
+		case PlanarPrefix:
+			name, tool = "Planar Explorer", "planar"
 		}
 		v, err := viewer(name, tool, filepath.Join(s.Viewers, e.Name()), pid)
 		switch {

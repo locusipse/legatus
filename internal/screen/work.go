@@ -69,7 +69,7 @@ func (s *Source) work(ctx context.Context, l *lines) {
 	if len(listing.Runs) == 0 && listing.Unnamed == 0 {
 		l.note("none", "Nothing is under way.",
 			"Repair and catching up start from a project (p, u). From the command line:\n"+
-				"  lgts .\n  lgts handoff <node> <project>")
+				"  lgs .\n  lgs handoff <node> <project>")
 	}
 }
 
@@ -106,7 +106,7 @@ func (s *Source) unlisted(l *lines, listing run.Listing) {
 	}
 	item.Title = title
 	l.add(item, title+".\n\nCenturion's daemon lists no bundle for them (a retired one is not listed), so\n"+
-		"they may be neither Legatus's nor Forma's. To see them, type:\n  lgts centurion run list")
+		"they may be neither Legatus's nor Forma's. To see them, type:\n  lgs centurion run list")
 }
 
 func (s *Source) run(l *lines, r run.Listed, names map[string]string, now time.Time) {
@@ -132,8 +132,8 @@ func (s *Source) run(l *lines, r run.Listed, names map[string]string, now time.T
 		d.WriteString("It waits for you.\n")
 	}
 	if id != "" {
-		fmt.Fprintf(&d, "Run: %s\n\no shows it, as: lgts follow %s\n", id, id)
-		item.Actions = []etui.Action{{Key: "o", Label: "show", Handover: s.lgts("follow", id)}}
+		fmt.Fprintf(&d, "Run: %s\n\no shows it, as: lgs follow %s\n", id, id)
+		item.Actions = []etui.Action{{Key: "o", Label: "show", Handover: s.lgs("follow", id)}}
 	}
 	l.add(item, d.String())
 }

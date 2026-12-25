@@ -49,7 +49,7 @@ func fit(list []Extraction, limit float64) ([]Extraction, []string) {
 			if e.USD < LeastUSD {
 				note := fmt.Sprintf("the limit leaves nothing to extract %s with: it is only registered", tool.Quoted(e.Name))
 				if e.ID != "" {
-					note += "; to extract it: lgts forma extract " + e.ID
+					note += "; to extract it: lgs forma extract " + e.ID
 				}
 				said = append(said, note)
 				continue
@@ -79,7 +79,7 @@ func (t Tools) Cap(ctx context.Context, folder string, limit float64) (said []st
 }
 
 // ErrExtracting is another process starting the extractions of a folder.
-var ErrExtracting = errors.New("another 'lgts .' is running the extractions of this folder")
+var ErrExtracting = errors.New("another 'lgs .' is running the extractions of this folder")
 
 // Extract starts each pending extraction of folder with run, which gives the
 // exit code of `forma` with those arguments; run answering an error ends it.
@@ -124,13 +124,13 @@ func (t Tools) Extract(ctx context.Context, folder string, run func(args []strin
 		case extractUnavailable:
 			// It spent nothing and stays chosen.
 			err := t.settle(ctx, folder, next.ID, Pending)
-			return append(failed, next.Name), errors.Join(err, fmt.Errorf("forma extract cannot run here; run 'lgts .' again once it can"))
+			return append(failed, next.Name), errors.Join(err, fmt.Errorf("forma extract cannot run here; run 'lgs .' again once it can"))
 		case extractWaiting:
 			say("the extraction of %s waits for an answer", tool.Quoted(next.Name))
 		case 0:
 		default:
 			failed = append(failed, next.Name)
-			say("the extraction of %s did not end well; to try again: lgts forma extract %s", tool.Quoted(next.Name), next.ID)
+			say("the extraction of %s did not end well; to try again: lgs forma extract %s", tool.Quoted(next.Name), next.ID)
 		}
 		if err := t.settle(ctx, folder, next.ID, ""); err != nil {
 			return failed, err

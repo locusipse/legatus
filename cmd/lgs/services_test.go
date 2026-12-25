@@ -85,8 +85,8 @@ func TestCopyFromCenturion(t *testing.T) {
 	if err := os.WriteFile(notes, []byte("newer"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	expect(t, m.lgts("install", "--from-dir", m.release), 0, "not copied again")
-	expect(t, m.lgts("install", "--from-dir", m.release, "--copy-from-centurion"), 0, "not copied again")
+	expect(t, m.lgs("install", "--from-dir", m.release), 0, "not copied again")
+	expect(t, m.lgs("install", "--from-dir", m.release, "--copy-from-centurion"), 0, "not copied again")
 	if m.read(notes) != "newer" {
 		t.Fatal("overwritten")
 	}
@@ -100,7 +100,7 @@ func TestFreshBesideAnOldInstall(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(m.legatus, "centurion", "data", "notes")); err == nil {
 		t.Fatal("copied")
 	}
-	expect(t, m.lgts("install", "--from-dir", m.release), 0)
+	expect(t, m.lgs("install", "--from-dir", m.release), 0)
 	if m.read(filepath.Join(old, "data", "notes")) != "mine" {
 		t.Fatal("the old install changed")
 	}
@@ -119,15 +119,18 @@ func TestPsAndStopReachTheViewersLaunchersStart(t *testing.T) {
 	c["forma"]["bin/forma"] = "#!/bin/sh\ncase \"${1:-}\" in --version) echo forma; exit ;; serve) ;; *) echo \"CTRN_CONTROL=${CTRN_CONTROL:-}\"; exit ;; esac\n" +
 		strings.TrimPrefix(viewer, "#!/bin/sh\n")
 	c["centurion-explorer"]["bin/centurion-explorer"] = viewer
+	// As planar does: its explorer command becomes the page PLANAR_EXPLORER names.
+	c["planar"]["bin/planar"] = "#!/bin/sh\ncase \"${1:-}\" in --version) echo planar; exit ;; explorer) shift; exec \"$PLANAR_EXPLORER\" \"$@\" ;; esac\n"
+	c["planar-explorer"]["bin/planar-explorer"] = viewer
 	m.publish("1", c)
 	expect(t, m.bootstrap("--from-dir", m.release), 0)
-	expect(t, m.lgts("check"), 0)
-	expect(t, m.lgts("ps"), 0, "No services are running", "Planar runs no service")
+	expect(t, m.lgs("check"), 0)
+	expect(t, m.lgs("ps"), 0, "No services are running")
 	// Only a viewer gets a socket.
-	expect(t, m.lgts("forma", "check"), 0, "CTRN_CONTROL=\n")
+	expect(t, m.lgs("forma", "check"), 0, "CTRN_CONTROL=\n")
 
 	start := func(args ...string) (int, func() int) {
-		cmd := m.command(filepath.Join(m.legatus, "bin", "lgts"), args...)
+		cmd := m.command(filepath.Join(m.legatus, "bin", "lgs"), args...)
 		out, err := cmd.StdoutPipe()
 		if err != nil {
 			t.Fatal(err)
@@ -171,16 +174,25 @@ func TestPsAndStopReachTheViewersLaunchersStart(t *testing.T) {
 		}
 	})
 
-	expect(t, m.lgts("ps"), 0, "Forma viewer", strconv.Itoa(formaPID), "Centurion Explorer", strconv.Itoa(explorer.Process.Pid))
-	expect(t, m.lgts("stop", "forma"), 0, "Stopped Forma viewer")
+	pagePID, pageDone := start("planar", "explorer", "--no-open")
+	expect(t, m.lgs("ps"), 0, "Forma viewer", strconv.Itoa(formaPID), "Centurion Explorer", strconv.Itoa(explorer.Process.Pid),
+		"Planar Explorer", strconv.Itoa(pagePID))
+	expect(t, m.lgs("stop", "planar"), 0, "Stopped Planar Explorer")
+	if pageDone() != 0 {
+		t.Fatal("Planar Explorer")
+	}
+	if r := m.lgs("ps"); strings.Contains(r.out, "Planar Explorer") || !strings.Contains(r.out, "Forma viewer") || !strings.Contains(r.out, "Centurion Explorer") {
+		t.Fatalf("%+v", r)
+	}
+	expect(t, m.lgs("stop", "forma"), 0, "Stopped Forma viewer")
 	if formaDone() != 0 {
 		t.Fatal("forma viewer")
 	}
-	expect(t, m.lgts("stop"), 0, "Stopped Centurion Explorer")
+	expect(t, m.lgs("stop"), 0, "Stopped Centurion Explorer")
 	if err := explorer.Wait(); err != nil {
 		t.Fatal(err)
 	}
-	expect(t, m.lgts("stop"), 0, "No matching services")
-	expect(t, m.lgts("stop", "planar"), 0, "Planar runs no service")
-	expect(t, m.lgts("stop", "other"), 2, "not a tool")
+	expect(t, m.lgs("stop"), 0, "No matching services")
+	expect(t, m.lgs("stop", "planar"), 0, "No matching services")
+	expect(t, m.lgs("stop", "other"), 2, "not a tool")
 }

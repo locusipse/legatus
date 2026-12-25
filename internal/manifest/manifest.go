@@ -47,8 +47,8 @@ type Manifest struct {
 	Platform        string `json:"platform"`
 	Source          string `json:"source"`
 	InstalledAt     string `json:"installed_at"`
-	// ProgramSHA256 is the checksum of the lgts that was put in bin/.
-	ProgramSHA256 string `json:"lgts_sha256"`
+	// ProgramSHA256 is the checksum of the lgs that was put in bin/.
+	ProgramSHA256 string `json:"lgs_sha256"`
 	// FormaExplorer is the version of the viewer embedded in Forma.
 	FormaExplorer string      `json:"forma_explorer"`
 	Components    []Component `json:"components"`
@@ -79,7 +79,7 @@ func Read(home string) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("%s is format %d; this program reads format %d", path, m.Format, Format)
 	}
 	if m.Product != Product {
-		return Manifest{}, fmt.Errorf("%s was not written by lgts", path)
+		return Manifest{}, fmt.Errorf("%s was not written by lgs", path)
 	}
 	return m, nil
 }

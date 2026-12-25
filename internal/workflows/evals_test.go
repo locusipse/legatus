@@ -44,17 +44,17 @@ func grouping(projects string) fakehost.Onboard {
 }
 
 // The evals beside the model steps replay their recordings with a built
-// Centurion. With LGTS_RECORD set, they are made again against the stand-in.
+// Centurion. With LGS_RECORD set, they are made again against the stand-in.
 func TestEvals(t *testing.T) {
-	centurion := os.Getenv("LGTS_E2E_CENTURION")
+	centurion := os.Getenv("LGS_E2E_CENTURION")
 	if centurion == "" {
-		t.Skip("set LGTS_E2E_CENTURION to a built Centurion")
+		t.Skip("set LGS_E2E_CENTURION to a built Centurion")
 	}
 	for _, name := range []string{"repair-propose", "catch-up-draft", "onboard-propose"} {
 		t.Run(name, func(t *testing.T) {
 			tmp := t.TempDir()
 			args := []string{"--daemon", "never", "--database", filepath.Join(tmp, "unused.db"), "eval", "--out", filepath.Join(tmp, "out")}
-			if os.Getenv("LGTS_RECORD") != "" {
+			if os.Getenv("LGS_RECORD") != "" {
 				args = append(args, "--live", "--update", "--max-usd", "1")
 			}
 			evaluate(t, centurion, tmp, fakehost.Script(t, tmp, replies), append(args, "./"+name))

@@ -364,7 +364,7 @@ func (t Tools) carry(ctx context.Context, record *Record, until time.Time) (more
 	}
 	stopped := func() error {
 		if tool.Stopped(ctx) {
-			return errors.Join(errors.New("it was stopped; what was made stays, and 'lgts .' goes on from it"), save())
+			return errors.Join(errors.New("it was stopped; what was made stays, and 'lgs .' goes on from it"), save())
 		}
 		return nil
 	}
@@ -493,7 +493,7 @@ func (t Tools) carry(ctx context.Context, record *Record, until time.Time) (more
 		if !slices.Contains(record.Ran, p.ID) {
 			chosen = append(chosen, e)
 		} else if !slices.ContainsFunc(record.Extract, func(x Extraction) bool { return x.ID == p.ID }) {
-			result.Notes = append(result.Notes, fmt.Sprintf("the extraction of %s was started for this plan and is not started again; to run it: lgts forma %s",
+			result.Notes = append(result.Notes, fmt.Sprintf("the extraction of %s was started for this plan and is not started again; to run it: lgs forma %s",
 				tool.Quoted(p.Name), strings.Join(e.Command(), " ")))
 		}
 	}
@@ -707,7 +707,7 @@ func (t Tools) unregistered(ctx context.Context, made []Made) string {
 		} `json:"projects"`
 	}
 	if err != nil || json.Unmarshal(out, &registry) != nil {
-		return "planar's registry could not be read: check that it lists the projects with 'lgts planar project list'"
+		return "planar's registry could not be read: check that it lists the projects with 'lgs planar project list'"
 	}
 	var missing []string
 	for _, m := range made {

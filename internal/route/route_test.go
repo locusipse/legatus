@@ -22,7 +22,7 @@ func program(t *testing.T, path string) string {
 
 func TestFind(t *testing.T) {
 	root := t.TempDir()
-	self := program(t, filepath.Join(root, "self", "lgts"))
+	self := program(t, filepath.Join(root, "self", "lgs"))
 	mine := filepath.Join(root, "mine")
 	if err := os.Mkdir(mine, 0o755); err != nil {
 		t.Fatal(err)

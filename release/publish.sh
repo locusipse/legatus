@@ -5,7 +5,7 @@
 #
 #   1. each component's archives to the GitHub release of its own tag in its
 #      own repository (created if missing; the tag must already be pushed);
-#   2. release.txt, install.sh, lgts for each platform (lgts-PLATFORM), the
+#   2. release.txt, install.sh, lgs for each platform (lgs-PLATFORM), the
 #      archives of Legatus's workflows and SHA256SUMS to release vRELEASE of the legatus repository, created at
 #      this checkout's current commit.
 #
@@ -114,10 +114,10 @@ git -C "$REPO_ROOT" fetch --quiet origin
 	die "the commit $head is not pushed"
 programs=""
 for p in $PLATFORMS; do
-	f="$dist/lgts-$p"
-	[ -f "$f" ] || die "no lgts-$p in $dist; run make dist-lgts"
-	want=$(awk -v n="lgts-$p" '$2 == n { print $1 }' "$dist/SHA256SUMS")
-	[ "$(sha256 "$f")" = "$want" ] || die "lgts-$p does not match SHA256SUMS; rerun manifest.sh"
+	f="$dist/lgs-$p"
+	[ -f "$f" ] || die "no lgs-$p in $dist; run make dist-lgs"
+	want=$(awk -v n="lgs-$p" '$2 == n { print $1 }' "$dist/SHA256SUMS")
+	[ "$(sha256 "$f")" = "$want" ] || die "lgs-$p does not match SHA256SUMS; rerun manifest.sh"
 	programs="$programs $f"
 done
 awk '$1 == "asset" && $2 == "legatus" { print $7 }' "$manifest" >"$tmp/workflows"

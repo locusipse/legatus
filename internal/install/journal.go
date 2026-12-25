@@ -22,7 +22,7 @@ const journalName = ".switch.json"
 type journal struct {
 	Shares    map[string][]string `json:"shares"`    // share/ name to checksums of its content
 	Launchers map[string][]string `json:"launchers"` // bin/ name to checksums
-	Programs  []string            `json:"programs"`  // checksums of bin/lgts
+	Programs  []string            `json:"programs"`  // checksums of bin/lgs
 }
 
 // readJournal returns what interrupted switches left to take over; it is

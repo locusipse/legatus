@@ -1,4 +1,4 @@
-// Package cli is lgts's command line: it declares the commands, runs them and
+// Package cli is lgs's command line: it declares the commands, runs them and
 // maps the outcome to an exit code.
 package cli
 
@@ -38,9 +38,9 @@ const (
 // repoEnv names another repository to read releases from.
 const repoEnv = "LEGATUS_REPO"
 
-// noSelfUpdate is set when lgts runs the copy it has just put in bin/, so
+// noSelfUpdate is set when lgs runs the copy it has just put in bin/, so
 // that copy does not try again.
-const noSelfUpdate = "LGTS_NO_SELF_UPDATE"
+const noSelfUpdate = "LGS_NO_SELF_UPDATE"
 
 var errUsage = errors.New("bad argument")
 
@@ -74,8 +74,10 @@ func (a *app) tree() etcli.Cmd {
 	releaseFlag := etcli.Flag{Long: "--release", ValueName: "NAME", Desc: "Install release NAME (tag vNAME) instead of the latest"}
 	maxCostFlag := etcli.Flag{Long: "--max-cost", ValueName: "USD", Desc: "The most the model calls may cost in all"}
 	root := etcli.Cmd{
-		Name: "lgts",
-		LongDesc: "lgts installs Forma, Planar and Centurion and passes commands to them.\n" +
+		Name: "lgs",
+		LongDesc: "lgs installs Forma, Planar and Centurion, with the web pages Planar Explorer\n" +
+			"and Centurion Explorer, and passes commands to them: lgs planar explorer\n" +
+			"opens Planar's page.\n" +
 			"Everything is in ~/.legatus, or in the folder LEGATUS_HOME names.",
 		Cmds: []etcli.Cmd{
 			{
@@ -89,12 +91,12 @@ func (a *app) tree() etcli.Cmd {
 				},
 				Run: etcli.Handle(a.install),
 			},
-			{Name: "update", Desc: "Update lgts and the tools", Flags: []etcli.Flag{releaseFlag}, Run: etcli.Handle(a.update)},
+			{Name: "update", Desc: "Update lgs and the tools", Flags: []etcli.Flag{releaseFlag}, Run: etcli.Handle(a.update)},
 			{Name: "check", Desc: "Verify the install and look for another release", Run: etcli.Handle(a.check)},
 			{Name: "uninstall", Desc: "Remove the programs; keep data and settings", Run: etcli.Handle(a.uninstall)},
 			{
-				Name: "here", Desc: "Also 'lgts .': open this repository's project, or make projects of a folder's repositories",
-				LongDesc: "lgts . opens the project of the repository you are in, as forma . does. In a folder\n" +
+				Name: "here", Desc: "Also 'lgs .': open this repository's project, or make projects of a folder's repositories",
+				LongDesc: "lgs . opens the project of the repository you are in, as forma . does. In a folder\n" +
 					"that holds repositories, it reads what their build files state, has a model propose\n" +
 					"which form projects, shows the plan and what extracting would cost, and makes what\n" +
 					"you approve. The repositories are not written.",
@@ -118,7 +120,7 @@ func (a *app) tree() etcli.Cmd {
 			},
 			{
 				Name: "handoff", Desc: "Hand a green cluster of a project's graph over to be built",
-				LongDesc: "lgts handoff <node> hands the node, and all under it, of a project's graph over to be\n" +
+				LongDesc: "lgs handoff <node> hands the node, and all under it, of a project's graph over to be\n" +
 					"built. It goes on only when forma says the cluster is green. It plans the builds, runs\n" +
 					"them against stand-ins, estimates them and stops for you to begin; then forma build\n" +
 					"runs in this terminal and asks you once more. Nothing is merged or pushed.",
@@ -151,7 +153,7 @@ func (a *app) tree() etcli.Cmd {
 	return root
 }
 
-// Run runs lgts with args (without the program name) and returns its exit
+// Run runs lgs with args (without the program name) and returns its exit
 // code. A command for a tool does not return unless it fails.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version string) int {
 	a := &app{args: args, stdout: stdout, stderr: stderr, version: version}
@@ -202,7 +204,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version s
 		}
 		return ExitOK
 	}
-	// lgts alone, on a terminal, is the screen. Elsewhere it is help.
+	// lgs alone, on a terminal, is the screen. Elsewhere it is help.
 	if len(args) == 0 && onTerminal(stdout) {
 		return a.front(ctx)
 	}
@@ -211,12 +213,12 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version s
 		args = append([]string{"here"}, args[1:]...)
 	}
 	return etcli.Run(ctx, a.tree(), etcli.Options{
-		Args:    append([]string{"lgts"}, args...),
+		Args:    append([]string{"lgs"}, args...),
 		Stdout:  stdout,
 		Stderr:  stderr,
-		Version: "lgts " + version,
+		Version: "lgs " + version,
 		OnHandlerError: func(err error, w io.Writer) (int, bool) {
-			fmt.Fprintf(w, "lgts: error: %v\n", err)
+			fmt.Fprintf(w, "lgs: error: %v\n", err)
 			var work *run.Error
 			switch {
 			case errors.As(err, &work):
@@ -232,7 +234,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version s
 }
 
 func (a *app) say(format string, args ...any) {
-	fmt.Fprintf(a.stderr, "lgts: "+format+"\n", args...)
+	fmt.Fprintf(a.stderr, "lgs: "+format+"\n", args...)
 }
 
 func (a *app) pass(name string, args []string) int {
@@ -322,7 +324,7 @@ func (a *app) update(ctx context.Context, args *updateArgs) error {
 	}
 	m, err := manifest.Read(in.Home)
 	if errors.Is(err, manifest.ErrNotInstalled) {
-		return fmt.Errorf("%w; run 'lgts install'", err)
+		return fmt.Errorf("%w; run 'lgs install'", err)
 	}
 	if err != nil {
 		return err
@@ -337,7 +339,7 @@ func (a *app) update(ctx context.Context, args *updateArgs) error {
 	return nil
 }
 
-// apply installs the release. When the release has another lgts, it puts that
+// apply installs the release. When the release has another lgs, it puts that
 // one in bin/ and replaces this process with it.
 func (a *app) apply(ctx context.Context, in *install.Installer, rel *string) (install.Result, error) {
 	if rel != nil {
@@ -348,7 +350,7 @@ func (a *app) apply(ctx context.Context, in *install.Installer, rel *string) (in
 	}
 	if d, ok := in.Source.(fetch.Dir); ok {
 		if _, err := os.Stat(d.Path); err != nil {
-			return install.Result{}, fmt.Errorf("the releases of this install come from %s, which cannot be read; name another folder with 'lgts install --from-dir DIR', or set %s=%s for the published ones", d.Path, repoEnv, defaultRepo)
+			return install.Result{}, fmt.Errorf("the releases of this install come from %s, which cannot be read; name another folder with 'lgs install --from-dir DIR', or set %s=%s for the published ones", d.Path, repoEnv, defaultRepo)
 		}
 	}
 	in.Restarted = os.Getenv(noSelfUpdate) != ""
@@ -399,9 +401,9 @@ func (a *app) check(ctx context.Context, _ *noArgs) error {
 	}
 	if n := len(report.Problems); n > 0 {
 		if report.Release == "" {
-			return errors.New("there is no sound install; run 'lgts install'")
+			return errors.New("there is no sound install; run 'lgs install'")
 		}
-		return fmt.Errorf("the install is broken (%d found); 'lgts install' writes it again", n)
+		return fmt.Errorf("the install is broken (%d found); 'lgs install' writes it again", n)
 	}
 	in.Log("the install is sound")
 	return nil
@@ -484,7 +486,7 @@ func (a *app) pathHint(dir string, modify bool) {
 	}
 	f, err := os.OpenFile(rc, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o644)
 	if err == nil {
-		_, err = fmt.Fprintf(f, "\n# Added by lgts\n%s\n", line)
+		_, err = fmt.Fprintf(f, "\n# Added by lgs\n%s\n", line)
 		err = errors.Join(err, f.Close())
 	}
 	if err != nil {

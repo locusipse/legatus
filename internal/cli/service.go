@@ -50,7 +50,7 @@ func serviceSet(dir string) service.Set {
 }
 
 // unseen says what ps and stop cannot find.
-const unseen = "Viewers are found only when started through this install's programs. Planar runs no service."
+const unseen = "Viewers are found only when started through this install's programs."
 
 func (a *app) ps(ctx context.Context, _ *noArgs) error {
 	set, err := a.services()
@@ -87,10 +87,6 @@ func (a *app) stop(ctx context.Context, args *stopArgs) error {
 	tool := ""
 	if args.Tool != nil {
 		tool = *args.Tool
-	}
-	if tool == "planar" {
-		fmt.Fprintln(a.stdout, "Planar runs no service.")
-		return nil
 	}
 	stopped := 0
 	err = set.Stop(ctx, tool, func(s service.Service) {

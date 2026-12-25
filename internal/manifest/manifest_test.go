@@ -8,9 +8,9 @@ import (
 	"testing"
 )
 
-func TestReadRefusesWhatLgtsDidNotWrite(t *testing.T) {
+func TestReadRefusesWhatLgsDidNotWrite(t *testing.T) {
 	for _, tc := range []struct{ name, body, err string }{
-		{"another program's", `{"format": 1, "release": "1"}`, "not written by lgts"},
+		{"another program's", `{"format": 1, "release": "1"}`, "not written by lgs"},
 		{"another format", `{"format": 2, "product": "legatus"}`, "format 2"},
 		{"not JSON", `nonsense`, "parse"},
 	} {

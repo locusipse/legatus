@@ -107,7 +107,7 @@ func TestCheckReportsTheFolders(t *testing.T) {
 
 	write(t, p, DefaultConfig)
 	got := f.problems(t, dir)
-	for _, want := range []string{`no table [workflow_folder."lgts-planar"]`, `no table [workflow_folder."lgts-legatus"]`, "does not list the workflows of legatus"} {
+	for _, want := range []string{`no table [workflow_folder."lgs-planar"]`, `no table [workflow_folder."lgs-legatus"]`, "does not list the workflows of legatus"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in\n%s", want, got)
 		}
@@ -119,8 +119,8 @@ func TestCheckReportsTheFolders(t *testing.T) {
 	write(t, p, good)
 
 	write(t, f.path("centurion/listing.json"), `{"format":"centurion.workflows.v1",
-	 "folders":[{"entry":"lgts-planar","problems":[]},{"entry":"lgts-legatus","problems":[]},{"entry":"acme","problems":["gone"]}],
-	 "workflows":[{"name":"legatus/repair","path":"/p","entry":"lgts-legatus","problems":["bad manifest"]},
+	 "folders":[{"entry":"lgs-planar","problems":[]},{"entry":"lgs-legatus","problems":[]},{"entry":"acme","problems":["gone"]}],
+	 "workflows":[{"name":"legatus/repair","path":"/p","entry":"lgs-legatus","problems":["bad manifest"]},
 	  {"name":null,"path":"/q","entry":"acme","problems":["not ours"]}]}`)
 	got = f.problems(t, dir)
 	if got != "workflow legatus/repair: bad manifest" {

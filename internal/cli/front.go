@@ -1,6 +1,6 @@
 package cli
 
-// lgts alone: the screen.
+// lgs alone: the screen.
 
 import (
 	"context"
@@ -35,7 +35,7 @@ func (a *app) front(ctx context.Context) int {
 	}
 	switch {
 	case errors.Is(err, manifest.ErrNotInstalled):
-		a.say("%v; to install, run 'lgts install' ('lgts --help' lists the commands)", err)
+		a.say("%v; to install, run 'lgs install' ('lgs --help' lists the commands)", err)
 		return ExitFailed
 	case err != nil:
 		a.say("error: %v", err)

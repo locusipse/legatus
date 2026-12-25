@@ -18,7 +18,7 @@ import (
 // current release.
 func launcher(dir, component, name string) []byte {
 	var b strings.Builder
-	b.WriteString("#!/bin/sh\n# Written by lgts. An update does not replace a changed copy.\n")
+	b.WriteString("#!/bin/sh\n# Written by lgs. An update does not replace a changed copy.\n")
 	set := func(variable, value string) {
 		fmt.Fprintf(&b, "[ -n \"${%s:-}\" ] || %s=%s\nexport %s\n", variable, variable, quote(value), variable)
 	}
@@ -39,11 +39,30 @@ func launcher(dir, component, name string) []byte {
 		set("EXPLORER_DAEMON_COMMAND", filepath.Join(bin, "centuriond"))
 		set("EXPLORER_CENTURION", filepath.Join(bin, "centurion"))
 		b.WriteString(explorerStore)
-		fmt.Fprintf(&b, "PATH=%s:$PATH\nexport PATH\n", quote(bin))
+		onPath(&b, bin)
+	}
+	// Planar's web page is the program PLANAR_EXPLORER names. An install of
+	// an earlier release has none, and planar then looks for it itself.
+	if component == "planar" {
+		page := quote(filepath.Join(dir, "bin", "planar-explorer"))
+		fmt.Fprintf(&b, "[ -n \"${PLANAR_EXPLORER:-}\" ] || [ ! -x %s ] || PLANAR_EXPLORER=%s\n", page, page)
+		b.WriteString("[ -z \"${PLANAR_EXPLORER:-}\" ] || export PLANAR_EXPLORER\n")
+	}
+	// The page runs planar and forma, and forma looks for planar on PATH.
+	if component == "planar-explorer" {
+		bin := filepath.Join(dir, "bin")
+		set("PLANAR_EXPLORER_PLANAR", filepath.Join(bin, "planar"))
+		set("PLANAR_EXPLORER_FORMA", filepath.Join(bin, "forma"))
+		onPath(&b, bin)
 	}
 	viewerSocket(&b, filepath.Join(dir, "run"), name)
 	fmt.Fprintf(&b, "exec %s \"$@\"\n", quote(filepath.Join(dir, "current", component, "bin", name)))
 	return []byte(b.String())
+}
+
+// onPath puts the install's programs first on PATH.
+func onPath(b *strings.Builder, bin string) {
+	fmt.Fprintf(b, "PATH=%s:$PATH\nexport PATH\n", quote(bin))
 }
 
 // explorerStore names Centurion's store beside the database Explorer reads,
@@ -87,7 +106,7 @@ export EXPLORER_CENTURION_STORE
 `
 
 // viewerSocket gives a viewer a control socket in run, named for the
-// process ID it will have, so that lgts ps and stop can reach it. Forma
+// process ID it will have, so that lgs ps and stop can reach it. Forma
 // listens only for serve. A socket path the system cannot open is not set:
 // the viewer would not start.
 func viewerSocket(b *strings.Builder, run, name string) {
@@ -97,6 +116,8 @@ func viewerSocket(b *strings.Builder, run, name string) {
 		prefix, only = service.FormaPrefix, ` && [ "${1:-}" = serve ]`
 	case "centurion-explorer":
 		prefix = service.ExplorerPrefix
+	case "planar-explorer":
+		prefix = service.PlanarPrefix
 	default:
 		return
 	}

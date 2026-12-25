@@ -106,7 +106,7 @@ func TestTheScreenSurvivesWhatItRan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The shell that waits reports the terminal's mode once lgts has ended.
+	// The shell that waits reports the terminal's mode once lgs has ended.
 	cmd := exec.Command("/bin/sh", "-c", `"$0"; echo "EXIT $?"; stty -a`, self)
 	cmd.Env = l.command().Env
 
@@ -162,7 +162,7 @@ func TestAloneWithoutATerminalOrAnInstall(t *testing.T) {
 		t.Error(code)
 	}
 	said := strings.TrimSpace(term.Text())
-	if strings.Contains(said, "\n") || !strings.Contains(said, "lgts install") || strings.Contains(term.Text(), "\x1b") {
+	if strings.Contains(said, "\n") || !strings.Contains(said, "lgs install") || strings.Contains(term.Text(), "\x1b") {
 		t.Errorf("%q", said)
 	}
 }
@@ -184,7 +184,7 @@ func TestCtrlCAtThePromptReturnsToTheScreen(t *testing.T) {
 	}
 }
 
-// Asked to stop while another program has the terminal, lgts leaves the
+// Asked to stop while another program has the terminal, lgs leaves the
 // keyboard as it found it.
 func TestStoppedDuringAHandoverTheKeyboardIsRestored(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {

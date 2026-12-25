@@ -1,4 +1,4 @@
-// Package screen is what lgts alone shows on a terminal: the projects, the
+// Package screen is what lgs alone shows on a terminal: the projects, the
 // work that has not ended, the services and the install, and the other
 // screens it opens. It holds nothing of its own: each section is what a
 // tool's command or one of Legatus's says, read when the section is shown.
@@ -53,7 +53,7 @@ const (
 // Source is the screen's content and actions.
 type Source struct {
 	Home string // the Legatus home
-	Self string // the running lgts, which the actions of Legatus's run
+	Self string // the running lgs, which the actions of Legatus's run
 	// Runs reads the work that has not ended and starts no daemon;
 	// StartDaemon starts one.
 	Runs        func(context.Context) (run.Listing, error)
@@ -82,7 +82,7 @@ var _ etui.BrowseSource = (*Source)(nil)
 // Show shows the screen on the terminal until the person leaves.
 func (s *Source) Show(ctx context.Context, in, out *os.File) error {
 	defer s.end()
-	return etui.Browse(ctx, s, etui.BrowseOptions{Title: "lgts", In: in, Out: out})
+	return etui.Browse(ctx, s, etui.BrowseOptions{Title: "lgs", In: in, Out: out})
 }
 
 // Index implements etui.BrowseSource. It asks no tool.
