@@ -35,7 +35,7 @@ If you have an install under `~/.centurion`, read
 |---|---|
 | `lgts` | On a terminal, opens the screen: projects, work under way, services and the install ([the screen](docs/running.md#the-screen)). Elsewhere, prints help |
 | `lgts forma ...`, `lgts planar ...`, `lgts centurion ...` | Runs that tool with everything that follows. Without an install, runs the one on `PATH` |
-| `lgts install` | Installs Forma, Planar, Centurion and Centurion Explorer at the versions one release names; run again, it repairs |
+| `lgts install` | Installs Forma, Planar, Planar Explorer, Centurion and Centurion Explorer at the versions one release names; run again, it repairs |
 | `lgts update` | Replaces `lgts`, then the tools. `--release NAME` goes to a named release |
 | `lgts check` | Verifies the install and says whether another release is available. Changes nothing |
 | `lgts uninstall` | Removes the programs and keeps each tool's data and settings |
@@ -69,18 +69,29 @@ The released Forma and Planar do not read their setting yet, so they still use
 ## Services
 
 `lgts ps` and `lgts stop` find the Centurion daemon by its own locks and
-status command, and the Forma viewer and Centurion Explorer by the control
-socket their launcher gives them. A viewer started another way is not seen.
-Planar runs no service. A viewer is stopped even while a window is open on it.
+status command, and the viewers by the control socket their launcher gives
+them: `forma serve`, Centurion Explorer and Planar Explorer, which is listed
+with its address. A viewer started another way is not seen, `forma explorer`
+included. A viewer is stopped even while a window is open on it, and Planar
+Explorer ends the Forma viewers it started. `lgts stop planar` stops Planar
+Explorer alone.
 A daemon that is working, held or has unfinished runs is left running; the
 viewers have been stopped by then. No process is ever signalled.
 
+## The web pages
+
+`lgts planar explorer` opens Planar Explorer, a read-only page over the map of
+projects, and takes the page's own options, `--port N` and `--no-open`. It
+needs a Planar that has the command. The install holds the page and the Node.js
+it runs on, so nothing else is needed on `PATH`. A release made before Planar
+Explorer has no page; `lgts update` to a later one adds it.
+
 ## Known limits
 
-- `lgts forma explorer` does not work: the released Forma opens its viewer
-  through `ctrn`. Use `lgts forma serve`.
-- Explorer is started with `~/.legatus/bin/centurion-explorer`; it opens no
-  browser.
+- `lgts forma explorer` needs a Forma later than 0.2.0: that one and earlier
+  open the viewer through `ctrn`. `lgts forma serve DIR` works with any of them.
+- Centurion Explorer is started with `~/.legatus/bin/centurion-explorer`; it
+  opens no browser.
 
 ## Documentation
 

@@ -22,6 +22,7 @@ It depends on the tools; none of them depends on it or names it. It holds only w
 | Handing a cluster over, `lgts handoff`, and its dry run | [docs/running.md](docs/running.md#handing-a-cluster-over-to-be-built), [docs/contracts.md](docs/contracts.md#handing-a-cluster-over), [internal/handoff](internal/handoff), [internal/standin](internal/standin), [internal/cli/handoff.go](internal/cli/handoff.go) |
 | Running a tool's command, git, and wording a project's text | [internal/tool](internal/tool) |
 | The workflow folders, and their tables in Centurion's `config.toml` | [docs/install.md](docs/install.md), [workflows/](workflows), [internal/folders](internal/folders) |
+| Planar Explorer in an install | [docs/contracts.md](docs/contracts.md#planar-explorer), [release/build-planar-explorer.sh](release/build-planar-explorer.sh), [internal/install/launcher.go](internal/install/launcher.go) |
 | Listing and stopping services | [docs/contracts.md](docs/contracts.md), [internal/service](internal/service) |
 | The move from `~/.centurion` | [docs/moving-from-ctrn.md](docs/moving-from-ctrn.md), [internal/migrate](internal/migrate) |
 | What one tool relies on in another | [docs/contracts.md](docs/contracts.md) |
@@ -57,7 +58,10 @@ them, in temporary homes. With `LGTS_E2E_FORMA` and `LGTS_E2E_PLANAR` too,
 `lgts repair` and `lgts catch-up` run on two linked projects, `lgts .` on a
 folder of repositories, and `lgts handoff` through to a built branch, with a
 stand-in for the model. With the last two alone, `internal/onboard` runs its apply tests
-on them. With all four, pass `-timeout 30m`: `internal/cli` takes longer
+on them. With `LGTS_E2E_PAGE` naming a checkout of Planar Explorer,
+`LGTS_E2E_PLANAR` and a `LGTS_E2E_FORMA` built with its viewer,
+`internal/releasescripts` builds the page's archive, installs it and runs it;
+that needs `node` and `npm`. With all four of the first, pass `-timeout 30m`: `internal/cli` takes longer
 than the default. Without them those tests are skipped.
 
 The evals beside the three model steps replay their recordings in the same

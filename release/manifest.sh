@@ -30,7 +30,7 @@ for archive in "$dist"/*.tar.gz; do
 	file=${archive##*/}
 	base=${file%.tar.gz}
 	component=""
-	for c in centurion-explorer centurion forma planar legatus; do
+	for c in centurion-explorer centurion forma planar-explorer planar legatus; do
 		case $base in "$c"-*) component=$c; break ;; esac
 	done
 	[ -n "$component" ] || die "not a component archive: $file"
@@ -46,6 +46,7 @@ for archive in "$dist"/*.tar.gz; do
 	centurion) repo=$CENTURION_REPO ;;
 	centurion-explorer) repo=$EXPLORER_REPO ;;
 	planar) repo=$PLANAR_REPO ;;
+	planar-explorer) repo=$PLANAR_EXPLORER_REPO ;;
 	legatus)
 		repo=$LEGATUS_REPO
 		[ "$version" = "$release" ] || die "$file is not of release $release"
@@ -61,7 +62,7 @@ done
 viewer=$(version_of "v$(cat "$dist/forma-explorer.version")")
 printf 'forma-explorer %s\n' "$viewer" >>"$out"
 for p in $PLATFORMS; do
-	for component in forma planar centurion centurion-explorer legatus; do
+	for component in forma planar centurion centurion-explorer planar-explorer legatus; do
 		awk -v p="$p" -v c="$component" '$1=="asset" && $2==c && $4==p {n++} END {exit n!=1}' "$out" ||
 			die "expected one $component archive for $p"
 	done

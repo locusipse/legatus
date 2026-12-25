@@ -152,7 +152,7 @@ func TestInstallLaysOutTheHome(t *testing.T) {
 		t.Fatalf("%+v %v", m, err)
 	}
 	for _, p := range []string{"bin/lgts", "bin/forma", "bin/planar", "bin/centurion", "bin/centuriond",
-		"bin/centurion-explorer", "forma", "planar", "centurion/data", "centurion/config.toml",
+		"bin/centurion-explorer", "bin/planar-explorer", "forma", "planar", "centurion/data", "centurion/config.toml",
 		"share/centurion/plugin.json", "current/forma/bin/forma"} {
 		if !exists(f.path(p)) {
 			t.Errorf("%s is missing", p)
@@ -289,6 +289,11 @@ func TestBadReleasesChangeNothing(t *testing.T) {
 			delete(c["centurion"], "bin/centuriond")
 			return releaseDir(t, "2", c)
 		}, "missing executable centurion/bin/centuriond"},
+		{"the page's program is missing", func(t *testing.T) string {
+			c := fake.Standard("2")
+			c["planar-explorer"] = map[string]string{"bin/other": "x"}
+			return releaseDir(t, "2", c)
+		}, "missing executable planar-explorer/bin/planar-explorer"},
 		{"an archive's checksum is wrong", func(t *testing.T) string {
 			d := releaseDir(t, "2", fake.Standard("2"))
 			write(t, filepath.Join(d, "planar-2-"+plat+".tar.gz"), "truncated")
@@ -536,6 +541,55 @@ func TestLgtsIsReplacedFirst(t *testing.T) {
 			t.Fatal("bin/lgts is not the release's")
 		}
 	})
+}
+
+// A release made before Planar Explorer lacks it: an install of one holds up,
+// moves to a release with it, and back.
+func TestAReleaseWithoutPlanarExplorer(t *testing.T) {
+	without := func(rel string) fake.Components { return fake.WithoutPlanarExplorer(fake.Standard(rel)) }
+	f := newFixture(t)
+	page := func(want bool, dir string) {
+		t.Helper()
+		m, err := manifest.Read(f.home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed := slices.ContainsFunc(m.Components, func(c manifest.Component) bool { return c.Name == "planar-explorer" })
+		if listed != want || exists(f.path("bin/planar-explorer")) != want || exists(f.path("current/planar-explorer")) != want {
+			t.Fatalf("Planar Explorer installed: listed %v, want %v", listed, want)
+		}
+		if r, said := f.check(t, dir); len(r.Problems) != 0 {
+			t.Fatal(r.Problems, said)
+		}
+	}
+	f.install(t, "1", without("1"))
+	page(false, releaseDir(t, "1", without("1")))
+	f.install(t, "2", without("2"))
+	page(false, releaseDir(t, "2", without("2")))
+
+	next := releaseDir(t, "3", fake.Standard("3"))
+	if _, said := f.check(t, next); !strings.Contains(said, "planar-explorer: not installed -> 3") {
+		t.Fatal(said)
+	}
+	f.install(t, "3", fake.Standard("3"))
+	page(true, next)
+	// Repaired as any other component.
+	write(t, f.path("versions/3/planar-explorer/bin/planar-explorer"), "damaged")
+	if r, _ := f.check(t, next); len(r.Problems) == 0 {
+		t.Fatal("damage not found")
+	}
+	f.install(t, "3", fake.Standard("3"))
+	page(true, next)
+
+	f.install(t, "2", without("2"))
+	page(false, releaseDir(t, "2", without("2")))
+	f.install(t, "3", fake.Standard("3"))
+	if err := f.installer(next).Uninstall(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if exists(f.path("bin")) || exists(f.path("versions")) {
+		t.Fatal("not removed")
+	}
 }
 
 func (f fixture) check(t *testing.T, dir string) (Report, string) {

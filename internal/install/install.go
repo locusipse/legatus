@@ -185,7 +185,7 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	if staged != "" {
 		root = staged
 	}
-	if err := validatePrograms(root); err != nil {
+	if err := validatePrograms(root, assets); err != nil {
 		return Result{}, err
 	}
 	p, err := in.plan(root, assets, old, program)
@@ -519,14 +519,35 @@ func unpackFile(p, dir string) error {
 	return archive.Unpack(f, dir)
 }
 
-// required are the programs every release holds.
-var required = []string{
-	"forma/bin/forma", "planar/bin/planar", "centurion/bin/centurion",
-	"centurion/bin/centuriond", "centurion-explorer/bin/centurion-explorer",
+// programs are what a component must hold in bin/.
+var programs = map[string][]string{
+	"forma":              {"forma"},
+	"planar":             {"planar"},
+	"centurion":          {"centurion", "centuriond"},
+	"centurion-explorer": {"centurion-explorer"},
+	"planar-explorer":    {"planar-explorer"},
 }
 
-func validatePrograms(root string) error {
-	for _, name := range required {
+// required are the programs a release with these components holds, and every
+// release holds those of release.Components.
+func required(components []string) []string {
+	all := slices.Concat(release.Components, components)
+	slices.Sort(all)
+	var out []string
+	for _, c := range slices.Compact(all) {
+		for _, p := range programs[c] {
+			out = append(out, c+"/bin/"+p)
+		}
+	}
+	return out
+}
+
+func validatePrograms(root string, assets []release.Asset) error {
+	var components []string
+	for _, a := range assets {
+		components = append(components, a.Component)
+	}
+	for _, name := range required(components) {
 		if !isExecutable(filepath.Join(root, name)) {
 			return fmt.Errorf("release missing executable %s", name)
 		}

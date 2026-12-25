@@ -36,7 +36,7 @@ func TestDir(t *testing.T) {
 func TestToolOf(t *testing.T) {
 	for component, want := range map[string]string{
 		"forma": "FORMA_HOME", "planar": "PLANAR_HOME", "centurion": "CENTURION_HOME",
-		"centurion-explorer": "CENTURION_HOME", "other": "",
+		"centurion-explorer": "CENTURION_HOME", "planar-explorer": "PLANAR_HOME", "other": "",
 	} {
 		if tool, _ := ToolOf(component); tool.Setting != want {
 			t.Errorf("%s: %q, want %q", component, tool.Setting, want)

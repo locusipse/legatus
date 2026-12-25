@@ -154,6 +154,27 @@ func TestListAndStopEverything(t *testing.T) {
 	}
 }
 
+func TestAPageIsListedWithItsAddressAndStoppedAlone(t *testing.T) {
+	f := newFixture(t)
+	explorer := f.viewer(t, ExplorerPrefix)
+	for _, tc := range []struct{ said, shown string }{
+		{"http://127.0.0.1:7460/", ", http://127.0.0.1:7460/"},
+		{"http://elsewhere.example/", ""},
+	} {
+		t.Setenv("FAKE_VIEWER_URL", tc.said)
+		planar := f.viewer(t, PlanarPrefix)
+		got := names(t, f.set)
+		if !strings.Contains(got, "Planar Explorer=idle, exits in 1s"+tc.shown+"; ") && !strings.HasSuffix(got, "Planar Explorer=idle, exits in 1s"+tc.shown) {
+			t.Fatal(got)
+		}
+		stopped, err := stop(t, f.set, "planar")
+		if err != nil || strings.Join(stopped, ",") != "Planar Explorer" || !fake.Ended(planar) {
+			t.Fatal(stopped, err)
+		}
+		alive(t, explorer)
+	}
+}
+
 func TestABusyDaemonIsLeftAlone(t *testing.T) {
 	for name, tc := range map[string]struct {
 		state fake.State

@@ -44,8 +44,11 @@ func Lookup(name string) (Tool, bool) {
 
 // ToolOf returns the tool whose home a release component uses.
 func ToolOf(component string) (Tool, bool) {
-	if component == "centurion-explorer" {
+	switch component {
+	case "centurion-explorer":
 		component = "centurion"
+	case "planar-explorer":
+		component = "planar"
 	}
 	return Lookup(component)
 }

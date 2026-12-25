@@ -72,6 +72,6 @@ they are.
 | `ctrn forma ...` | `lgts forma ...` |
 | `ctrn ps`, `ctrn stop` | `lgts ps`, `lgts stop`. No `--force`: use `lgts centurion serve stop` |
 | `ctrn centurion explorer` | `~/.legatus/bin/centurion-explorer` |
-| `ctrn forma explorer` | `lgts forma serve DIR` |
+| `ctrn forma explorer` | `lgts forma explorer DIR` with a Forma later than 0.2.0; `lgts forma serve DIR` with any |
 | `ctrn forma projects`, `--project` | Run Forma in the project's folder |
 | `ctrn install-local` | No equivalent |

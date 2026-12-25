@@ -1,5 +1,6 @@
 #!/bin/sh
 # doctor.sh [CENTURION_TAG] [EXPLORER_TAG] [FORMA_TAG] [FORMA_EXPLORER_TAG] [PLANAR_TAG]
+#   [PLANAR_EXPLORER_TAG]
 #
 # Check that this machine can build and publish a release, without building
 # anything: the macOS toolchain, Docker and the Linux toolchain images, disk,
@@ -64,11 +65,11 @@ fi
 if have node && have npm; then
 	v=$(node --version | sed 's/^v//')
 	case ${v%%.*} in
-	2[2-9] | [3-9][0-9]) pass node "$v builds Explorer; it ships with Node.js $NODE_VERSION" ;;
-	*) fail node "$v; Explorer builds with Node.js 22 or later" ;;
+	2[2-9] | [3-9][0-9]) pass node "$v builds the web pages; they ship with Node.js $NODE_VERSION" ;;
+	*) fail node "$v; the web pages build with Node.js 22 or later" ;;
 	esac
 else
-	fail node "node and npm are needed to build Explorer"
+	fail node "node and npm are needed to build the web pages"
 fi
 
 # Docker, for the Linux platforms.
@@ -113,7 +114,7 @@ fi
 # GitHub.
 if have gh && gh auth status >/dev/null 2>&1; then
 	pass gh "signed in"
-	for repo in "$CENTURION_REPO" "$EXPLORER_REPO" "$FORMA_REPO" "$FORMA_EXPLORER_REPO" "$PLANAR_REPO" "$LEGATUS_REPO"; do
+	for repo in "$CENTURION_REPO" "$EXPLORER_REPO" "$FORMA_REPO" "$FORMA_EXPLORER_REPO" "$PLANAR_REPO" "$PLANAR_EXPLORER_REPO" "$LEGATUS_REPO"; do
 		if gh api "repos/$repo" --jq .permissions.push 2>/dev/null | grep -qx true; then
 			pass "access $repo" "can publish releases"
 		else
@@ -146,6 +147,7 @@ check_tag "$EXPLORER_REPO" "${2:-}"
 check_tag "$FORMA_REPO" "${3:-}"
 check_tag "$FORMA_EXPLORER_REPO" "${4:-}"
 check_tag "$PLANAR_REPO" "${5:-}"
+check_tag "$PLANAR_EXPLORER_REPO" "${6:-}"
 
 if [ "$fails" -gt 0 ]; then
 	printf '%s check(s) failed\n' "$fails"

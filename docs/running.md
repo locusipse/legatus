@@ -13,7 +13,7 @@ install it says how to install, and exits 1.
 |---|---|---|
 | Projects | Forma's projects, with their folder and repositories; that of the current directory first, marked `here` | `o` opens it in Forma; `p` runs `lgts repair`, `u` runs `lgts catch-up`, each after a `y` |
 | Work | The unfinished runs of Legatus's and Forma's workflows, those that wait for you first | `o` runs `lgts follow <run>` |
-| Services | What `lgts ps` lists | |
+| Services | What `lgts ps` lists, a running Planar Explorer with its address | |
 | Install | The release and component versions the install recorded. No network is asked | |
 
 `m` opens Planar's map of projects (`planar map`). `Enter` moves to the detail

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A release holds Planar Explorer with the Node.js it runs on, and `lgts planar
+  explorer` opens it. `lgts ps` lists it with its address and `lgts stop` stops
+  it. A release made without it still installs and updates.
+- The release build copies Forma's workflows, which Forma's program embeds.
 - `lgts` alone on a terminal opens a screen of the projects, the work under
   way, the services and the install. It opens Forma's and Planar's screens and
   a run's, and starts `lgts repair` and `lgts catch-up`.

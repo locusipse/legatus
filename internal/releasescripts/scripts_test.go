@@ -155,7 +155,7 @@ func (r *repo) refuses(want, name string, args ...string) {
 	}
 }
 
-var versions = map[string]string{"forma": "0.3.0", "planar": "0.2.0", "centurion": "0.4.0", "centurion-explorer": "0.4.0"}
+var versions = map[string]string{"forma": "0.3.0", "planar": "0.2.0", "centurion": "0.4.0", "centurion-explorer": "0.4.0", "planar-explorer": "0.1.0"}
 
 // archives fills dist with a fake release, with program as lgts for this
 // machine.
@@ -205,12 +205,13 @@ func TestTheManifestListsEveryArchiveAndInstalls(t *testing.T) {
 		"asset legatus 2027.1.0 linux-arm64 locusipse/legatus v2027.1.0 legatus-2027.1.0-linux-arm64.tar.gz ",
 		"asset planar 0.2.0 linux-x86_64 locusipse/planar v0.2.0 planar-0.2.0-linux-x86_64.tar.gz ",
 		"asset centurion-explorer 0.4.0 darwin-arm64 locusipse/centurion-explorer v0.4.0 ",
+		"asset planar-explorer 0.1.0 darwin-arm64 locusipse/planar-explorer v0.1.0 ",
 	} {
 		if !strings.Contains(manifest, want) {
 			t.Errorf("no %q in\n%s", want, manifest)
 		}
 	}
-	if n := strings.Count(manifest, "\nasset "); n != 15 {
+	if n := strings.Count(manifest, "\nasset "); n != 18 {
 		t.Errorf("%d assets", n)
 	}
 	sums := read(t, filepath.Join(r.dist, "SHA256SUMS"))
@@ -263,7 +264,7 @@ func TestPublishing(t *testing.T) {
 				t.Errorf("no %q in\n%s", want, out)
 			}
 		}
-		if n := strings.Count(out, "would run:"); n != 5 {
+		if n := strings.Count(out, "would run:"); n != 6 {
 			t.Errorf("%d commands", n)
 		}
 		for _, line := range strings.Split(out, "\n") {
@@ -330,7 +331,7 @@ func entries(t *testing.T, path string) []string {
 func TestBuildForma(t *testing.T) {
 	r := newRepo(t)
 	src, viewer := filepath.Join(r.root, "forma"), filepath.Join(r.root, "viewer")
-	for _, d := range []string{"cmd", "internal/cli", "vendor", "schema"} {
+	for _, d := range []string{"cmd", "internal/cli", "vendor", "schema", "loops"} {
 		if err := os.MkdirAll(filepath.Join(src, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -345,6 +346,7 @@ func TestBuildForma(t *testing.T) {
 set -e
 test "$CGO_ENABLED" = 0
 test -s internal/cli/explorer_dist/index.html
+test -d loops
 test ! -e internal/cli/explorer_dist/private.json
 while [ "$1" != -o ]; do shift; done
 echo "$GOOS-$GOARCH" > "$2"
@@ -449,6 +451,26 @@ fi
 	}
 }
 
+// pinNode puts a Node.js download for platform, in the
+// cache, with node as its program, and pins it in this copy.
+func (r *repo) pinNode(platform, node string) {
+	t := r.t
+	t.Helper()
+	pkg := filepath.Join(r.root, "node-pkg")
+	name := "node-v1.0.0-" + strings.Replace(platform, "x86_64", "x64", 1)
+	write(t, filepath.Join(pkg, name, "bin", "node"), node)
+	write(t, filepath.Join(pkg, name, "LICENSE"), "license\n")
+	cache := filepath.Join(r.dir, "build", "cache", name+".tar.gz")
+	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, pkg, r.env, "tar", "-czf", cache, name); err != nil {
+		t.Fatal(out, err)
+	}
+	pins := filepath.Join(r.dir, "release", "versions.env")
+	write(t, pins, read(t, pins)+"NODE_VERSION=1.0.0\nNODE_SHA256_"+strings.ToUpper(strings.ReplaceAll(platform, "-", "_"))+"="+fake.Sum([]byte(read(t, cache)))+"\n")
+}
+
 func TestBuildExplorerAddsNoAppleDoubleFiles(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS tar adds them")
@@ -462,19 +484,7 @@ func TestBuildExplorerAddsNoAppleDoubleFiles(t *testing.T) {
 			t.Fatal(out, err)
 		}
 	}
-	// A Node.js download in the cache, pinned in this copy.
-	node := filepath.Join(r.root, "node-pkg")
-	write(t, filepath.Join(node, "node-v1.0.0-linux-arm64", "bin", "node"), "#!/bin/sh\n")
-	write(t, filepath.Join(node, "node-v1.0.0-linux-arm64", "LICENSE"), "license\n")
-	cache := filepath.Join(r.dir, "build", "cache", "node-v1.0.0-linux-arm64.tar.gz")
-	if err := os.MkdirAll(filepath.Dir(cache), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if out, err := run(t, node, r.env, "tar", "-czf", cache, "node-v1.0.0-linux-arm64"); err != nil {
-		t.Fatal(out, err)
-	}
-	pins := filepath.Join(r.dir, "release", "versions.env")
-	write(t, pins, read(t, pins)+"NODE_VERSION=1.0.0\nNODE_SHA256_LINUX_ARM64="+fake.Sum([]byte(read(t, cache)))+"\n")
+	r.pinNode("linux-arm64", "#!/bin/sh\n")
 	r.script("build-explorer.sh", src, "0.1.0", r.dist, "linux-arm64")
 	names := entries(t, filepath.Join(r.dist, "centurion-explorer-0.1.0-linux-arm64.tar.gz"))
 	for _, want := range []string{"bin/centurion-explorer", "app/dist/server.js", "node/bin/node"} {
@@ -485,6 +495,51 @@ func TestBuildExplorerAddsNoAppleDoubleFiles(t *testing.T) {
 	for _, n := range names {
 		if strings.HasPrefix(filepath.Base(n), "._") {
 			t.Error(n)
+		}
+	}
+}
+
+func TestBuildPlanarExplorer(t *testing.T) {
+	r := newRepo(t)
+	write(t, filepath.Join(r.bin, "npm"), `#!/bin/sh
+[ "$1 $2" = "run build" ] || exit 0
+mkdir -p dist/src dist/web dist/tests
+echo js >dist/src/main.js
+echo js >dist/src/main.test.js
+echo html >dist/web/index.html
+`)
+	src := filepath.Join(r.root, "page")
+	write(t, filepath.Join(src, "package.json"), "{}\n")
+	write(t, filepath.Join(src, "package-lock.json"), "{}\n")
+	r.pinNode("linux-arm64", "#!/bin/sh\nprintf '%s\\n' \"$@\"\n")
+	r.script("build-planar-explorer.sh", src, "0.1.0", r.dist, "linux-arm64")
+	archive := filepath.Join(r.dist, "planar-explorer-0.1.0-linux-arm64.tar.gz")
+	names := entries(t, archive)
+	for _, want := range []string{"bin/planar-explorer", "app/package.json", "app/dist/src/main.js", "app/dist/web/index.html", "control.cjs", "node/bin/node", "node/LICENSE"} {
+		if !slices.Contains(names, want) {
+			t.Errorf("no %s in %v", want, names)
+		}
+	}
+	for _, n := range names {
+		if strings.HasSuffix(n, ".test.js") || strings.HasPrefix(n, "app/dist/tests") {
+			t.Errorf("%s is in the archive", n)
+		}
+	}
+	// The launcher passes its arguments to the page unchanged.
+	root := filepath.Join(r.root, "unpacked")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(t, root, r.env, "tar", "-xzf", archive); err != nil {
+		t.Fatal(out, err)
+	}
+	out, err := run(t, r.root, r.env, filepath.Join(root, "bin", "planar-explorer"), "--port", "0", "a b")
+	if err != nil {
+		t.Fatal(out, err)
+	}
+	for _, want := range []string{"--require\n", "/control.cjs\n", "/app/dist/src/main.js\n--port\n0\na b\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in %s", want, out)
 		}
 	}
 }

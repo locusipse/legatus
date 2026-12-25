@@ -13,7 +13,8 @@ import (
 // Format is the only release.txt format this program reads.
 const Format = 1
 
-// Components are the parts a release ships for every platform.
+// Components are the parts every release ships for every platform. A release
+// may hold more, such as Planar Explorer, which earlier releases lack.
 var Components = []string{"forma", "planar", "centurion", "centurion-explorer"}
 
 // Workflows is the component with Legatus's own workflows: files in share/ and

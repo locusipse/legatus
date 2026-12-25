@@ -182,8 +182,17 @@ func TestBootstrapInstallAndHomes(t *testing.T) {
 	expect(t, m.run(filepath.Join(m.legatus, "bin", "centurion-explorer")), 0,
 		"EXPLORER_DAEMON_COMMAND="+m.legatus+"/bin/centuriond\n", "EXPLORER_CENTURION="+m.legatus+"/bin/centurion\n")
 
+	// planar finds the install's page, and the page its planar and forma.
+	bin := m.legatus + "/bin/"
+	expect(t, m.lgts("planar", "explorer", "--port", "0"), 0, "PLANAR_EXPLORER="+bin+"planar-explorer\n", "arg=[explorer]\narg=[--port]\narg=[0]\n")
+	expect(t, m.run(bin+"planar-explorer", "--no-open"), 0, "PLANAR_HOME="+m.legatus+"/planar\n",
+		"PLANAR_EXPLORER_PLANAR="+bin+"planar\n", "PLANAR_EXPLORER_FORMA="+bin+"forma\n", "arg=[--no-open]\n")
+
 	// What the person has set wins.
-	m.env = append(m.env, "FORMA_HOME=/their forma", "EXPLORER_DAEMON_COMMAND=/their/centuriond", "EXPLORER_CENTURION=/their/centurion")
+	m.env = append(m.env, "FORMA_HOME=/their forma", "EXPLORER_DAEMON_COMMAND=/their/centuriond", "EXPLORER_CENTURION=/their/centurion", "PLANAR_EXPLORER=/their/page",
+		"PLANAR_EXPLORER_PLANAR=/their/planar", "PLANAR_EXPLORER_FORMA=/their/forma")
+	expect(t, m.lgts("planar", "go"), 0, "PLANAR_EXPLORER=/their/page\n")
+	expect(t, m.run(filepath.Join(m.legatus, "bin", "planar-explorer")), 0, "PLANAR_EXPLORER_PLANAR=/their/planar\n", "PLANAR_EXPLORER_FORMA=/their/forma\n")
 	expect(t, m.lgts("forma", "go"), 0, "FORMA_HOME=/their forma\n")
 	expect(t, m.run(filepath.Join(m.legatus, "bin", "centurion-explorer")), 0, "EXPLORER_DAEMON_COMMAND=/their/centuriond\n", "EXPLORER_CENTURION=/their/centurion\n")
 }

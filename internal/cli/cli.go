@@ -75,7 +75,9 @@ func (a *app) tree() etcli.Cmd {
 	maxCostFlag := etcli.Flag{Long: "--max-cost", ValueName: "USD", Desc: "The most the model calls may cost in all"}
 	root := etcli.Cmd{
 		Name: "lgts",
-		LongDesc: "lgts installs Forma, Planar and Centurion and passes commands to them.\n" +
+		LongDesc: "lgts installs Forma, Planar and Centurion, with the web pages Planar Explorer\n" +
+			"and Centurion Explorer, and passes commands to them: lgts planar explorer\n" +
+			"opens Planar's page.\n" +
 			"Everything is in ~/.legatus, or in the folder LEGATUS_HOME names.",
 		Cmds: []etcli.Cmd{
 			{

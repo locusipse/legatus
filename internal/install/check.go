@@ -88,7 +88,11 @@ func (in *Installer) verify(ctx context.Context, m manifest.Manifest) []string {
 	}
 	files := verifyFiles(root)
 	problems = append(problems, files...)
-	for _, name := range required {
+	var components []string
+	for _, c := range m.Components {
+		components = append(components, c.Name)
+	}
+	for _, name := range required(components) {
 		if !isExecutable(filepath.Join(root, name)) {
 			add("%s is not an executable", filepath.Join(root, name))
 		}

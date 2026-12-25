@@ -7,7 +7,7 @@
 | Path | Holds | Removed by uninstall |
 |---|---|---|
 | `bin/lgts` | The program | yes |
-| `bin/<name>` | One launcher per program: a shell script that sets the tool's home (Forma's also says which Centurion to start) and runs the program of the current release | yes, if unchanged |
+| `bin/<name>` | One launcher per program: a shell script that sets the tool's home (Forma's also says which Centurion to start; Planar's and Planar Explorer's name each other and the programs they run) and runs the program of the current release | yes, if unchanged |
 | `share/<name>/` | Copies of the components' `share/` entries, such as Centurion's plugin and Legatus's workflows | yes |
 | `current` | Link to `versions/<release>` | yes |
 | `versions/` | The current release and the one before it, so going back needs no download | yes |
@@ -81,8 +81,8 @@ Verifies every file of the unpacked release by checksum, the launchers,
 `planar --version` and `centurion version`. It reports a workflow folder whose
 table is missing or points elsewhere, and, from `centurion workflow list
 --json`, a problem of a workflow or folder `lgts` listed. A problem in another
-folder is printed and is not a broken install. `centuriond` and Explorer are not
-run. A release source it cannot reach is reported and is not an error.
+folder is printed and is not a broken install. `centuriond` and the two web pages are
+not run. A release source it cannot reach is reported and is not an error.
 
 ## uninstall
 

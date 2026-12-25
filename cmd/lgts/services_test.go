@@ -119,10 +119,13 @@ func TestPsAndStopReachTheViewersLaunchersStart(t *testing.T) {
 	c["forma"]["bin/forma"] = "#!/bin/sh\ncase \"${1:-}\" in --version) echo forma; exit ;; serve) ;; *) echo \"CTRN_CONTROL=${CTRN_CONTROL:-}\"; exit ;; esac\n" +
 		strings.TrimPrefix(viewer, "#!/bin/sh\n")
 	c["centurion-explorer"]["bin/centurion-explorer"] = viewer
+	// As planar does: its explorer command becomes the page PLANAR_EXPLORER names.
+	c["planar"]["bin/planar"] = "#!/bin/sh\ncase \"${1:-}\" in --version) echo planar; exit ;; explorer) shift; exec \"$PLANAR_EXPLORER\" \"$@\" ;; esac\n"
+	c["planar-explorer"]["bin/planar-explorer"] = viewer
 	m.publish("1", c)
 	expect(t, m.bootstrap("--from-dir", m.release), 0)
 	expect(t, m.lgts("check"), 0)
-	expect(t, m.lgts("ps"), 0, "No services are running", "Planar runs no service")
+	expect(t, m.lgts("ps"), 0, "No services are running")
 	// Only a viewer gets a socket.
 	expect(t, m.lgts("forma", "check"), 0, "CTRN_CONTROL=\n")
 
@@ -171,7 +174,16 @@ func TestPsAndStopReachTheViewersLaunchersStart(t *testing.T) {
 		}
 	})
 
-	expect(t, m.lgts("ps"), 0, "Forma viewer", strconv.Itoa(formaPID), "Centurion Explorer", strconv.Itoa(explorer.Process.Pid))
+	pagePID, pageDone := start("planar", "explorer", "--no-open")
+	expect(t, m.lgts("ps"), 0, "Forma viewer", strconv.Itoa(formaPID), "Centurion Explorer", strconv.Itoa(explorer.Process.Pid),
+		"Planar Explorer", strconv.Itoa(pagePID))
+	expect(t, m.lgts("stop", "planar"), 0, "Stopped Planar Explorer")
+	if pageDone() != 0 {
+		t.Fatal("Planar Explorer")
+	}
+	if r := m.lgts("ps"); strings.Contains(r.out, "Planar Explorer") || !strings.Contains(r.out, "Forma viewer") || !strings.Contains(r.out, "Centurion Explorer") {
+		t.Fatalf("%+v", r)
+	}
 	expect(t, m.lgts("stop", "forma"), 0, "Stopped Forma viewer")
 	if formaDone() != 0 {
 		t.Fatal("forma viewer")
@@ -181,6 +193,6 @@ func TestPsAndStopReachTheViewersLaunchersStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(t, m.lgts("stop"), 0, "No matching services")
-	expect(t, m.lgts("stop", "planar"), 0, "Planar runs no service")
+	expect(t, m.lgts("stop", "planar"), 0, "No matching services")
 	expect(t, m.lgts("stop", "other"), 2, "not a tool")
 }

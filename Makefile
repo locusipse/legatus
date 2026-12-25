@@ -7,19 +7,21 @@ EXPLORER_TAG ?=
 FORMA_TAG ?=
 FORMA_EXPLORER_TAG ?=
 PLANAR_TAG ?=
+PLANAR_EXPLORER_TAG ?=
 DIST := build/dist/$(RELEASE)
 CENTURION_SRC = build/src/centurion-$(CENTURION_TAG)
 EXPLORER_SRC = build/src/centurion-explorer-$(EXPLORER_TAG)
 FORMA_SRC = build/src/forma-$(FORMA_TAG)
 FORMA_EXPLORER_SRC = build/src/forma-explorer-$(FORMA_EXPLORER_TAG)
 PLANAR_SRC = build/src/planar-$(PLANAR_TAG)
+PLANAR_EXPLORER_SRC = build/src/planar-explorer-$(PLANAR_EXPLORER_TAG)
 LINUX_PLATFORMS := $(filter linux-%,$(PLATFORMS))
 DARWIN_PLATFORMS := $(filter darwin-%,$(PLATFORMS))
 
 .PHONY: help check go-check lint release-doctor toolchain-image dist-lgts \
 	dist-centurion dist-explorer dist-forma dist-planar release-manifest release \
 	release-publish dist-workflows need-release need-centurion-tag need-explorer-tag \
-	need-forma-tags need-planar-tag
+	need-forma-tags need-planar-tag dist-planar-explorer need-planar-explorer-tag
 
 help:
 	@printf '%s\n' \
@@ -35,6 +37,7 @@ help:
 	  'make dist-explorer    Build Explorer archives: RELEASE=... EXPLORER_TAG=v...' \
 	  'make dist-forma       Build Forma with Forma Explorer: RELEASE=... FORMA_TAG=v... FORMA_EXPLORER_TAG=v...' \
 	  'make dist-planar      Build Planar archives: RELEASE=... PLANAR_TAG=v...' \
+	  'make dist-planar-explorer  Build Planar Explorer archives: RELEASE=... PLANAR_EXPLORER_TAG=v...' \
 	  'make dist-workflows   Pack the workflows in workflows/: RELEASE=...' \
 	  'make release-manifest Write release.txt, install.sh and SHA256SUMS: RELEASE=...' \
 	  'make release          Every dist target, then release-manifest' \
@@ -55,7 +58,7 @@ lint:
 	shellcheck -s sh -x -P SCRIPTDIR install.sh release/*.sh
 
 release-doctor:
-	@sh release/doctor.sh "$(CENTURION_TAG)" "$(EXPLORER_TAG)" "$(FORMA_TAG)" "$(FORMA_EXPLORER_TAG)" "$(PLANAR_TAG)"
+	@sh release/doctor.sh "$(CENTURION_TAG)" "$(EXPLORER_TAG)" "$(FORMA_TAG)" "$(FORMA_EXPLORER_TAG)" "$(PLANAR_TAG)" "$(PLANAR_EXPLORER_TAG)"
 
 toolchain-image:
 	for arch in arm64 amd64; do \
@@ -78,6 +81,8 @@ need-forma-tags:
 	@test -n "$(FORMA_TAG)" && test -n "$(FORMA_EXPLORER_TAG)" || { echo 'set FORMA_TAG and FORMA_EXPLORER_TAG' >&2; exit 1; }
 need-planar-tag:
 	@test -n "$(PLANAR_TAG)" || { echo 'set PLANAR_TAG' >&2; exit 1; }
+need-planar-explorer-tag:
+	@test -n "$(PLANAR_EXPLORER_TAG)" || { echo 'set PLANAR_EXPLORER_TAG' >&2; exit 1; }
 
 # lgts, cross-compiled for every platform without containers.
 dist-lgts: need-release
@@ -121,13 +126,17 @@ dist-planar: need-release need-planar-tag
 	sh release/source.sh $(PLANAR_REPO) $(PLANAR_TAG) $(PLANAR_SRC) >/dev/null
 	sh release/build-planar.sh $(PLANAR_SRC) $(PLANAR_TAG) $(DIST) $(PLATFORMS)
 
+dist-planar-explorer: need-release need-planar-explorer-tag
+	sh release/source.sh $(PLANAR_EXPLORER_REPO) $(PLANAR_EXPLORER_TAG) $(PLANAR_EXPLORER_SRC) >/dev/null
+	sh release/build-planar-explorer.sh $(PLANAR_EXPLORER_SRC) $$(echo $(PLANAR_EXPLORER_TAG) | sed 's/^v//') $(DIST) $(PLATFORMS)
+
 dist-workflows: need-release
 	sh release/build-workflows.sh $(RELEASE) $(DIST) $(PLATFORMS)
 
 release-manifest: need-release
 	sh release/manifest.sh $(RELEASE) $(DIST)
 
-release: dist-lgts dist-workflows dist-centurion dist-explorer dist-forma dist-planar
+release: dist-lgts dist-workflows dist-centurion dist-explorer dist-forma dist-planar dist-planar-explorer
 	sh release/manifest.sh $(RELEASE) $(DIST)
 
 release-publish: need-release

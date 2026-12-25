@@ -15,7 +15,7 @@ Offered by each component; relied on by `lgts install`
 - `<component>-<version>-<platform>.tar.gz` with `bin/` and optionally
   `share/`.
 - Programs: `forma`, `planar`, `centurion`, `centuriond`,
-  `centurion-explorer`. No component ships `lgts`, and no two share a name.
+  `centurion-explorer`, `planar-explorer`. No component ships `lgts`, and no two share a name.
 
 ## Forma
 
@@ -131,8 +131,32 @@ What Forma lacks, and what `lgts` does:
 | `planar project list --json` (optional): `projects` with `id`, `name`, `folder` and `requires` | `lgts repair --all`: a project Forma's list misses; `lgts .`: saying which new project the registry lacks | Tried against a build |
 | `planar --version` | check | |
 | `make dist` writes `dist/planar-aarch64-macos`, `-aarch64-linux-musl`, `-x86_64-linux-musl` and `dist/SHA256SUMS` | release | Needs a tag that has this target |
+| `planar explorer` runs the program `PLANAR_EXPLORER` names, and gives it `PLANAR_EXPLORER_PLANAR` | `lgts planar explorer` | Tried against a build |
 
-Planar runs no service.
+Planar runs no service of its own.
+
+## Planar Explorer
+
+| Relied on | Used by | Status |
+|---|---|---|
+| `PLANAR_EXPLORER_PLANAR` and `PLANAR_EXPLORER_FORMA` name the programs it runs | launcher | Tried against a build |
+| `npm ci && npm run build` makes `dist/src/main.js` and `dist/web/`, with no file needed outside them but `package.json` and the production packages | release | |
+| Its arguments are `--port` and `--no-open` | passed unchanged | |
+| The first port it listens on is the page's, on `127.0.0.1` | ps | |
+| `SIGTERM`'s handler ends it and the Forma viewers it started | stop | |
+
+The page has no control socket of its own.
+[release/planar-explorer-control.cjs](../release/planar-explorer-control.cjs),
+which its archive's launcher loads into the page's process, gives it the one
+described below. It runs the page's `SIGTERM` handler for `stop` without
+sending a signal, and takes `CTRN_CONTROL` out of the environment, so that
+nothing the page starts listens there.
+
+The launcher of `planar` in `bin/` sets `PLANAR_EXPLORER` to `<home>/bin/planar-explorer`
+when the install has it. The launcher of `planar-explorer` sets
+`PLANAR_EXPLORER_PLANAR` and `PLANAR_EXPLORER_FORMA` to the launchers in `bin/`
+and puts that folder first on `PATH`, where Forma looks for Planar. A value
+already set wins.
 
 ## Centurion
 
@@ -235,15 +259,17 @@ that path.
 
 ## The control socket of a viewer
 
-Offered by `forma serve` and Explorer, on the unix socket `CTRN_CONTROL`
+Offered by `forma serve`, Centurion Explorer and Planar Explorer, on the unix socket `CTRN_CONTROL`
 names. One line in, one line of JSON out:
 
 - `status` answers `{"pid","uptime_ms","retires_in_ms"}`; `retires_in_ms` is
   -1 while active and -2 with no timeout.
 - `stop <its own pid>` shuts it down and answers. Another ID is ignored.
 
-The launchers set it to `<home>/run/f<pid>.sock` or `e<pid>.sock`, where
-`<pid>` is the viewer's own. `lgts` accepts an answer only with that ID. A
+The launchers set it to `<home>/run/f<pid>.sock`, `e<pid>.sock` or
+`p<pid>.sock` (Forma, Centurion Explorer, Planar Explorer), where `<pid>` is the
+viewer's own. Planar Explorer's `status` also answers `url`, which `lgts ps`
+shows when it is a port of `127.0.0.1`. `lgts` accepts an answer only with that ID. A
 home too long for a unix socket path (103 bytes) gets no socket.
 
 ## An install under ~/.centurion
