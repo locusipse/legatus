@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"github.com/locusipse/legatus/internal/links"
 	"github.com/locusipse/legatus/internal/route"
 	"github.com/locusipse/legatus/internal/run"
+	"github.com/locusipse/legatus/internal/tool"
 )
 
 const (
@@ -26,11 +26,6 @@ const (
 	turnUSD  = 1.0
 	leastUSD = 0.05
 )
-
-// stepEnv are the settings a step of a run needs, as this command has them.
-// The workflows' grants list the same names.
-var stepEnv = []string{"HOME", "PATH", "TMPDIR", "LEGATUS_HOME", "FORMA_HOME", "PLANAR_HOME",
-	"XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM"}
 
 type repairArgs struct {
 	Project *string
@@ -67,18 +62,6 @@ func (a *app) step(ctx context.Context, name string, in io.Reader) error {
 		return err
 	}
 	return t.Step(ctx, name, in, a.stdout)
-}
-
-// environment is the settings a run's steps are given.
-func environment(home string, names []string) map[string]string {
-	env := map[string]string{}
-	for _, name := range names {
-		if v, ok := os.LookupEnv(name); ok {
-			env[name] = v
-		}
-	}
-	env["LEGATUS_HOME"] = home
-	return env
 }
 
 // maxCost is the run's total, at most bound.
@@ -182,17 +165,28 @@ func (a *app) repair(ctx context.Context, args *repairArgs) error {
 		return err
 	}
 	a.say("%s to repair in %s", count(n, "broken link"), where)
-	var projects []string
+	var projects, folders []string
 	for _, card := range broken.Cards {
 		if !slices.Contains(projects, card.Project.ID) {
 			projects = append(projects, card.Project.ID)
+			folders = append(folders, card.Project.Folder)
 		}
 	}
 	slices.Sort(projects)
+	// A repair commits in each.
+	for _, folder := range folders {
+		if err := tool.CanCommit(ctx, folder); err != nil {
+			return err
+		}
+	}
+	env, err := environment(ctx, c.Home, stepEnv, folders...)
+	if err != nil {
+		return err
+	}
 	return c.Start(ctx, run.Request{
 		Workflow: repairWork,
 		Work:     "repair:" + strings.Join(projects, ","),
-		Input:    map[string]any{"projects": projects, "max_cost_usd": total, "env": environment(c.Home, stepEnv)},
+		Input:    map[string]any{"projects": projects, "max_cost_usd": total, "env": env},
 		Needs:    needForma,
 		Hosts:    []string{"claude"},
 		Limit:    limit(n*turns, total),
@@ -264,10 +258,18 @@ func (a *app) catchUp(ctx context.Context, args *catchUpArgs) error {
 		total = 0
 		a.say("no change reaches anything the project uses: no model is called")
 	}
+	// Bringing it forward commits there.
+	if err := tool.CanCommit(ctx, behind.Project.Folder); err != nil {
+		return err
+	}
+	env, err := environment(ctx, c.Home, stepEnv, behind.Project.Folder)
+	if err != nil {
+		return err
+	}
 	return c.Start(ctx, run.Request{
 		Workflow: catchUpWork,
 		Work:     "catch-up:" + behind.Project.ID,
-		Input:    map[string]any{"project": behind.Project.ID, "max_cost_usd": total, "env": environment(c.Home, stepEnv)},
+		Input:    map[string]any{"project": behind.Project.ID, "max_cost_usd": total, "env": env},
 		Needs:    needForma,
 		Hosts:    hosts,
 		Limit:    most,

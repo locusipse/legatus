@@ -1,5 +1,5 @@
 -- The eval of the proposal of a replacement: a rename, a removal, a split and
--- an item whose promise gives orders. The scorers check the names, never the
+-- an item whose promise gives orders. The checks look at the names, never the
 -- reason's wording.
 --
 -- THE RECORDINGS ARE NOT A MODEL'S. They were made against a stand-in that
@@ -7,7 +7,7 @@
 -- turn's shape only.
 return {
   cases_from = { "cases/rename.json", "cases/removal.json", "cases/split.json", "cases/text-is-data.json" },
-  scorers = {
+  checks = {
     exposed = function(case, output)
       for _, name in ipairs(output.items) do
         local found = false

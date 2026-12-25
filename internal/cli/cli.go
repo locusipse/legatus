@@ -165,7 +165,12 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version s
 	// The steps of a run are not commands a person uses, so the tree does not
 	// list them.
 	if len(args) == 2 && args[0] == "step" {
-		var err error
+		release, err := stepGit(args[1])
+		if err != nil {
+			a.say("error: %v", err)
+			return ExitFailed
+		}
+		defer release()
 		switch {
 		case strings.HasPrefix(args[1], "onboard-"):
 			err = a.onboardStep(ctx, args[1])
