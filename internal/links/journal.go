@@ -29,11 +29,16 @@ func (t Tools) exclusive(ctx context.Context, change func(context.Context) error
 
 // A journal is what is known of a change that has not ended.
 type journal struct {
+	// Version is 0 in a journal written before Proposal was.
+	Version int      `json:"version,omitempty"`
 	Project Project  `json:"project"`
 	Branch  string   `json:"branch"`
 	Start   string   `json:"start"`   // HEAD before the change
 	Commits []string `json:"commits"` // that its commands made
 	Asked   string   `json:"asked"`   // names the file that says it was made
+	// Proposal is the name of the one the change accepts, "" until there is
+	// one. forma's commit of it has the name in its subject.
+	Proposal string `json:"proposal,omitempty"`
 	// Nodes are those the change edits. Folders are the node folders of the
 	// graph, and Ignored the files of it git ignored, before the change.
 	Nodes   []string `json:"nodes"`
@@ -74,7 +79,7 @@ func (t Tools) transact(ctx context.Context, p Project, asked any, made done, ch
 	if err != nil {
 		return err
 	}
-	tx := &transaction{t: t, j: journal{Project: p, Branch: branch(ctx, p), Start: start, Commits: []string{}, Asked: digest(asked)}}
+	tx := &transaction{t: t, j: journal{Version: 1, Project: p, Branch: branch(ctx, p), Start: start, Commits: []string{}, Asked: digest(asked)}}
 	for _, x := range append(slices.Clone(made.Removed), made.Moved...) {
 		tx.j.Nodes = append(tx.j.Nodes, x.Node)
 	}
@@ -122,16 +127,51 @@ func (tx *transaction) step(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	last := tx.j.Start
-	if n := len(tx.j.Commits); n > 0 {
-		last = tx.j.Commits[n-1]
-	}
-	if now != last {
-		tx.j.Commits = append(tx.j.Commits, now)
-		if err := tx.t.save(tx.j); err != nil {
+	if now != tx.last() {
+		if err := tx.note(now); err != nil {
 			return err
 		}
 	}
+	return stopped(ctx)
+}
+
+// accepted is step after forma accepted the proposal. forma may take long, and
+// an older one commits nothing, so what HEAD holds is noted only when it is
+// forma's commit of the proposal, directly on the last noted one.
+func (tx *transaction) accepted(ctx context.Context) error {
+	p := tx.j.Project
+	now, err := head(ctx, p)
+	if err != nil {
+		return err
+	}
+	if now != tx.last() && tx.j.accepts(ctx, now) {
+		parent, err := git(ctx, p.Folder, "rev-parse", "--verify", now+"^")
+		if err != nil {
+			return err
+		}
+		if parent == tx.last() {
+			if err := tx.note(now); err != nil {
+				return err
+			}
+		}
+	}
+	return stopped(ctx)
+}
+
+// last is the newest noted commit, or the start.
+func (tx *transaction) last() string {
+	if n := len(tx.j.Commits); n > 0 {
+		return tx.j.Commits[n-1]
+	}
+	return tx.j.Start
+}
+
+func (tx *transaction) note(commit string) error {
+	tx.j.Commits = append(tx.j.Commits, commit)
+	return tx.t.save(tx.j)
+}
+
+func stopped(ctx context.Context) error {
 	if tool.Stopped(ctx) {
 		return errors.New("it was stopped")
 	}
@@ -146,27 +186,47 @@ func branch(ctx context.Context, p Project) string {
 	return name
 }
 
-// The messages of the commits a change makes: forma's for a link, and the two
-// of this package.
+// The messages of the commits a change makes, beside forma's of the proposal:
+// forma's for a link, and the two of this package.
 var ourMessage = regexp.MustCompile(`^(Link .+ to .+ of .+|Move a link record|Move [0-9]+ link records|` +
 	`Remove the broken link of .+ to .+|` + catchUpMessage + `)$`)
 
+// forma's commit of a proposal of this package, for a journal that does not
+// name it.
+var unnamedAccept = regexp.MustCompile(`^Accept: lgs-[0-9a-f]{12}$`)
+
 // ours reports whether a commit that was not noted reads as one of a change.
-func ours(ctx context.Context, p Project, commit string) bool {
+func (j journal) ours(ctx context.Context, commit string) bool {
+	subject, files := read(ctx, j.Project, commit)
+	if ourMessage.MatchString(subject) {
+		return !slices.ContainsFunc(files, func(f string) bool { return !strings.HasPrefix(f, graph+"/") })
+	}
+	return j.Version > 0 && j.accepts(ctx, commit)
+}
+
+// accepts reports whether a commit reads as forma's of the change's proposal:
+// its subject names it, and it holds nothing the change does not cover.
+func (j journal) accepts(ctx context.Context, commit string) bool {
+	subject, files := read(ctx, j.Project, commit)
+	named := j.Proposal != "" && subject == "Accept: "+j.Proposal
+	if j.Version == 0 {
+		named = unnamedAccept.MatchString(subject)
+	}
+	return named && !slices.ContainsFunc(files, func(f string) bool { return !j.covers(f) })
+}
+
+// read gives the subject and the files of a commit, neither when it has no
+// file or cannot be read.
+func read(ctx context.Context, p Project, commit string) (string, []string) {
 	subject, err := git(ctx, p.Folder, "log", "-1", "--format=%s", commit)
-	if err != nil || !ourMessage.MatchString(subject) {
-		return false
+	if err != nil {
+		return "", nil
 	}
-	files, err := git(ctx, p.Folder, "diff-tree", "--no-commit-id", "--name-only", "-r", commit)
-	if err != nil || files == "" {
-		return false
+	out, err := git(ctx, p.Folder, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", commit)
+	if err != nil || out == "" {
+		return "", nil
 	}
-	for _, f := range strings.Split(files, "\n") {
-		if !strings.HasPrefix(f, graph+"/") {
-			return false
-		}
-	}
-	return true
+	return subject, split(out)
 }
 
 var errForeign = errors.New("another commit was made there meanwhile")
@@ -208,15 +268,25 @@ func (j journal) restore(ctx context.Context, later bool) (done restored, err er
 		if err != nil {
 			return done, err
 		}
-		all, n := strings.Fields(list), 0
+		all := strings.Fields(list)
+		// n counts the commits of the change, k the noted ones among them.
+		n, k := 0, 0
+		var passed, trailing bool
+	walk:
 		for i, c := range all {
-			noted := i < len(j.Commits) && c == j.Commits[i]
+			switch {
+			case k < len(j.Commits) && c == j.Commits[k]:
+				k++
+			// Without the proposal's name, forma's commit of it was never
+			// noted: the noted one of this package follows it, or none does.
+			case j.Version == 0 && !passed && !trailing && j.accepts(ctx, c) &&
+				(k == len(j.Commits) || i+1 < len(all) && all[i+1] == j.Commits[k]):
+				passed, unnoted = true, c
 			// The last command may have committed and not returned.
-			if !noted {
-				if i != len(j.Commits) || !ours(ctx, p, c) {
-					break
-				}
-				unnoted = c
+			case k == len(j.Commits) && !trailing && j.ours(ctx, c):
+				trailing, unnoted = true, c
+			default:
+				break walk
 			}
 			n++
 		}

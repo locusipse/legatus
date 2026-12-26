@@ -349,7 +349,7 @@ func (t Tools) checkDraft(ctx context.Context, x Draft) (Behind, []Edit, Checked
 		err = t.copied(ctx, b.Project, func(folder string) error {
 			d, err := t.drop(ctx, folder, "lgs catch-up tries a change set.")
 			if err == nil {
-				_, err = t.propose(ctx, folder, d, why(x), edits)
+				_, err = t.propose(ctx, folder, d, "lgs-"+random(), why(x), edits)
 			}
 			return err
 		})
