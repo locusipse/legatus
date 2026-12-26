@@ -38,6 +38,10 @@ type stepRefusal struct {
 	Why     string `json:"why"`
 }
 
+// errChanged is that the design is not the one the step loaded: the step
+// refuses graph-changed.
+var errChanged = errors.New("the design changed since the build was planned")
+
 // A step is one step on one project.
 type step struct {
 	t   Tools
@@ -52,7 +56,11 @@ type step struct {
 // load asks forma for the project's units; spec names the unit whose spec is
 // wanted. A refusal of forma's is the step's.
 func (x *step) load(node, spec string) (*stepRefusal, error) {
-	a, err := x.t.Units(x.ctx, x.in.Project, node, spec, nil)
+	var specs []string
+	if spec != "" {
+		specs = []string{spec}
+	}
+	a, err := x.t.Units(x.ctx, x.in.Project, node, nil, specs...)
 	if err != nil {
 		return nil, err
 	}
@@ -74,15 +82,14 @@ func (x *step) find(name string) *Unit {
 
 // repo is a repository of the project on this machine.
 func (x *step) repo(name string) (Repo, *stepRefusal) {
-	if name == "" {
-		return Repo{}, &stepRefusal{"repositories", "the project has several repositories and the design's placement.json does not say which one holds every unit"}
-	}
+	repositories := map[string]Repository{}
 	for _, r := range x.u.Repositories {
-		if r.Name == name && r.Path != "" {
-			return Repo{Dir: r.Path}, nil
-		}
+		repositories[r.Name] = r
 	}
-	return Repo{}, &stepRefusal{"repositories", "the repository " + name + " is not on this machine"}
+	if no := unusable(repositories, name); no != "" {
+		return Repo{}, &stepRefusal{"repositories", no}
+	}
+	return Repo{Dir: repositories[name].Path}, nil
 }
 
 // tip is where the build stands in a repository: its branch, and before there
@@ -110,6 +117,11 @@ func (x *step) tip(name string) (string, error) {
 func (x *step) records(name, commit string) (map[string]Built, error) {
 	at := map[string]string{}
 	for _, r := range x.u.Repositories {
+		// Of a repository with no unit nothing is asked: one that cannot be read
+		// must not fail the others.
+		if !slices.ContainsFunc(x.all, func(u *Unit) bool { return u.Repository == r.Name }) {
+			continue
+		}
 		tip, err := x.tip(r.Name)
 		if err != nil {
 			return nil, err
@@ -128,14 +140,14 @@ func (x *step) records(name, commit string) (map[string]Built, error) {
 	if records, ok := x.built[string(asked)]; ok {
 		return records, nil
 	}
-	a, err := x.t.Units(x.ctx, x.in.Project, "", "", at)
+	a, err := x.t.Units(x.ctx, x.in.Project, "", at)
 	switch {
 	case err != nil:
 		return nil, err
 	case a.Refused != "":
 		return nil, errors.New(a.Why)
 	case a.Graph != x.u.Graph:
-		return nil, errors.New("the design changed while the build read it")
+		return nil, errChanged
 	}
 	records := map[string]Built{}
 	for _, u := range a.Units {
@@ -233,7 +245,10 @@ func (x *step) prepare(u *Unit, repo Repo) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	ready := dir + ".ready"
+	// No unit's worktree is named like the marker: theirs start with "unit-".
+	ready := filepath.Join(filepath.Dir(dir), "ready-"+u.Unit)
+	// What is committed from here on is not recorded yet.
+	os.Remove(filepath.Join(filepath.Dir(dir), recordedMark))
 	// One that is whole is kept: it may hold the builder's work.
 	at, readErr := os.ReadFile(ready)
 	if _, err := repo.Linked(dir); err == nil && readErr == nil && !x.in.Fresh {

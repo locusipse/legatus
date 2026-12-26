@@ -598,7 +598,7 @@ func TestRefusals(t *testing.T) {
 func TestNotGreenIsNotPlanned(t *testing.T) {
 	t.Parallel()
 	b := newBench(t)
-	b.d.NotGreen = []string{"the question desk.which is open"}
+	b.d.Open = []string{"desk.which"}
 	b.save()
 	got := b.plan("model")
 	refusedAs(t, got, "green")

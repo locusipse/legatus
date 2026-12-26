@@ -71,7 +71,8 @@ func (r Repo) Head() (string, error) { return r.git("rev-parse", "--verify", "HE
 
 // Changed is how many files of the person's working tree are not committed.
 func (r Repo) Changed() (int, error) {
-	out, err := r.git("status", "--porcelain", "--untracked-files=normal")
+	// Looking writes nothing: status would else write the index again.
+	out, _, err := r.command(r.Dir, []string{"GIT_OPTIONAL_LOCKS=0"}, "status", "--porcelain", "--untracked-files=normal")
 	if err != nil || out == "" {
 		return 0, err
 	}

@@ -16,11 +16,13 @@ import (
 	"syscall"
 )
 
-// buildRunner names the results a build writes; buildRunners those a build
-// ever wrote, whose passes are of commits that may be gone.
+// buildRunner names the results a build writes. A pass it loaded before is of a
+// commit that may be gone.
 const buildRunner = "lgs build"
 
-var buildRunners = []string{buildRunner, "forma build"}
+// recordedMark is the file in a build's folder that says its commits have their
+// results in forma.
+const recordedMark = "recorded"
 
 // Apart is why forma does not run an accept line of a feature whose units are
 // in more than one repository.
@@ -75,7 +77,21 @@ func (x *step) record() (any, error) {
 		return nil, err
 	}
 	defer unlock()
-	return x.recorded(x.in.Results, ran)
+	answer, err := x.recorded(x.in.Results, ran)
+	if err != nil {
+		return nil, err
+	}
+	folder, err := x.folder()
+	if err != nil {
+		return nil, err
+	}
+	// No folder is left to tidy when the build made no worktree.
+	if _, err := os.Stat(folder); err == nil {
+		if err := os.WriteFile(filepath.Join(folder, recordedMark), nil, 0o600); err != nil {
+			return nil, err
+		}
+	}
+	return answer, nil
 }
 
 // recorded loads the results. A pass comes only from a commit that is there,
@@ -90,7 +106,7 @@ func (x *step) recorded(failures []Outcome, ran map[string]rerun) (map[string]an
 	if err != nil {
 		return nil, err
 	}
-	built, broken := []string{}, []string{}
+	built, broken, commits := []string{}, []string{}, map[string]string{}
 	for _, u := range x.all {
 		repo, refused := x.repo(u.Repository)
 		r := records[u.ID]
@@ -101,7 +117,7 @@ func (x *step) recorded(failures []Outcome, ran map[string]rerun) (map[string]an
 		if err != nil {
 			return nil, err
 		}
-		built = append(built, u.Unit)
+		built, commits[u.Unit] = append(built, u.Unit), r.Commit
 		stale, err := x.changed(repo, u, records, r.Commit, tip)
 		if err != nil {
 			return nil, err
@@ -157,11 +173,22 @@ func (x *step) recorded(failures []Outcome, ran map[string]rerun) (map[string]an
 	for _, id := range x.u.Unowned {
 		never[id] = true
 	}
-	if old := x.u.Results; old != nil && old.Graph == x.u.Graph {
+	// Read again now, under the lock: another runner may have loaded results
+	// while the commands ran.
+	now, err := x.t.Units(x.ctx, x.in.Project, "", nil)
+	switch {
+	case err != nil:
+		return nil, err
+	case now.Refused != "":
+		return nil, errors.New(now.Why)
+	case now.Graph != x.u.Graph:
+		return nil, errChanged
+	}
+	if old := now.Results; old != nil && old.Graph == x.u.Graph {
 		for _, r := range old.Results {
 			if never[r.ID] && r.Status != StatusSkip {
 				found[r.ID] = r
-			} else if _, ok := found[r.ID]; !ok && (!slices.Contains(buildRunners, old.Runner) || r.Status != StatusPass) {
+			} else if _, ok := found[r.ID]; !ok && (old.Runner != buildRunner || r.Status != StatusPass) {
 				found[r.ID] = r
 			}
 		}
@@ -201,7 +228,7 @@ func (x *step) recorded(failures []Outcome, ran map[string]rerun) (map[string]an
 		}
 	}
 	return map[string]any{"loaded": len(results.Results), "pass": counts[StatusPass],
-		"fail": counts[StatusFail], "skip": counts[StatusSkip], "built": built, "broken": broken}, nil
+		"fail": counts[StatusFail], "skip": counts[StatusSkip], "built": built, "commits": commits, "broken": broken}, nil
 }
 
 // clean removes the worktrees of the build. The branch and its commits stay.
@@ -215,32 +242,36 @@ func (x *step) clean() (any, error) {
 	return map[string]any{"removed": removed}, err
 }
 
-// cleaned removes the worktrees under the build's folder. The caller holds the
-// project's lock.
+// cleaned removes the worktrees under the build's folder, and the folder. It
+// needs no design: each worktree says which repository it is of. The caller
+// holds the project's lock.
 func (x *step) cleaned() ([]string, error) {
 	folder, err := x.folder()
 	if err != nil {
 		return nil, err
 	}
+	entries, err := os.ReadDir(folder)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
 	removed := []string{}
-	for _, r := range x.u.Repositories {
-		if r.Path == "" {
+	for _, e := range entries {
+		dir := filepath.Join(folder, e.Name())
+		if strings.HasPrefix(e.Name(), "check-") {
+			dir = filepath.Join(dir, "tree")
+		}
+		// Without it git would answer for a repository above the folder.
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
 			continue
 		}
-		repo := Repo{Dir: r.Path}
-		worktrees, err := repo.Worktrees()
-		if err != nil {
+		list, err := (Repo{Dir: dir}).Worktrees()
+		if err != nil || len(list) == 0 {
+			continue // its repository is gone: the folder is removed below
+		}
+		if err := (Repo{Dir: list[0].Path}).RemoveWorktree(dir); err != nil {
 			return nil, err
 		}
-		for _, w := range worktrees {
-			if w.Main || w.Branch != "" || !strings.HasPrefix(w.Path, folder+string(filepath.Separator)) {
-				continue
-			}
-			if err := repo.RemoveWorktree(w.Path); err != nil {
-				return nil, err
-			}
-			removed = append(removed, w.Path)
-		}
+		removed = append(removed, dir)
 	}
 	return removed, os.RemoveAll(folder)
 }
@@ -251,9 +282,11 @@ func (t Tools) Left(project string) bool {
 	return err == nil && len(entries) > 0
 }
 
-// Tidy records what the commits of a build hold and removes its worktrees,
-// when a build that ended early left any. It waits for a step that still runs
-// commands. The caller makes sure that no build of the project is active.
+// Tidy records what the commits of a build hold, when the build did not, and
+// removes its worktrees, when a build that ended early left any. It waits for a
+// step that still runs commands. The worktrees are removed also when the
+// results cannot be recorded, as for a design that does not lint. The caller
+// makes sure that no build of the project is active.
 func (t Tools) Tidy(ctx context.Context, project string) error {
 	entries, err := os.ReadDir(filepath.Join(t.Home, buildsDir, project))
 	if errors.Is(err, fs.ErrNotExist) || err == nil && len(entries) == 0 {
@@ -262,23 +295,25 @@ func (t Tools) Tidy(ctx context.Context, project string) error {
 		return err
 	}
 	x := &step{t: t, ctx: ctx, in: stepInput{Project: project}}
-	refused, err := x.load("", "")
-	switch {
-	case err != nil:
-		return err
-	case refused != nil:
-		return errors.New(refused.Why)
+	x.u.Project.ID = project
+	left := func(err error) error {
+		return fmt.Errorf("its worktrees are still there, and lgs build removes them: %w", err)
 	}
 	alone, err := x.running(ctx, syscall.LOCK_EX)
 	if err != nil {
-		return err
+		return left(err)
 	}
 	alone()
 	unlock, err := x.lock(ctx)
 	if err != nil {
-		return err
+		return left(err)
 	}
 	defer unlock()
+	refused, loadErr := x.load("", "")
+	if loadErr == nil && refused != nil {
+		loadErr = errors.New(refused.Why)
+	}
+	var unrecorded error
 	for _, e := range entries {
 		// The folder of a branch is its name with a dash for the slash.
 		number, ok := strings.CutPrefix(e.Name(), strings.ReplaceAll(BranchPrefix, "/", "-"))
@@ -286,12 +321,23 @@ func (t Tools) Tidy(ctx context.Context, project string) error {
 			continue
 		}
 		x.in.Branch, x.built = BranchPrefix+number, map[string]map[string]Built{}
-		if _, err := x.recorded(nil, nil); err != nil {
-			return err
+		x.u.Project.ID = project
+		folder, err := x.folder()
+		if err != nil {
+			return left(err)
+		}
+		if _, err := os.Stat(filepath.Join(folder, recordedMark)); err != nil {
+			err = loadErr
+			if err == nil {
+				_, err = x.recorded(nil, nil)
+			}
+			if err != nil {
+				unrecorded = fmt.Errorf("the results of %s were not recorded: %w", x.in.Branch, err)
+			}
 		}
 		if _, err := x.cleaned(); err != nil {
-			return err
+			return left(err)
 		}
 	}
-	return nil
+	return unrecorded
 }

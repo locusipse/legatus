@@ -47,10 +47,10 @@ func TestTheAnswerOfUnitsOfTheContract(t *testing.T) {
 			}
 		}
 	}
-	if !slices.Equal(names, []string{"model", "search", "loans"}) || !slices.Equal(states, []string{"never", "built", "never"}) {
+	if !slices.Equal(names, []string{"model", "shelf", "search", "loans"}) || !slices.Equal(states, []string{"never", "unknown", "built", "never"}) {
 		t.Fatal(names, states)
 	}
-	if a.Graph == "" || a.Project.ID == "" || len(a.Repositories) != 1 || a.Repositories[0].Last != 1 ||
+	if a.Graph == "" || a.Project.ID == "" || len(a.Repositories) != 2 || a.Repositories[0].Problem != "" || a.Repositories[1].Problem == "" || a.Repositories[0].Last != 1 ||
 		a.Repositories[0].From != "forma/build-1" || a.Results == nil || a.Results.Runner != "a builder" {
 		t.Fatalf("%+v %+v", a, a.Results)
 	}

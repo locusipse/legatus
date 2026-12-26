@@ -269,7 +269,7 @@ func (j job) run(ctx context.Context, units int) error {
 	case len(res.Failed) > 0:
 		return fmt.Errorf("the unit %s: %s", tool.Quoted(res.Failed[0].Unit), res.Failed[0].Why)
 	case res.State == "stopped_at_cost":
-		return fmt.Errorf("the limit of %.2f USD is too small for these units", j.MaxUSD)
+		return fmt.Errorf("the limit of %.2f USD is too small for these units: --max-cost sets it, up to %.0f", j.MaxUSD, MostUSD)
 	case res.State != "done" || len(res.Built) != units:
 		return fmt.Errorf("running the build: it reached %d of %d units (%s)", len(res.Built), units, res.State)
 	}

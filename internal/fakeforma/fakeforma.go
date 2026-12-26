@@ -25,7 +25,9 @@ type Design struct {
 	ID, Name, Folder, Graph string
 	Uncommitted             bool
 	// NotGreen is what `green` answers as missing; nothing is when green.
-	NotGreen     []string
+	NotGreen []string
+	// Open is the open questions that `green` answers as missing.
+	Open         []string
 	Repositories []Repository
 	Units        []Unit              // in the order of the plan
 	Nodes        map[string][]string // the units of a node, without what they require
@@ -35,6 +37,8 @@ type Design struct {
 // Repository is a repository of the project.
 type Repository struct {
 	Name, Path string
+	// Problem is why it cannot be built from.
+	Problem string
 }
 
 // Unit is a unit of the design.
@@ -135,11 +139,16 @@ func answer(file string, args []string, out io.Writer) (int, error) {
 		if len(d.NotGreen) > 0 {
 			missing["errors"] = d.NotGreen
 		}
-		code := 0
-		if len(d.NotGreen) > 0 {
+		var records []map[string]string
+		for _, name := range d.Open {
+			records = append(records, map[string]string{"name": name, "kind": "question"})
+		}
+		missing["records"] = records
+		green, code := len(d.NotGreen)+len(d.Open) == 0, 0
+		if !green {
 			code = 1
 		}
-		return code, enc.Encode(map[string]any{"forma": "green", "version": 1, "graph": d.Graph, "green": len(d.NotGreen) == 0, "missing": missing})
+		return code, enc.Encode(map[string]any{"forma": "green", "version": 1, "graph": d.Graph, "green": green, "missing": missing})
 	case len(args) == 3 && args[0] == "results":
 		given, err := os.ReadFile(args[2])
 		if err != nil {
@@ -153,14 +162,15 @@ func answer(file string, args []string, out io.Writer) (int, error) {
 }
 
 func (d Design) units(file string, args []string, enc *json.Encoder) (int, error) {
-	var node, spec string
+	var node string
+	specs := map[string]bool{}
 	at := map[string]string{}
 	for len(args) > 1 {
 		switch args[0] {
 		case "--node":
 			node = args[1]
 		case "--spec":
-			spec = args[1]
+			specs[args[1]] = true
 		case "--at":
 			name, commit, _ := strings.Cut(args[1], "=")
 			at[name] = commit
@@ -197,7 +207,14 @@ func (d Design) units(file string, args []string, enc *json.Encoder) (int, error
 	records := map[string]map[string]built{}
 	for _, r := range d.Repositories {
 		listed := map[string]any{"name": r.Name, "path": r.Path, "head": "", "base": "", "from": "", "left": "", "last": 0}
-		if r.Path != "" {
+		_, asked := at[r.Name]
+		if asked && (r.Path == "" || r.Problem != "") {
+			return 1, enc.Encode(map[string]any{"forma": "units", "version": 1, "refused": "repositories",
+				"why": r.Name + " cannot be read at a commit"})
+		}
+		if r.Problem != "" {
+			listed["problem"] = r.Problem
+		} else if r.Path != "" {
 			repo := repo{r.Path}
 			head, base, from, left, last, err := repo.base()
 			if err != nil {
@@ -223,7 +240,10 @@ func (d Design) units(file string, args []string, enc *json.Encoder) (int, error
 	units := []answered{}
 	for _, u := range d.Units {
 		b, had := records[u.Repository][u.ID]
+		unreadable := !slices.ContainsFunc(d.Repositories, func(r Repository) bool { return r.Name == u.Repository && r.Path != "" && r.Problem == "" })
 		switch {
+		case unreadable:
+			b.State = "unknown"
 		case !had:
 			b.State = "never"
 		case b.key != u.Key:
@@ -233,7 +253,7 @@ func (d Design) units(file string, args []string, enc *json.Encoder) (int, error
 		default:
 			b.State = "built"
 		}
-		if u.Name != spec {
+		if !specs[u.Name] {
 			u.Spec = ""
 		}
 		units = append(units, answered{u, b})

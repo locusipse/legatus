@@ -82,7 +82,51 @@ func (t Tools) Step(ctx context.Context, name string, in io.Reader, out io.Write
 	return json.NewEncoder(out).Encode(answer)
 }
 
+// needs is what each step must be given, beside the project.
+var needs = map[string][]string{
+	"build-plan":    nil,
+	"build-unit":    {"unit", "graph"},
+	"build-prepare": {"unit", "graph", "branch", "base"},
+	"build-look":    {"unit", "graph", "branch"},
+	"build-write":   {"unit", "graph", "branch"},
+	"build-take":    {"unit", "graph", "branch"},
+	"build-check":   {"unit", "graph", "branch", "base", "tree"},
+	"build-settle":  {"unit", "graph"},
+	"build-commit":  {"unit", "graph", "branch", "base", "tree"},
+	"build-record":  {"graph", "branch"},
+	"build-clean":   {"branch"},
+}
+
+func (x *step) given(name string) error {
+	if name == "build-rehearse" {
+		return nil
+	}
+	wants, known := needs[name]
+	if !known {
+		return fmt.Errorf("there is no step %q", name)
+	}
+	values := map[string]string{"project": x.in.Project, "unit": x.in.Unit, "graph": x.in.Graph,
+		"branch": x.in.Branch, "base": x.in.Base, "tree": x.in.Tree}
+	for _, value := range append([]string{"project"}, wants...) {
+		if values[value] == "" {
+			return fmt.Errorf("the step %s was given no %s", name, value)
+		}
+	}
+	return nil
+}
+
 func (x *step) run(name string) (any, error) {
+	if err := x.given(name); err != nil {
+		return nil, err
+	}
+	answer, err := x.dispatch(name)
+	if errors.Is(err, errChanged) {
+		return stepRefusal{"graph-changed", err.Error()}, nil
+	}
+	return answer, err
+}
+
+func (x *step) dispatch(name string) (any, error) {
 	switch {
 	case x.in.Branch != "" && !buildBranch.MatchString(x.in.Branch):
 		return nil, fmt.Errorf("a build's branch is %s<number>, not %q", BranchPrefix, x.in.Branch)
@@ -94,6 +138,13 @@ func (x *step) run(name string) (any, error) {
 		return x.plan()
 	case "build-rehearse":
 		return x.t.rehearse(x.ctx, x.in), nil
+	case "build-clean":
+		// Also for a design that is refused by now.
+		if !plainName(x.in.Project) {
+			return nil, fmt.Errorf("%q is no project's ID", x.in.Project)
+		}
+		x.u.Project.ID = x.in.Project
+		return x.clean()
 	}
 	spec := ""
 	if name == "build-look" {
@@ -105,8 +156,6 @@ func (x *step) run(name string) (any, error) {
 		return nil, err
 	case refused != nil:
 		return refused, nil
-	case name == "build-clean":
-		return x.clean()
 	case x.in.Graph != x.u.Graph:
 		return stepRefusal{"graph-changed", "the design changed since the build was planned"}, nil
 	case name == "build-record":

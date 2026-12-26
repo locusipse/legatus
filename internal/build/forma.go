@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/locusipse/legatus/internal/links"
@@ -56,6 +57,8 @@ type Repository struct {
 	From string `json:"from"` // the build branch that commit is of
 	Left string `json:"left"` // a build branch that is not merged and not gone on from
 	Last int    `json:"last"` // the highest number of a build branch
+	// Why it cannot be built from, as a shallow clone cannot; "" when it can.
+	Problem string `json:"problem"`
 }
 
 // Loaded is the results forma holds now.
@@ -104,8 +107,8 @@ func parseAnswer(data []byte) (Answer, error) {
 	return a, nil
 }
 
-// Units asks forma for a project's units.
-func (t Tools) Units(ctx context.Context, project, node, spec string, at map[string]string) (Answer, error) {
+// Units asks forma for a project's units, and for the specs of those named.
+func (t Tools) Units(ctx context.Context, project, node string, at map[string]string, specs ...string) (Answer, error) {
 	args := []string{"units"}
 	if node != "" {
 		args = append(args, "--node", node)
@@ -113,8 +116,8 @@ func (t Tools) Units(ctx context.Context, project, node, spec string, at map[str
 	for _, name := range slices.Sorted(maps.Keys(at)) {
 		args = append(args, "--at", name+"="+at[name])
 	}
-	if spec != "" {
-		args = append(args, "--spec", spec)
+	for _, unit := range specs {
+		args = append(args, "--spec", unit)
 	}
 	out, err := tool.Run(ctx, nil, t.Forma, append(args, project)...)
 	a, bad := parseAnswer(out)
@@ -219,8 +222,14 @@ func (g Green) NotGreen(node, project string) string {
 	if node != "" {
 		what = tool.Quoted(node) + " of " + what
 	}
-	return what + " is not green, so nothing is built. What is open:\n  " + strings.Join(g.Lacking(), "\n  ") +
-		"\nIt is decided in Forma's queue: run 'forma' on the project, which shows it."
+	advice := "Run 'forma' on the project, which shows it."
+	switch {
+	case len(g.Missing.Records) > 0:
+		advice = "What is open is decided in Forma's queue: run 'forma' on the project."
+	case len(g.Missing.Specs) > 0 && len(g.Missing.Errors)+len(g.Missing.Gaps) == 0:
+		advice = "Write the specs with 'forma spec', and commit them."
+	}
+	return what + " is not green, so nothing is built. What is open:\n  " + strings.Join(g.Lacking(), "\n  ") + "\n" + advice
 }
 
 // Current is how many of the selected units are built and current, and whether
@@ -232,4 +241,92 @@ func (a Answer) Current() (done int, all bool) {
 		}
 	}
 	return done, done == len(a.Selected)
+}
+
+// Ready says why the selected units that are not built cannot be built with a
+// limit of maxUSD, or gives the repositories they are in. Nothing is written: a
+// build is refused for it before it is started, and again by its plan.
+func (a Answer) Ready(ctx context.Context, maxUSD float64) (kind, why string, in []Repository, err error) {
+	repositories := map[string]Repository{}
+	for _, r := range a.Repositories {
+		repositories[r.Name] = r
+	}
+	units := map[string]*Unit{}
+	for _, u := range a.Units {
+		units[u.Unit] = u
+	}
+	used, todo := map[string]bool{}, 0
+	for _, u := range a.Units {
+		if !slices.Contains(a.Selected, u.Unit) || u.Built.holds() {
+			continue
+		}
+		todo++
+		// It, and all it waits on: none may be in a repository that cannot be
+		// built from.
+		seen := map[string]bool{}
+		for queue := []string{u.Unit}; len(queue) > 0; queue = queue[1:] {
+			w := units[queue[0]]
+			if w == nil || seen[w.Unit] {
+				continue
+			}
+			seen[w.Unit] = true
+			queue = append(queue, w.Waits...)
+			if no := unusable(repositories, w.Repository); no != "" {
+				if w != u {
+					no = "it waits on " + w.Unit + ": " + no
+				}
+				return "repositories", u.Unit + ": " + no, nil, nil
+			}
+		}
+		used[u.Repository] = true
+	}
+	for _, r := range a.Repositories {
+		if !used[r.Name] {
+			continue
+		}
+		if r.Base == "" {
+			return "repositories", r.Name + " has no commit to build from in " + r.Path, nil, nil
+		}
+		changed, err := Repo{Dir: r.Path}.Changed()
+		if err != nil {
+			return "", "", nil, err
+		}
+		if changed > 0 {
+			return "dirty", fmt.Sprintf("%s has %s with changes that are not committed: commit or set them aside, then run lgs build again",
+				r.Path, count(changed, "file")), nil, nil
+		}
+		if err := tool.CanCommit(ctx, r.Path); err != nil {
+			return "repositories", err.Error(), nil, nil
+		}
+		in = append(in, r)
+	}
+	switch need := float64(todo) * LeastUSD; {
+	case need > MostUSD:
+		return "limit", fmt.Sprintf("%d units are more than one build can pay for: name a smaller node, as in 'lgs build <node>'", todo), nil, nil
+	case need > maxUSD+1e-9:
+		return "limit", fmt.Sprintf("the limit of %.2f USD is too small for %s: each needs %.2f at the least; --max-cost sets the limit, up to %.0f",
+			maxUSD, count(todo, "unit"), LeastUSD, MostUSD), nil, nil
+	}
+	return "", "", in, nil
+}
+
+// unusable says why nothing can be built in a repository, or "".
+func unusable(repositories map[string]Repository, name string) string {
+	switch r, known := repositories[name]; {
+	case name == "":
+		return "the project has several repositories and the design's placement.json does not say which one holds it"
+	case known && r.Problem != "":
+		return "the repository " + name + " cannot be built from: " + tool.Line(r.Problem, maxText)
+	case !known || r.Path == "":
+		return "the repository " + name + " is not on this machine"
+	}
+	return ""
+}
+
+// count is n and what it counts.
+func count(n int, what string) string {
+	if n != 1 {
+		what += "s"
+	}
+	return strconv.Itoa(n) + " " + what
 }

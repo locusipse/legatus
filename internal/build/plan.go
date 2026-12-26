@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/locusipse/legatus/internal/price"
 	"github.com/locusipse/legatus/internal/tool"
@@ -31,12 +32,24 @@ const (
 	// maxNamed is how many accept lines that are not run the gate names, of
 	// each reason.
 	maxNamed = 5
-	// A run owns at most 64 child runs, so a design of more units is built
-	// several units to a child run.
-	mostChildren = 60
 	// atOnce is how many child runs of a build work at the same time.
 	atOnce = 4
 )
+
+// A run owns at most 64 child runs, so a design of more units than
+// childLimit is built several units to a child run. groupLimit is for a test of
+// that with a small design, set when the program is built.
+var (
+	groupLimit string
+	childLimit = func() int {
+		if n, err := strconv.Atoi(groupLimit); err == nil && n > 0 && n < mostChildren {
+			return n
+		}
+		return mostChildren
+	}()
+)
+
+const mostChildren = 60
 
 type planRepository struct {
 	Name string `json:"name"`
@@ -98,26 +111,25 @@ func (x *step) plan() (any, error) {
 		return refusal("uncommitted", "the design has changes that are not committed: commit or restore them in "+x.u.Project.Folder+", then run lgs build again")
 	}
 
+	// Only the units to build and those they wait on can refuse the build.
+	kind, why, in, err := x.u.Ready(x.ctx, x.in.MaxUSD)
+	switch {
+	case err != nil:
+		return nil, err
+	case kind != "":
+		return refusal(kind, why)
+	}
 	var todo, again []*Unit
 	var done []string
 	reasons := map[string]string{}
-	used := map[string]bool{} // repositories of the units to build
 	for _, u := range x.all {
 		selected := slices.Contains(x.u.Selected, u.Unit)
-		repo, no := x.repo(u.Repository)
-		if no != nil {
-			if selected {
-				return refusal(no.Refused, u.Unit+": "+no.Why)
-			}
-			continue
-		}
-		if selected && x.base(u.Repository) == "" {
-			return refusal("repositories", u.Repository+" has no commit to build from in "+repo.Dir)
-		}
 		if u.Built.holds() {
 			// What was built before, anywhere in the project, is checked again at
 			// the end.
-			again = append(again, u)
+			if _, no := x.repo(u.Repository); no == nil {
+				again = append(again, u)
+			}
 			if selected {
 				done = append(done, u.Unit)
 			}
@@ -135,33 +147,21 @@ func (x *step) plan() (any, error) {
 			reasons[u.Unit] = "never built"
 		}
 		todo = append(todo, u)
-		used[u.Repository] = true
 	}
 
 	// A number no repository has: the branch of this name is this build's alone.
 	last := 0
-	var repositories []planRepository
 	for _, r := range x.u.Repositories {
 		last = max(last, r.Last)
-		if !used[r.Name] {
-			continue
-		}
-		changed, err := Repo{Dir: r.Path}.Changed()
-		if err != nil {
-			return nil, err
-		}
-		if changed > 0 {
-			return refusal("dirty", fmt.Sprintf("%s has %d files with changes that are not committed: commit or set them aside, then run lgs build again", r.Path, changed))
-		}
-		if err := tool.CanCommit(x.ctx, r.Path); err != nil {
-			return refusal("repositories", err.Error())
-		}
+	}
+	var repositories []planRepository
+	for _, r := range in {
 		repositories = append(repositories, planRepository{r.Name, r.Path, r.Base, r.From, r.Left})
 	}
 	branch := BranchPrefix + strconv.Itoa(last+1)
 
 	if len(todo) == 0 {
-		return Planned{Nothing: true, Summary: fmt.Sprintf("Nothing to build: %d units are built and current.", len(done))}, nil
+		return Planned{Nothing: true, Summary: nothingToBuild(len(done))}, nil
 	}
 	Order(todo)
 	waves := Waves(todo)
@@ -202,9 +202,10 @@ func (x *step) base(name string) string {
 	return ""
 }
 
-// stages puts the units of the waves in child runs: one for each unit, or,
-// when there are more units than a run has child runs, up to atOnce for each
-// wave, and when those are too many as well, one after another.
+// stages puts the units of the waves in child runs: one for each unit. When
+// there are more units than a run has child runs, each wave has an equal part
+// of those, and its units are shared among them; when there are more waves than
+// child runs, the units are built one after another.
 func (x *step) stages(waves [][]*Unit) [][][]planUnit {
 	all := slices.Concat(waves...)
 	of := func(u *Unit) planUnit {
@@ -220,24 +221,21 @@ func (x *step) stages(waves [][]*Unit) [][][]planUnit {
 		return p
 	}
 	var out [][][]planUnit
-	children := 0
-	for _, wave := range waves {
-		n := len(wave)
-		if len(all) > mostChildren {
-			n = min(n, atOnce)
+	if len(waves) <= childLimit || len(all) <= childLimit {
+		for _, wave := range waves {
+			n := len(wave)
+			if len(all) > childLimit {
+				n = min(n, max(1, childLimit/len(waves)))
+			}
+			batches := make([][]planUnit, n)
+			for i, u := range wave {
+				batches[i%n] = append(batches[i%n], of(u))
+			}
+			out = append(out, batches)
 		}
-		batches := make([][]planUnit, n)
-		for i, u := range wave {
-			batches[i%n] = append(batches[i%n], of(u))
-		}
-		out = append(out, batches)
-		children += n
-	}
-	if children <= mostChildren {
 		return out
 	}
-	out = nil
-	for part := range slices.Chunk(all, (len(all)+mostChildren-1)/mostChildren) {
+	for part := range slices.Chunk(all, (len(all)+childLimit-1)/childLimit) {
 		var batch []planUnit
 		for _, u := range part {
 			batch = append(batch, of(u))
@@ -257,17 +255,26 @@ const howEstimated = "An estimate, not a price: for each unit one turn of its bu
 func (x *step) estimate(todo []*Unit) (float64, error) {
 	sizes := map[string][2]int{} // of the names and of the files, by repository and path
 	usd := 0.0
+	names := []string{}
 	for _, u := range todo {
-		a, err := x.t.Units(x.ctx, x.in.Project, "", u.Unit, nil)
-		if err != nil {
-			return 0, err
-		}
-		spec := 0
-		for _, each := range a.Units {
-			if each.Unit == u.Unit {
-				spec = len(each.Spec)
-			}
-		}
+		names = append(names, u.Unit)
+	}
+	// One call, however many units there are.
+	answer, err := x.t.Units(x.ctx, x.in.Project, "", nil, names...)
+	switch {
+	case err != nil:
+		return 0, err
+	case answer.Refused != "":
+		return 0, fmt.Errorf("the specs of the units cannot be read: %s", answer.Why)
+	case answer.Graph != x.u.Graph:
+		return 0, errChanged
+	}
+	specs := map[string]int{}
+	for _, u := range answer.Units {
+		specs[u.Unit] = len(u.Spec)
+	}
+	for _, u := range todo {
+		spec := specs[u.Unit]
 		key := u.Repository + "\x00" + u.Path
 		size, known := sizes[key]
 		if !known {
@@ -320,15 +327,18 @@ func files(ctx context.Context, repo, commit, under string) ([2]int, error) {
 func (x *step) summary(waves [][]*Unit, again []*Unit, notAgain int, reasons map[string]string, repositories []planRepository, branch string, done []string) string {
 	built := len(done)
 	if len(waves) == 0 {
-		return fmt.Sprintf("Nothing to build: %d units are built and current.", built)
+		return nothingToBuild(built)
 	}
-	count, judged, skipped, none := 0, 0, 0, 0
+	units, judged, skipped, none := 0, 0, 0, 0
 	var commands, lines []string
 	unmet := map[string]string{} // accept lines, and a unit each lacks
-	// What is there when the build ends, if every unit of it passes.
+	// What is there when the build ends, if every unit of it passes: also what
+	// is built outside the node that is named.
 	there := map[string]bool{}
-	for _, name := range done {
-		there[name] = true
+	for _, u := range x.all {
+		if u.Built.holds() {
+			there[u.Unit] = true
+		}
 	}
 	for _, wave := range waves {
 		for _, u := range wave {
@@ -355,9 +365,13 @@ func (x *step) summary(waves [][]*Unit, again []*Unit, notAgain int, reasons map
 			}
 		}
 	}
+	// The commands of an eval that can be run.
 	list := func(e Eval) {
+		if missing(e) != "" {
+			return
+		}
 		for _, argv := range e.Commands {
-			if c := "  " + strings.Join(argv, " "); !slices.Contains(commands, c) {
+			if c := "  " + shown(argv); !slices.Contains(commands, c) {
 				commands = append(commands, c)
 			}
 		}
@@ -365,7 +379,7 @@ func (x *step) summary(waves [][]*Unit, again []*Unit, notAgain int, reasons map
 	for i, wave := range waves {
 		var names []string
 		for _, u := range wave {
-			count++
+			units++
 			names = append(names, fmt.Sprintf("%s (%s, %s)", u.Unit, u.Repository, reasons[u.Unit]))
 			if len(u.Evals) == 0 {
 				none++
@@ -378,8 +392,9 @@ func (x *step) summary(waves [][]*Unit, again []*Unit, notAgain int, reasons map
 				}
 				count1(e)
 			}
-			// An accept line another unit owns is not run either.
+			// An accept line another unit owns is run by this one's build too.
 			for _, e := range u.Shared {
+				list(e)
 				if name := missing(e); name != "" {
 					unmet[e.ID] = name
 				}
@@ -387,11 +402,7 @@ func (x *step) summary(waves [][]*Unit, again []*Unit, notAgain int, reasons map
 		}
 		lines = append(lines, fmt.Sprintf("Wave %d: %s", i+1, strings.Join(names, ", ")))
 	}
-	units := "units"
-	if count == 1 {
-		units = "unit"
-	}
-	head := []string{fmt.Sprintf("Build %d %s of %s from the graph; %d built and current.", count, units, x.u.Project.Name, built), ""}
+	head := []string{fmt.Sprintf("Build %s of %s from the graph; %d built and current.", count(units, "unit"), x.u.Project.Name, built), ""}
 	for _, r := range repositories {
 		from := r.Base[:12]
 		if r.From != "" {
@@ -403,7 +414,7 @@ func (x *step) summary(waves [][]*Unit, again []*Unit, notAgain int, reasons map
 		}
 	}
 	for _, u := range again {
-		for _, e := range u.Evals {
+		for _, e := range slices.Concat(u.Evals, u.Shared) {
 			list(e)
 		}
 	}
@@ -426,10 +437,11 @@ func (x *step) summary(waves [][]*Unit, again []*Unit, notAgain int, reasons map
 		head = append(head, "No eval names a command.")
 	}
 	if notAgain > 0 {
-		head = append(head, fmt.Sprintf("%d units built before are outside this part and the gate has no room for their commands:"+
-			" they are not run again, and are recorded as skipped.", notAgain))
+		head = append(head, fmt.Sprintf("Built before and outside this part: %s. The question has no room for their commands:"+
+			" they are not run again, and are recorded as skipped.", count(notAgain, "unit")))
 	}
-	head = append(head, "", fmt.Sprintf("A judge, not the builder, reads the code for %d evals. %d cannot be run and are skipped. %d units have no eval.", judged, skipped, none), "")
+	head = append(head, "", fmt.Sprintf("Evals a judge reads the code for, not the builder: %d. Evals that cannot be run and are skipped: %d."+
+		" Units with no eval: %d.", judged, skipped, none), "")
 	apart := map[string]bool{}
 	for _, wave := range waves {
 		for _, u := range wave {
@@ -457,7 +469,27 @@ func (x *step) summary(waves [][]*Unit, again []*Unit, notAgain int, reasons map
 		return fmt.Sprintf("%s needs %s, which this build does not build: it is not run.", id, unmet[id])
 	}, "need a unit this build does not build and are not run")
 	if len(x.u.Unowned) > 0 {
-		head = append(head, fmt.Sprintf("%d evals are of nodes that are no unit: no build runs them, and they are skipped.", len(x.u.Unowned)), "")
+		head = append(head, fmt.Sprintf("Evals of nodes that are no unit, which no build runs, and which are skipped: %d.", len(x.u.Unowned)), "")
 	}
 	return strings.Join(append(head, lines...), "\n") + "\n\nNothing is merged, pushed or deleted."
+}
+
+func nothingToBuild(built int) string {
+	verb := "are"
+	if built == 1 {
+		verb = "is"
+	}
+	return fmt.Sprintf("Nothing to build: %s %s built and current.", count(built, "unit"), verb)
+}
+
+// shown is a command as the question shows it. An argument with a character
+// that is not printed, which could hide what runs, is shown quoted.
+func shown(argv []string) string {
+	words := slices.Clone(argv)
+	for i, word := range words {
+		if strings.ContainsFunc(word, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			words[i] = strconv.QuoteToASCII(word)
+		}
+	}
+	return strings.Join(words, " ")
 }

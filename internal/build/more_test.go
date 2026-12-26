@@ -133,7 +133,7 @@ func TestMoreUnitsThanARunHasChildren(t *testing.T) {
 		units, chained, stages, children int
 	}{
 		"as many as children": {60, 0, 1, 60},
-		"independent":         {130, 0, 1, atOnce},
+		"independent":         {130, 0, 1, 60},
 		"a chain":             {130, 130, 44, 44},
 	} {
 		var all []*Unit
