@@ -142,6 +142,40 @@ func Exclusive(ctx context.Context, file string, change func(context.Context) er
 	return change(context.WithValue(context.WithoutCancel(ctx), holdingKey{}, a))
 }
 
+// ErrLocked is what WaitFree gives when the lock is still held at its limit.
+var ErrLocked = errors.New("the lock is held")
+
+// WaitFree waits until no holder of the lock file does its change, at most
+// limit, and holds nothing on return. It takes no signal, so that a stop ends
+// the process as it would without the wait.
+func WaitFree(ctx context.Context, file string, limit time.Duration) error {
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(file, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	until := time.After(limit)
+	for {
+		err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return fmt.Errorf("lock %s: %w", lock.Name(), err)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-until:
+			return ErrLocked
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 // MaxName is how many bytes of a name are shown.
 const MaxName = 200
 

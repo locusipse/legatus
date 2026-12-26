@@ -213,6 +213,11 @@ var stepLasts = 3 * time.Minute
 // another folder's run, or of a repair, waits less than it is given.
 var finishLasts = time.Minute
 
+// readWaits is how long a read waits for a change that still runs: longer than
+// one call of Apply goes on, and short enough that the step, which is given
+// five minutes, can still read and answer.
+var readWaits = stepLasts + 30*time.Second
+
 // Apply is what a step answers about applying.
 type Apply struct {
 	Applied bool `json:"applied"`
@@ -234,8 +239,11 @@ type progress struct {
 	Links int `json:"noted_of"`
 }
 
+// lockFile is held by whoever changes projects.
+func (t Tools) lockFile() string { return filepath.Join(t.Home, "work", "apply.lock") }
+
 func (t Tools) exclusive(ctx context.Context, change func(context.Context) error) error {
-	return tool.Exclusive(ctx, filepath.Join(t.Home, "work", "apply.lock"), change)
+	return tool.Exclusive(ctx, t.lockFile(), change)
 }
 
 // Apply carries out an approved proposal. Asked again, it goes on from where
