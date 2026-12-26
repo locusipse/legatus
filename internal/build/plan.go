@@ -32,8 +32,6 @@ const (
 	// maxNamed is how many accept lines that are not run the gate names, of
 	// each reason.
 	maxNamed = 5
-	// atOnce is how many child runs of a build work at the same time.
-	atOnce = 4
 )
 
 // A run owns at most 64 child runs, so a design of more units than
