@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -91,6 +92,8 @@ type Request struct {
 	// Covers are the things a run of this work changes, when another work of
 	// the same workflow may change one of them too.
 	Covers []string
+	// Budget is what the run is given more or less of than other work.
+	Budget map[string]int64
 }
 
 // Client starts and follows work.
@@ -349,28 +352,43 @@ func running(ctx context.Context, dc *conn, id string) (bool, error) {
 	return err == nil && !now.Ended, err
 }
 
-// Join follows the run that is doing the work of req, and reports whether
-// there was one. It starts none.
-func (c *Client) Join(ctx context.Context, req Request) (bool, error) {
+// Active is the run that is doing the work of req, or "".
+func (c *Client) Active(ctx context.Context, req Request) (string, error) {
+	_, _, r, err := c.active(ctx, req)
+	return r.Run, err
+}
+
+// active is Active with the daemon that has the run and its record.
+func (c *Client) active(ctx context.Context, req Request) (*daemon, bool, record, error) {
 	_, r, unlock, err := c.claim(req)
 	if err != nil {
-		return false, err
+		return nil, false, record{}, err
 	}
 	unlock()
 	if r.Run == "" {
-		return false, nil
+		return nil, false, record{}, nil
 	}
 	d, err := c.daemon()
 	if err != nil {
-		return false, err
+		return nil, false, record{}, err
 	}
 	dc, err := d.connect(ctx)
 	if err != nil {
-		return false, err
+		return nil, false, record{}, err
 	}
 	on, err := running(ctx, dc, r.Run)
 	dc.Close()
 	if err != nil || !on {
+		return nil, false, record{}, err
+	}
+	return d, true, r, nil
+}
+
+// Join follows the run that is doing the work of req, and reports whether
+// there was one. It starts none.
+func (c *Client) Join(ctx context.Context, req Request) (bool, error) {
+	d, on, r, err := c.active(ctx, req)
+	if !on {
 		return false, err
 	}
 	c.joining(r)
@@ -428,7 +446,9 @@ func (c *Client) begin(ctx context.Context, d *daemon, dc *conn, centurion strin
 	if req.Limit != "" {
 		c.say("%s", req.Limit)
 	}
-	args := map[string]any{"bundle": req.Workflow, "input": json.RawMessage(input), "request_key": r.Key, "budget": budget}
+	given := maps.Clone(budget)
+	maps.Copy(given, req.Budget)
+	args := map[string]any{"bundle": req.Workflow, "input": json.RawMessage(input), "request_key": r.Key, "budget": given}
 	raw, err := dc.call(ctx, "run.start_bundle", args, nil)
 	var refused *apiError
 	if err != nil && !errors.As(err, &refused) {
