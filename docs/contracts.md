@@ -4,8 +4,8 @@ What the code relies on. No tool's code names Legatus; a change to any of
 these in a tool needs the matching change here. Status (2026-12-24): taken from
 the tools' sources. The workflow folders, starting, following, link repair and
 catching up have been tried against builds of Forma, Planar and Centurion, with
-a stand-in for the model, and so has making projects from a folder;
-nothing else has been tried against a real tool.
+a stand-in for the model, and so have making projects from a folder and
+building a design; nothing else has been tried against a real tool.
 
 ## Release archives
 
@@ -104,7 +104,7 @@ of Forma's and imports none of its code.
 
 | Relied on | Used for |
 |---|---|
-| `forma units [--node N] [--at NAME=COMMIT]... [--spec UNIT] <project>` writes nothing and prints one JSON object, `"forma":"units"`, `"version":1`: `project`, `graph`, `committed`, `repositories` (`name`, `path`, `head`, `base`, `from`, `left`, `last`), `units` in the order of the plan (`unit`, `id`, `key`, `repository`, `path`, `language`, `waits`, `covers`, `evals` and `shared` with `method` and `commands`, `spec` for the unit asked, `built`), `selected`, `unowned`, `results`; or `refused` and `why` with exit 1 | everything about the design, and what is built at a commit |
+| `forma units [--node N] [--at NAME=COMMIT]... [--spec UNIT]... <project>` writes nothing and prints one JSON object, `"forma":"units"`, `"version":1`: `project`, `graph`, `committed`, `repositories` (`name`, `path`, `head`, `base`, `from`, `left`, `last`, and `problem` on one that cannot be built from), `units` in the order of the plan (`unit`, `id`, `key`, `repository`, `path`, `language`, `waits`, `covers`, `evals` and `shared` with `method` and `commands`, `spec` for each unit asked, `built` with `state` `built`, `changed`, `undone`, `never`, or `unknown` for a unit in a repository that cannot be read or is not there), `selected`, `unowned`, `results`; or `refused` and `why` with exit 1, as for an `--at` commit that cannot be read | everything about the design, and what is built at a commit |
 | `forma green --json <folder> [node]`: `green`, `graph`, `missing` (`errors`, `gaps`, `records`, `specs`); exit 1 with the answer when not green | whether anything may start |
 | `forma results <folder> <file>` | loading what was found; the builder writes the whole file, with what it keeps of the loaded one, as runner `lgs build` |
 | `-h` of the three succeeds | refusing an older Forma |

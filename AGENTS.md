@@ -69,7 +69,7 @@ than the default. Without them those tests are skipped.
 The evals beside the model steps replay their recordings in the same
 tests. After a change to a turn, record them again with
 `LGS_RECORD=1 go test -run TestEvals ./internal/workflows`; the recordings are
-the stand-in's, not a model's.
+the stand-in's, not a model's: `internal/fakehost` answers the turns.
 
 ## Git
 

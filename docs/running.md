@@ -276,7 +276,6 @@ lgs build search               # a node and what it requires, by name or ID
 lgs build search shop          # in a project named, from anywhere
 lgs build shop                 # all of the project shop
 lgs build --max-cost 8         # the most the model calls may cost, 0.05 to 50; 10 unless given
-lgs build --run <id>           # show one run and answer it
 lgs build --stop               # stop the project's build
 ```
 
@@ -286,10 +285,20 @@ project's name, give both.
 
 Only units that are stale or were never built are built. `forma green` must
 accept the node, or all of the design with no node: when it does not, `lgs`
-says what is open and starts nothing. It is decided in Forma's queue, which
-`forma` on the project shows. With nothing to build it says so and starts no
-run. Asking again while a build of the project is under way joins it. Leaving
-the screen does not stop it.
+says what is open and starts nothing. An open question is decided in Forma's
+queue, which `forma` on the project shows; a missing or stale spec is written
+with `forma spec`. With nothing to build it says so and starts no run.
+
+Asking again while a build of the project is under way joins it: it keeps the
+node and the options it was started with, and says so when others are given. To
+start over, `lgs build --stop` first. Leaving the screen does not stop it, and
+`lgs follow <run>` shows a run again, also one that has ended.
+
+No run is started for a design or a repository with changes that are not
+committed, a repository git cannot commit in, a unit that cannot be built
+where it is, or a limit under 0.05 USD a unit. A repository that cannot be
+read, such as a shallow clone, stops the builds of its units and of those that
+require them, and no other.
 
 ### What happens
 
@@ -311,7 +320,7 @@ the screen does not stop it.
    nothing; a pass with no evidence is a fail.
 6. A unit with no failing eval is one commit, `Build: <unit>`. One that fails
    goes back to the builder, three attempts in all. A unit that keeps failing
-   stops the units that require it, and no other. A unit whose commit would
+   stops the units that require it, and no other; so does one whose step fails. A unit whose commit would
    undo what another built is not committed, and when the branch has moved
    since the commands ran, they run again first.
 7. The commands of the units built before run again on the branch, the results
@@ -319,8 +328,7 @@ the screen does not stop it.
 
 The branch is `forma/build-<n>`, from your `HEAD`, or from an earlier build
 branch that holds it. Your checkout and your branches are not touched, and
-nothing is merged, pushed or deleted. A repository or a design with changes
-that are not committed is refused. Merge a build branch; do not squash it: the
+nothing is merged, pushed or deleted. Merge a build branch; do not squash it: the
 commits are the record of what was built
 ([format](contracts.md#what-a-build-reads-and-writes)).
 
@@ -329,6 +337,7 @@ commits are the record of what was built
 **The evals' commands run code a model wrote, as you, with your files and your
 network, and with no sandbox.** `make test` runs whatever Makefile and tests the
 builder wrote. Read the commands at the gate; none runs that it does not show.
+One with a character that is not printed is shown quoted.
 Their `HOME` is the run's own, empty at its start, and they get no variable
 whose name starts with `FORMA_`, `LEGATUS_`, `LGS_`, `CENTURION_`, `PLANAR_`,
 `ANTHROPIC_`, `CLAUDE_`, `OPENAI_`, `CODEX_` or `GIT_`, apart from
@@ -341,7 +350,8 @@ as when the daemon is killed, is not ended.
   reports no cost counts as its whole limit. The estimate at the gate is one
   turn of the builder and, where evals need one, one of the judge for each
   unit; the limit is what is enforced. A build that stops at it keeps what it
-  committed, and `lgs build` again goes on with its own limit.
+  committed, names the units it left, and `lgs build` again goes on with its own
+  limit.
 - A turn is given at most 40 KB of spec and 60 KB of files. A file over 40 KB
   is not given and not written over.
 - The gate holds 16 KB. When it cannot show every command and unit, nothing is
@@ -349,14 +359,18 @@ as when the daemon is killed, is not ended.
   outside it do not fit, those are not run again and are recorded as skipped.
 - A build of more than 60 units is still one run, one branch and one question.
   Centurion gives a run at most 64 child runs, so units are then built several
-  to a child run, and a very large design may be built one unit at a time.
+  to a child run: each wave of units that can be built at once has an equal part
+  of 60 child runs. With more than 60 waves, units are built one at a time.
+- The rehearsal has ten minutes.
 - A run ends a day after it started, time at the gate included.
 - A build that is stopped with nobody looking leaves its worktrees until the
   next `lgs build` of the project records what it committed and removes them.
 
 ## Cost
 
-A model turn costs at most 1 US dollar and lasts at most 5 minutes. A broken
+This section is of `lgs repair`, `lgs catch-up` and `lgs .`; the limits of
+`lgs build` are [its own](#limits). A model turn costs at most 1 US dollar and
+lasts at most 5 minutes. A broken
 link takes at most 3 turns, and so does a catch-up's draft. The command prints
 the most the run can cost before the first call; `--max-cost USD` lowers it,
 and no turn starts past it. A failed turn that reports no cost counts as its
