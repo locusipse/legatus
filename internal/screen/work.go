@@ -68,8 +68,8 @@ func (s *Source) work(ctx context.Context, l *lines) {
 	}
 	if len(listing.Runs) == 0 && listing.Unnamed == 0 {
 		l.note("none", "Nothing is under way.",
-			"Repair and catching up start from a project (p, u). From the command line:\n"+
-				"  lgs .\n  lgs handoff <node> <project>")
+			"Repair, catching up and building start from a project (p, u, b). From the command line:\n"+
+				"  lgs .\n  lgs build <project>")
 	}
 }
 

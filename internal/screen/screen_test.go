@@ -193,16 +193,16 @@ func TestProjectOfTheDirectoryComesFirst(t *testing.T) {
 	if got := titles(items); got != want {
 		t.Fatalf("%q", got)
 	}
-	if keys(items[0]) != "opu" {
+	if keys(items[0]) != "opub" {
 		t.Error(keys(items[0]))
 	}
 	for _, a := range items[0].Actions[1:] {
-		if !strings.Contains(a.Confirm, "lgs "+map[string]string{"p": "repair", "u": "catch-up"}[a.Key]+" PRJ-app") {
+		if !strings.Contains(a.Confirm, "lgs "+map[string]string{"p": "repair", "u": "catch-up", "b": "build"}[a.Key]+" PRJ-app") {
 			t.Error(a.Confirm)
 		}
 	}
 	d := w.detail(viewProjects, "PRJ-app")
-	for _, s := range []string{"lgs handoff <node> PRJ-app", "\"web\"  \"/code/web\"", "current directory"} {
+	for _, s := range []string{"lgs build <node> PRJ-app", "\"web\"  \"/code/web\"", "current directory"} {
 		if !strings.Contains(d, s) {
 			t.Errorf("no %q in\n%s", s, d)
 		}
