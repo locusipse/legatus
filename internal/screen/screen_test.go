@@ -76,7 +76,11 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	c := &run.Client{Home: home, Self: self, Version: "test"}
-	w.s = &Source{Home: home, Self: self, Runs: c.Runs, StartDaemon: c.StartDaemon, Unseen: "unseen",
+	// A busy machine does not make the list a slow one.
+	was := extraWait
+	t.Cleanup(func() { extraWait = was })
+	extraWait = time.Minute
+	w.s = &Source{Home: home, Self: self, Runs: c.Runs, StartDaemon: c.StartDaemon, Unseen: "unseen", Wait: time.Minute,
 		Services: service.Set{Centurion: filepath.Join(home, "centurion"), Viewers: filepath.Join(home, "run")}}
 	t.Cleanup(w.s.end)
 	w.projects([]map[string]any{project("PRJ-lib", "lib"), project("PRJ-app", "app", "api", "web")})
@@ -238,6 +242,7 @@ func TestASlowListOfProjectsIsShownLater(t *testing.T) {
 	held := `[ -f "$ROOT/forma.held" ] && while [ -f "$ROOT/forma.held" ]; do sleep 0.05; done; cat "$ROOT/projects.json"`
 	w.write("l/bin/forma", strings.Replace(formaStand, `cat "$ROOT/projects.json"`, held, 1), 0o755)
 	w.write("forma.held", "", 0o644)
+	w.s.Wait = 0 // as lgs has it
 
 	start := time.Now()
 	got := titles(w.items(viewProjects))

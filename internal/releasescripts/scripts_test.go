@@ -348,6 +348,7 @@ test "$CGO_ENABLED" = 0
 test -s internal/cli/explorer_dist/index.html
 test -d loops
 test ! -e internal/cli/explorer_dist/private.json
+case " $* " in *" -ldflags -X github.com/locusipse/forma/internal/cli.Version=1.1 "*) ;; *) echo "no version: $*" >&2; exit 1 ;; esac
 while [ "$1" != -o ]; do shift; done
 echo "$GOOS-$GOARCH" > "$2"
 `)

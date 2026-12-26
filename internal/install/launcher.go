@@ -47,6 +47,8 @@ func launcher(dir, component, name string) []byte {
 		page := quote(filepath.Join(dir, "bin", "planar-explorer"))
 		fmt.Fprintf(&b, "[ -n \"${PLANAR_EXPLORER:-}\" ] || [ ! -x %s ] || PLANAR_EXPLORER=%s\n", page, page)
 		b.WriteString("[ -z \"${PLANAR_EXPLORER:-}\" ] || export PLANAR_EXPLORER\n")
+		// Its map opens a project with the forma on PATH.
+		onPath(&b, filepath.Join(dir, "bin"))
 	}
 	// The page runs planar and forma, and forma looks for planar on PATH.
 	if component == "planar-explorer" {

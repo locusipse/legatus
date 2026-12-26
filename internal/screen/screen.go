@@ -30,14 +30,16 @@ const (
 	viewInstall  = "install"
 )
 
-// How long a section waits for the tools it asks, and for what only adds to
-// what it shows. The section of projects waits less: the screen draws nothing
+// How long a section waits for the tools it asks. The section of projects waits less: the screen draws nothing
 // and takes no key until its first section has answered.
 const (
 	defaultWait = 5 * time.Second
 	listSoon    = 3 * time.Second
-	extraWait   = 2 * time.Second
 )
+
+// extraWait is how long a section waits for the names that only make it read
+// better.
+var extraWait = 2 * time.Second
 
 // listWait is how long Forma has to list its projects, which takes longer the
 // more there are. The read goes on when the section has stopped waiting.

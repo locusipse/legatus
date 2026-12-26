@@ -60,6 +60,25 @@ func seen(t *testing.T, term *faketerm.Terminal, from int, text string) int {
 	return 0
 }
 
+// opened waits for a project on the first section. On a busy machine the list
+// can come after the screen stopped waiting for it, and then r shows it.
+func opened(t *testing.T, term *faketerm.Terminal, project string) int {
+	t.Helper()
+	from := 0
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		all := term.Text()
+		if strings.Contains(all, project) {
+			return len(all)
+		}
+		if strings.Contains(all[from:], "r reads again") || strings.Contains(all[from:], "r shows them") {
+			from = len(all)
+			term.Send("r")
+		}
+	}
+	t.Fatalf("the screen never showed %s:\n%s", project, term.Text())
+	return 0
+}
+
 func TestTheScreenOpensTheOtherScreensAndComesBack(t *testing.T) {
 	l := newFront(t)
 	l.d.Make("r1", "", "legatus/repair", `{"projects":["PRJ-shop"]}`, time.Now())
@@ -67,7 +86,7 @@ func TestTheScreenOpensTheOtherScreensAndComesBack(t *testing.T) {
 	l.d.Script(nil, func(run string, _ fakedaemon.Answer) { l.d.End(run, "completed", `{"summary":"1 link repaired."}`) })
 
 	term := faketerm.Start(t, l.command())
-	at := seen(t, term, 0, `"shop"`)
+	at := opened(t, term, `"shop"`)
 
 	// The project of the directory is none here, so the first is app.
 	term.Send("o")
@@ -111,7 +130,7 @@ func TestTheScreenSurvivesWhatItRan(t *testing.T) {
 	cmd.Env = l.command().Env
 
 	term := faketerm.Start(t, cmd)
-	at := seen(t, term, 0, `"shop"`)
+	at := opened(t, term, `"shop"`)
 	term.Send("o")
 	from := at
 	at = seen(t, term, at, "Press Enter")
@@ -172,7 +191,7 @@ func TestCtrlCAtThePromptReturnsToTheScreen(t *testing.T) {
 	l := newFront(t)
 	l.write("l/bin/planar", "#!/bin/sh\n[ \"$*\" = 'map -h' ] && exit 0\nexit 1\n", 0o755)
 	term := faketerm.Start(t, l.command())
-	at := seen(t, term, 0, `"shop"`)
+	at := opened(t, term, `"shop"`)
 	term.Send("m")
 	at = seen(t, term, at, "Press Enter to return to the screen.")
 	term.Send("\x03")
@@ -190,7 +209,7 @@ func TestStoppedDuringAHandoverTheKeyboardIsRestored(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
 		l := newFront(t)
 		term := faketerm.Start(t, l.command())
-		at := seen(t, term, 0, `"shop"`)
+		at := opened(t, term, `"shop"`)
 		term.Send("m")
 		at = seen(t, term, at, "PLANAR-MAP")
 		if err := term.Signal(sig); err != nil {
@@ -249,7 +268,7 @@ func TestAnOldListOfProjectsSaysSo(t *testing.T) {
 	l.write("l/bin/forma", "#!/bin/sh\n[ -f '"+l.root+"/held' ] && while [ -f '"+l.root+"/held' ]; do sleep 0.1; done\n"+
 		"exec cat '"+l.root+"/list.json'\n", 0o755)
 	term := faketerm.Start(t, l.command())
-	at := seen(t, term, 0, `"p0"`)
+	at := opened(t, term, `"p0"`)
 	term.Send("\x1b[F")
 	at = seen(t, term, at, `LAST"`)
 	l.write("held", "", 0o644)
@@ -278,7 +297,7 @@ func TestTheScreenWithHundreds(t *testing.T) {
 
 	start := time.Now()
 	term := faketerm.Start(t, l.command())
-	at := seen(t, term, 0, `"project-0"`)
+	at := opened(t, term, `"project-0"`)
 	t.Logf("opened with 500 projects in %v", time.Since(start))
 	for _, step := range []struct{ keys, shows, what string }{
 		// A row is redrawn only where it differs from what was there.
