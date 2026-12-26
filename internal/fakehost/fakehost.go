@@ -29,8 +29,13 @@ type Replies struct {
 	// Onboard is the groupings, by the first repository of the facts.
 	Onboard map[string][]Onboard `json:"onboard"`
 	// Build is what the builder of a unit writes, by unit: content by path. A
-	// unit with none writes a file of its name. The judge passes every eval.
+	// unit with none writes a file of its name. The judge passes every eval,
+	// and fails each when a file it was given holds BROKEN.
 	Build map[string]map[string]string `json:"build"`
+	// Reads is what the builder of a unit asks to open before it writes.
+	Reads map[string][]string `json:"reads"`
+	// NoVerdicts makes the judge answer with none.
+	NoVerdicts bool `json:"no_verdicts"`
 }
 
 // Repair is what replaces an item.
@@ -130,8 +135,11 @@ type task struct {
 	Nodes    []struct{ ID, Name string }
 	Feedback []json.RawMessage `json:"feedback"`
 	Unit     string            `json:"unit"`
-	Evals    []struct{ ID string }
-	Facts    struct {
+	Opened   []struct {
+		Path, Content string
+	} `json:"opened"`
+	Evals []struct{ ID string }
+	Facts struct {
 		Repositories []struct{ Repository string }
 	}
 }
@@ -225,11 +233,31 @@ func answer(file string, in io.Reader, out io.Writer) error {
 		for path, content := range files {
 			write = append(write, map[string]string{"path": path, "content": content})
 		}
-		said = map[string]any{"read": []string{}, "write": write, "delete": []string{}}
+		read := []string{}
+		for _, path := range r.Reads[x.Unit] {
+			if !slices.ContainsFunc(x.Opened, func(f struct{ Path, Content string }) bool { return f.Path == path }) {
+				read, write = r.Reads[x.Unit], []map[string]string{}
+			}
+		}
+		said = map[string]any{"read": read, "write": write, "delete": []string{}}
 	case "judge":
 		verdicts := []map[string]any{}
+		status, detail := "pass", "it holds"
+		seen := []string{}
+		for _, f := range x.Opened {
+			seen = append(seen, f.Path+": read")
+			if strings.Contains(f.Content, "BROKEN") {
+				status, detail = "fail", "a file says BROKEN"
+			}
+		}
+		if len(seen) == 0 {
+			seen = []string{"a file"}
+		}
 		for _, e := range x.Evals {
-			verdicts = append(verdicts, map[string]any{"id": e.ID, "status": "pass", "detail": "it holds", "evidence": []string{"a file"}})
+			if r.NoVerdicts {
+				break
+			}
+			verdicts = append(verdicts, map[string]any{"id": e.ID, "status": status, "detail": detail, "evidence": seen})
 		}
 		said = map[string]any{"read": []string{}, "verdicts": verdicts}
 	default:
