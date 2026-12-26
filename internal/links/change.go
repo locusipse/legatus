@@ -186,11 +186,11 @@ func (t Tools) drop(ctx context.Context, folder, text string) (drop, error) {
 	return d, t.ask(ctx, &d, "intake", folder, d.id)
 }
 
-// propose makes an open proposal of the edits in the graph of folder and
-// returns its ID. An error says why forma refused them.
-func (t Tools) propose(ctx context.Context, folder string, d drop, why string, edits []Edit) (string, error) {
+// propose makes an open proposal of the edits in the graph of folder, under
+// name, and returns its ID. An error says why forma refused them.
+func (t Tools) propose(ctx context.Context, folder string, d drop, name, why string, edits []Edit) (string, error) {
 	set, err := json.Marshal(map[string]any{
-		"graph": d.Graph, "name": "lgs-" + random(), "text": why, "undo": "cheap",
+		"graph": d.Graph, "name": name, "text": why, "undo": "cheap",
 		"edits": edits, "statements": []any{},
 	})
 	if err != nil {
@@ -217,13 +217,21 @@ func (t Tools) propose(ctx context.Context, folder string, d drop, why string, e
 }
 
 // apply proposes the edits, accepts them and commits the graph. forma commits
-// neither, so git does.
+// what it accepted (an older one does not), and git what is left.
 func (t Tools) apply(ctx context.Context, tx *transaction, d drop, why, message string, edits []Edit) error {
-	id, err := t.propose(ctx, tx.j.Project.Folder, d, why, edits)
+	// Written down first: forma's commit is known by it.
+	tx.j.Proposal = "lgs-" + random()
+	if err := tx.t.save(tx.j); err != nil {
+		return err
+	}
+	id, err := t.propose(ctx, tx.j.Project.Folder, d, tx.j.Proposal, why, edits)
 	if err != nil {
 		return err
 	}
 	if _, err := t.forma(ctx, nil, "record", tx.j.Project.Folder, id, "accepted"); err != nil {
+		return err
+	}
+	if err := tx.accepted(ctx); err != nil {
 		return err
 	}
 	if err := tx.commit(ctx, message); err != nil {

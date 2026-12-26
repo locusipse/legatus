@@ -39,7 +39,7 @@ Used by `lgs repair` and `lgs catch-up` ([internal/links](../internal/links)).
 | `forma query <folder> node <node>` | what a requiring node says of itself |
 | `forma query <folder> inbox`; `forma drop --name N <folder> -`; `forma intake <folder> <drop>`, with `graph` and each node's `manifest` and `text` | a change set, and reading manifests (on a copy) |
 | `forma propose --edits - --from <drop> --json <folder>` with `id`, `applies`, `why`; a `null` key takes it away | a change set |
-| `forma record <folder> <proposal> accepted` | applying it |
+| `forma record <folder> <proposal> accepted`, which may commit the accepted change and the proposal, under the subject `Accept: <proposal name>` | applying it; knowing that commit as the change's |
 | `forma link add [--pin] --project P <node> <project> <name>` and `forma link move --project P <node> <item>`, each committing what it writes | the links |
 | `forma link add` and `link move` record the last commit of the other project's folder, and `link list --json` gives it as `checked.commit` | holding the record to the commit that was shown |
 | A project folder is a git repository of its own, with its graph in `graph/` | the uses of git below |
@@ -51,9 +51,10 @@ Forma has no command for these, so `lgs` uses git in the project folder:
 |---|---|
 | Removing or re-pointing a link (`link remove`, `link replace`) | removes the entry by a change set |
 | The commit a project is at | `git rev-parse HEAD` in its folder |
-| A commit for an accepted change set | `git add` and `git commit` of `graph/` |
+| A commit for the drop of an accepted change set, and for the change set where Forma does not commit it | `git add` and `git commit` of `graph/` |
 | A change of several commands, whole or not at all | refuses a graph with uncommitted changes; on failure or a stop puts `graph/` and `HEAD` back; after a kill does it later, with `git stash` for what is not committed |
 | Which commit a killed `link add` or `link move` made | takes one that changes only `graph/` with the subject `Link <node> to <item> of <project>`, `Move a link record` or `Move <n> link records` |
+| Which commit a killed `record` made | takes one with the subject `Accept: ` and the name of the change's own proposal that changes only what the change covers |
 | Trying a change set, or showing manifests, without writing to the project | `git clone` to a temporary folder, and forma there |
 
 And these it does without:
