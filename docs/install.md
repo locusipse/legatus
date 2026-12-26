@@ -13,7 +13,7 @@
 | `versions/` | The current release and the one before it, so going back needs no download | yes |
 | `manifest.json` | What is installed: release, source, components, checksums | yes |
 | `run/` | Control sockets of running viewers | yes |
-| `work/` | Which run does which piece of work ([running work](running.md)) | yes |
+| `work/` | Which run does which piece of work, and under `work/builds/` the worktrees of builds that are under way or were cut off ([running work](running.md)) | yes |
 | `.lock` | Held by install, update and uninstall | yes |
 | `.switch.json` | What a switch may put in `bin/` and `share/`; there only while one runs, or after one was killed | yes |
 | `forma/`, `planar/`, `centurion/` | Each tool's home: data and settings | **no** |

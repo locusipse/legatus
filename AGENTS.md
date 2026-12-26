@@ -4,9 +4,9 @@ Guidance for agents working in legatus.
 
 ## What this repository is
 
-Legatus puts Forma, Planar and Centurion behind one command, `lgs`: it installs and updates them, and runs the workflows that need more than one of them.
+Legatus puts Forma, Planar and Centurion behind one command, `lgs`: it installs and updates them, and runs the workflows that need more than one of them and the delivery loop.
 
-It depends on the tools; none of them depends on it or names it. It holds only work that crosses tools: a workflow that touches one tool lives with that tool.
+It depends on the tools; none of them depends on it or names it. It holds work that crosses tools, and the delivery loop, of which `lgs build` is the first step, though a build reads only Forma. A workflow that touches one tool and is no part of that loop lives with that tool.
 
 ## Context routing
 
@@ -20,7 +20,7 @@ It depends on the tools; none of them depends on it or names it. It holds only w
 | Starting, following and answering work on Centurion | [docs/running.md](docs/running.md), [internal/run](internal/run) |
 | Link repair and catching up | [docs/running.md](docs/running.md#repairing-a-link), [internal/links](internal/links), [workflows/](workflows) |
 | Projects from a folder of repositories, `lgs .` | [docs/running.md](docs/running.md#projects-from-a-folder-of-repositories), [docs/contracts.md](docs/contracts.md#projects-from-a-folder-of-repositories), [internal/onboard](internal/onboard), [internal/cli/onboard.go](internal/cli/onboard.go) |
-| Handing a cluster over, `lgs handoff`, and its dry run | [docs/running.md](docs/running.md#handing-a-cluster-over-to-be-built), [docs/contracts.md](docs/contracts.md#handing-a-cluster-over), [internal/handoff](internal/handoff), [internal/standin](internal/standin), [internal/cli/handoff.go](internal/cli/handoff.go) |
+| Building a design, `lgs build`, its workflows and rehearsal | [docs/running.md](docs/running.md#building-a-design), [docs/contracts.md](docs/contracts.md#what-a-build-reads-and-writes), [internal/build](internal/build), [internal/cli/build.go](internal/cli/build.go), [workflows/build](workflows/build), [workflows/build-unit](workflows/build-unit), [internal/standin](internal/standin) |
 | Running a tool's command, git, and wording a project's text | [internal/tool](internal/tool) |
 | The workflow folders, and their tables in Centurion's `config.toml` | [docs/install.md](docs/install.md), [workflows/](workflows), [internal/folders](internal/folders) |
 | Planar Explorer in an install | [docs/contracts.md](docs/contracts.md#planar-explorer), [release/build-planar-explorer.sh](release/build-planar-explorer.sh), [internal/install/launcher.go](internal/install/launcher.go) |
@@ -40,7 +40,8 @@ Register every new top-level document in this table.
   (`~/.legatus`, `~/.centurion`, `~/.forma`, `~/.planar`) or a running
   service: set `HOME` to a temporary folder and use fake tools
   ([internal/faketools](internal/faketools), [internal/fakerelease](internal/fakerelease),
-  [internal/fakedaemon](internal/fakedaemon), [internal/fakehost](internal/fakehost)).
+  [internal/fakedaemon](internal/fakedaemon), [internal/fakehost](internal/fakehost),
+  [internal/fakeforma](internal/fakeforma)).
 - Code stops only what it can verify, and signals no process.
 - Releases are built and published only on the owner's go-ahead. No workflow
   runs on a push or a pull request.
@@ -57,7 +58,7 @@ With `LGS_E2E_CENTURION` and `LGS_E2E_CENTURIOND` naming a built
 Centurion's programs, `go test` also installs, starts and follows runs against
 them, in temporary homes. With `LGS_E2E_FORMA` and `LGS_E2E_PLANAR` too,
 `lgs repair` and `lgs catch-up` run on two linked projects, `lgs .` on a
-folder of repositories, and `lgs handoff` through to a built branch, with a
+folder of repositories, and `lgs build` through to a built branch, with a
 stand-in for the model. With the last two alone, `internal/onboard` runs its apply tests
 on them. With `LGS_E2E_PAGE` naming a checkout of Planar Explorer,
 `LGS_E2E_PLANAR` and a `LGS_E2E_FORMA` built with its viewer,
@@ -65,10 +66,10 @@ on them. With `LGS_E2E_PAGE` naming a checkout of Planar Explorer,
 that needs `node` and `npm`. With all four of the first, pass `-timeout 30m`: `internal/cli` takes longer
 than the default. Without them those tests are skipped.
 
-The evals beside the three model steps replay their recordings in the same
+The evals beside the model steps replay their recordings in the same
 tests. After a change to a turn, record them again with
 `LGS_RECORD=1 go test -run TestEvals ./internal/workflows`; the recordings are
-the stand-in's, not a model's.
+the stand-in's, not a model's: `internal/fakehost` answers the turns.
 
 ## Git
 

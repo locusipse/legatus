@@ -11,13 +11,13 @@ install it says how to install, and exits 1.
 
 | Section (`Tab`) | Shows | Keys on a line |
 |---|---|---|
-| Projects | Forma's projects, with their folder and repositories; that of the current directory first, marked `here` | `o` opens it in Forma; `p` runs `lgs repair`, `u` runs `lgs catch-up`, each after a `y` |
+| Projects | Forma's projects, with their folder and repositories; that of the current directory first, marked `here` | `o` opens it in Forma; `p` runs `lgs repair`, `u` runs `lgs catch-up`, `b` runs `lgs build`, each after a `y` |
 | Work | The unfinished runs of Legatus's and Forma's workflows, those that wait for you first | `o` runs `lgs follow <run>` |
 | Services | What `lgs ps` lists, a running Planar Explorer with its address | |
 | Install | The release and component versions the install recorded. No network is asked | |
 
 `m` opens Planar's map of projects (`planar map`). `Enter` moves to the detail
-of a line, `r` reads again, `?` lists the keys and `q` leaves. `lgs handoff`
+of a line, `r` reads again, `?` lists the keys and `q` leaves. `lgs build <node>`
 and `lgs .` need more than a key: a project's detail and an empty section name
 the command to type.
 
@@ -55,7 +55,7 @@ changes nothing:
 
 A repair, a catch-up and `lgs .` also commit. With no identity for git to
 commit with, they exit 1 before the run starts and before any model is paid
-for. `lgs handoff` is refused by Forma's plan in the same case.
+for. So does `lgs build`.
 
 ## What a step is given
 
@@ -63,7 +63,8 @@ Centurion gives each run an empty home, so a step reads nothing of yours by
 itself: no `~/.gitconfig`, SSH key, credential helper or login. The command you
 type reads what the steps need and puts it in the run's input:
 
-- `PATH`, `TMPDIR` and `LEGATUS_HOME`.
+- `PATH`, `TMPDIR` and `LEGATUS_HOME`. For `lgs build`, `PATH` and `TMPDIR`
+  are the daemon's, and it is given `GOCACHE`, `GOMODCACHE` and `RUSTUP_HOME`.
 - `FORMA_HOME` and `PLANAR_HOME`, as absolute paths: what you set, else the
   homes of the install, else `~/.forma` and `~/.planar`.
 - `LGS_GIT`: the author and committer that `git var` gives outside every
@@ -268,75 +269,109 @@ Among what is not read are `overrides` in `package.json`, Cargo's `[replace]`
 and a top-level `dependencies.name.path` key, and `build-system.requires` in
 `pyproject.toml`.
 
-## Handing a cluster over to be built
+## Building a design
 
 ```sh
-lgs handoff shelf                 # a node of the graph and all under it, by name or ID
-lgs handoff shelf shop            # in a project named, from anywhere
-lgs handoff shelf --max-cost 8    # the most the builds' model calls may cost in all
+lgs build                      # all of the project of the current directory
+lgs build search               # a node and what it requires, by name or ID
+lgs build search shop          # in a project named, from anywhere
+lgs build shop                 # all of the project shop
+lgs build --max-cost 8         # the most the model calls may cost, 0.05 to 50; 10 unless given
+lgs build --stop               # stop the project's build
 ```
 
-Forma builds; `lgs handoff` says whether the cluster is ready, plans the
-builds, tries them and asks you to begin.
+With one argument, it is a project when Forma knows a project by it, and else a
+node of the project of the current directory. To name a node that has a
+project's name, give both.
 
-1. `forma green` decides. A cluster that is not green starts nothing and writes
-   nothing: what is missing is listed in Forma's words, with the command that
-   shows more, and the command exits 1. Green is a mechanical check; gaps that
-   only a judgment finds are not checked. With nothing left to build it says so
-   and starts no run.
-2. A run plans: the units by wave and repository, the branch, and, where one
-   `forma build` cannot hold the cluster (60 units, or a gate too long to
-   show), several builds in order, each that of a node, each going on from the
-   one before it. The largest node that fits is taken first, such as a system,
-   and single units only for what no larger node covers. No model is called.
-3. The dry run: each build is run with Forma's own build as `forma workflows`
-   writes it, on Centurion, in a temporary home and database. `lgs` stands in
-   for the `forma` program and for the model host, and no command of an eval
-   runs. It shows that the build starts, reaches every wave and ends on this
-   plan; it does not show that a model will succeed, or that a commit or an eval
-   will pass. It costs nothing, is given 10 minutes a build, and removes its
-   folder, also when the run is stopped. A dry run that fails stops the handoff
-   and says which part failed. Planning and the dry run are run once more when
-   the daemon dies during them.
-4. One approval shows the cluster, the units, the branch, the dry run's result,
-   the estimate and the limit. A long list of units is cut, and says so. Reject,
-   with a reason or without, and nothing changes.
-5. Approved, `forma build <project> --node <node> --max-cost <limit>` runs in
-   your terminal for each build, and asks you once more, with the commands it
-   runs as you, before it writes anything. Green and the graph are asked again
-   before each. The next build starts only when every unit of the one before it
-   was built; turning Forma's approval down, leaving its screen, a stop or a
-   failed unit ends the handoff there. Outside a terminal the commands are
-   printed; run them in order. Nothing is merged or pushed.
+Only units that are stale or were never built are built. `forma green` must
+accept the node, or all of the design with no node: when it does not, `lgs`
+says what is open and starts nothing. An open question is decided in Forma's
+queue, which `forma` on the project shows; a missing or stale spec is written
+with `forma spec`. With nothing to build it says so and starts no run.
 
-`lgs handoff` again goes on with an approved plan that is not all built, without
-a second approval of `lgs`: it says what is built already and what may be spent
-again, and Forma asks as before. A graph that changed since, or a `--max-cost`
-above both the limit approved for the builds left and the `--max-cost` approved
-before, is planned and approved again; one between the two is not used, and
-`lgs` says so. Two at once on one cluster join one run, and `forma build` joins
-a build that is active. The approved plan is in `work/handoff/` of the Legatus home.
+Asking again while a build of the project is under way joins it: it keeps the
+node and the options it was started with, and says so when others are given. To
+start over, `lgs build --stop` first. Leaving the screen does not stop it, and
+`lgs follow <run>` shows a run again, also one that has ended.
 
-The estimate is one model turn of the builder for each unit and, where evals need
-a judge, one of the judge: the fewest a unit takes. Each is counted with the unit's
-spec, the names of the repository's files and up to 60 KB of the files where the
-unit goes, at the prices `lgs .` assumes. A builder is given files only when it
-asks for them, in another turn. Nothing is fetched for it: a file of
-a partial clone that is not on the machine is not counted. The limit is separate and is what is
-enforced: 10 USD for each build, or with `--max-cost` that much in all, shared by
-the estimates, at most 50 for a build. It is the limit of one run of each build,
-which `forma build` enforces. A build that ends early and is run again has its
-limit again, on top of what was spent: Forma has no command that says what was.
-When some of the builds are done, `--max-cost` is shared by those left. Planning
-a cluster of many units asks Forma once for each, several times over, and Forma
-writes its cache, `.forma/view.sqlite`, in the project folder.
+No run is started for a design or a repository with changes that are not
+committed, a repository git cannot commit in, a unit that cannot be built
+where it is, or a limit under 0.05 USD a unit. A repository that cannot be
+read, such as a shallow clone, stops the builds of its units and of those that
+require them, and no other.
 
-Forma's build needs what `forma build` needs: Forma's workflow folder listed in
-Centurion's `config.toml`; it prints the lines when it is not.
+### What happens
+
+1. One run plans, then rehearses: the same workflows against stand-ins, in a
+   temporary home and database, with no model and no eval's command. A
+   rehearsal that fails stops the run.
+2. One gate shows the units in order, the repositories and the new branch, the
+   commands the evals run, the rehearsal's result and the most the models may
+   cost. Until you approve, nothing is written in a repository and no model is
+   called.
+3. Units that do not require each other are built at the same time, four at
+   most. Each has a detached worktree under `work/builds/` of the Legatus home.
+4. The builder is a model with no tool. It is given the unit's spec, the names
+   of the repository's files and the files it asks for, and answers with files
+   to write; `lgs` writes them, in that worktree only, through no link and into
+   no `.git`. It is not given the code of the units the unit requires.
+5. The commands the evals name run on the result, each in a fresh worktree.
+   The other evals go to a judge, a separate model that reads and writes
+   nothing; a pass with no evidence is a fail.
+6. A unit with no failing eval is one commit, `Build: <unit>`. One that fails
+   goes back to the builder, three attempts in all. A unit that keeps failing
+   stops the units that require it, and no other; so does one whose step fails. A unit whose commit would
+   undo what another built is not committed, and when the branch has moved
+   since the commands ran, they run again first.
+7. The commands of the units built before run again on the branch, the results
+   are loaded into Forma (`forma results`), and the worktrees are removed.
+
+The branch is `forma/build-<n>`, from your `HEAD`, or from an earlier build
+branch that holds it. Your checkout and your branches are not touched, and
+nothing is merged, pushed or deleted. Merge a build branch; do not squash it: the
+commits are the record of what was built
+([format](contracts.md#what-a-build-reads-and-writes)).
+
+### What runs on your machine
+
+**The evals' commands run code a model wrote, as you, with your files and your
+network, and with no sandbox.** `make test` runs whatever Makefile and tests the
+builder wrote. Read the commands at the gate; none runs that it does not show.
+One with a character that is not printed is shown quoted.
+Their `HOME` is the run's own, empty at its start, and they get no variable
+whose name starts with `FORMA_`, `LEGATUS_`, `LGS_`, `CENTURION_`, `PLANAR_`,
+`ANTHROPIC_`, `CLAUDE_`, `OPENAI_`, `CODEX_` or `GIT_`, apart from
+`GIT_CONFIG_NOSYSTEM`. Each has five minutes. A command that outlives its run,
+as when the daemon is killed, is not ended.
+
+### Limits
+
+- A model turn costs at most 1 USD and takes at most ten minutes. A turn that
+  reports no cost counts as its whole limit. The estimate at the gate is one
+  turn of the builder and, where evals need one, one of the judge for each
+  unit; the limit is what is enforced. A build that stops at it keeps what it
+  committed, names the units it left, and `lgs build` again goes on with its own
+  limit.
+- A turn is given at most 40 KB of spec and 60 KB of files. A file over 40 KB
+  is not given and not written over.
+- The gate holds 16 KB. When it cannot show every command and unit, nothing is
+  asked: name a smaller node. With a node, when only the commands of units
+  outside it do not fit, those are not run again and are recorded as skipped.
+- A build of more than 60 units is still one run, one branch and one question.
+  Centurion gives a run at most 64 child runs, so units are then built several
+  to a child run: each wave of units that can be built at once has an equal part
+  of 60 child runs. With more than 60 waves, units are built one at a time.
+- The rehearsal has ten minutes.
+- A run ends a day after it started, time at the gate included.
+- A build that is stopped with nobody looking leaves its worktrees until the
+  next `lgs build` of the project records what it committed and removes them.
 
 ## Cost
 
-A model turn costs at most 1 US dollar and lasts at most 5 minutes. A broken
+This section is of `lgs repair`, `lgs catch-up` and `lgs .`; the limits of
+`lgs build` are [its own](#limits). A model turn costs at most 1 US dollar and
+lasts at most 5 minutes. A broken
 link takes at most 3 turns, and so does a catch-up's draft. The command prints
 the most the run can cost before the first call; `--max-cost USD` lowers it,
 and no turn starts past it. A failed turn that reports no cost counts as its

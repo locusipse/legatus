@@ -1,0 +1,241 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/locusipse/legatus/internal/build"
+	"github.com/locusipse/legatus/internal/fakedaemon"
+	"github.com/locusipse/legatus/internal/fakeforma"
+	"github.com/locusipse/legatus/internal/faketerm"
+)
+
+// A builds is the stand-ins of newLinked with a forma that answers from a
+// design: project app of one repository, desk, where search requires model.
+type builds struct {
+	*linked
+	d      *fakeforma.Design
+	design string
+	code   string
+}
+
+func newBuilds(t *testing.T) *builds {
+	t.Helper()
+	l := newLinked(t)
+	b := &builds{linked: l, design: l.root + "/design.json", code: l.root + "/shop"}
+	unit := func(name string, waits ...string) fakeforma.Unit {
+		return fakeforma.Unit{Name: name, ID: "ID-" + name, Key: "k1", Repository: "desk", Waits: append([]string{}, waits...),
+			Evals: []fakeforma.Eval{{ID: "ID-" + name + ":invariant:1", Method: build.ByCommand, Commands: [][]string{{"true"}}}}, Spec: "# " + name}
+	}
+	b.d = &fakeforma.Design{ID: "PRJ-app", Name: "app", Folder: l.root + "/app", Graph: "g1",
+		Repositories: []fakeforma.Repository{{Name: "desk", Path: b.code}},
+		Units:        []fakeforma.Unit{unit("model"), unit("search", "model")},
+		Nodes:        map[string][]string{"model": {"model"}},
+	}
+	b.d.Save(t, b.design)
+	if err := os.Remove(l.root + "/bin/forma"); err != nil {
+		t.Fatal(err)
+	}
+	fakeforma.Script(t, l.root+"/bin", b.design)
+	l.write("bin/centurion", `#!/bin/sh
+case "$1 $2" in
+"workflow list") echo '{"format":"centurion.workflows.v1","folders":[],"workflows":[{"name":"legatus/build","entry":"lgs-legatus","problems":[]},{"name":"legatus/build-unit","entry":"lgs-legatus","problems":[]}]}' ;;
+"workflow install"|"delivery start") ;;
+*) exit 2 ;;
+esac
+`, 0o755)
+	return b
+}
+
+// run runs lgs in a folder, outside a terminal.
+func (b *builds) run(dir string, args ...string) (int, string) {
+	cmd := b.command(args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	return exit(err), string(out)
+}
+
+// committed makes the commit a build of the unit would have made.
+func (b *builds) committed(unit, branch string) {
+	b.t.Helper()
+	for _, args := range [][]string{
+		{"checkout", "-q", "-b", branch},
+		{"commit", "-q", "--allow-empty", "-m", "Build: " + unit + "\n\nForma-Unit: ID-" + unit + "\nForma-Key: k1"},
+		{"checkout", "-q", "-"},
+	} {
+		if out, err := exec.Command("git", append([]string{"-C", b.code, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...).CombinedOutput(); err != nil {
+			b.t.Fatal(string(out))
+		}
+	}
+}
+
+func (b *builds) built(id string) (in struct {
+	Project string            `json:"project"`
+	Node    string            `json:"node"`
+	MaxUSD  float64           `json:"max_cost_usd"`
+	Env     map[string]string `json:"env"`
+}) {
+	b.t.Helper()
+	if err := json.Unmarshal([]byte(b.linked.d.Input(id)), &in); err != nil {
+		b.t.Fatal(err)
+	}
+	return in
+}
+
+func TestWhatStopsABuildEarly(t *testing.T) {
+	b := newBuilds(t)
+	for _, args := range [][]string{{"build", "--max-cost", "0.01"}, {"build", "--max-cost", "much"}, {"build", "--max-cost", "50.01"}} {
+		if code, out := b.run(b.code, args...); code != ExitUsage {
+			t.Error(args, code, out)
+		}
+	}
+	b.d.Open = []string{"app.which"}
+	b.d.Save(t, b.design)
+	code, out := b.run(b.code, "build", "app")
+	for _, want := range []string{"app.which", "nothing is built", "Forma's queue", "'forma'"} {
+		if code != ExitFailed || !strings.Contains(out, want) {
+			t.Error(code, "no", want, "in", out)
+		}
+	}
+	b.d.Open, b.d.Uncommitted = nil, true
+	b.d.Save(t, b.design)
+	if code, out := b.run(b.code, "build", "app"); code != ExitFailed || !strings.Contains(out, "not committed") {
+		t.Error(code, out)
+	}
+	b.d.Uncommitted = false
+	b.d.Save(t, b.design)
+	if code, out := b.run(b.code, "build", "nothing", "app"); code != ExitFailed || !strings.Contains(out, "no node nothing") {
+		t.Error(code, out)
+	}
+	b.committed("model", "forma/build-1")
+	if code, out := b.run(b.code, "build", "model", "app"); code != ExitOK || !strings.Contains(out, "there is nothing to build: 1 units are built and current") {
+		t.Error(code, out)
+	}
+	// What the plan would refuse is refused before a run: a limit too small, a
+	// repository with changes and one git cannot commit in.
+	b.d.Units = append(b.d.Units, fakeforma.Unit{Name: "loans", ID: "ID-loans", Key: "k1", Repository: "desk", Waits: []string{}})
+	b.d.Save(t, b.design)
+	if code, out := b.run(b.code, "build", "--max-cost", "0.05", "app"); code != ExitFailed || !strings.Contains(out, "--max-cost sets the limit") {
+		t.Error(code, out)
+	}
+	untracked := filepath.Join(b.code, "untracked")
+	if err := os.WriteFile(untracked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := b.run(b.code, "build", "app"); code != ExitFailed || !strings.Contains(out, "1 file with changes that are not committed") {
+		t.Error(code, out)
+	}
+	if err := os.Remove(untracked); err != nil {
+		t.Fatal(err)
+	}
+	nobody := b.command("build", "app")
+	nobody.Dir = b.code
+	// The identity of the tests' commits comes from the environment here.
+	nobody.Env = append(slices.DeleteFunc(nobody.Environ(), func(v string) bool {
+		return strings.HasPrefix(v, "GIT_AUTHOR_") || strings.HasPrefix(v, "GIT_COMMITTER_") || strings.HasPrefix(v, "GIT_CONFIG_GLOBAL=")
+	}), "GIT_CONFIG_GLOBAL="+os.DevNull)
+	if out, err := nobody.CombinedOutput(); exit(err) != ExitFailed || !strings.Contains(string(out), "git has no identity to commit with") {
+		t.Error(exit(err), string(out))
+	}
+	// A forma without units.
+	b.write("bin/forma", "#!/bin/sh\nexit 2\n", 0o755)
+	if code, out := b.run(b.code, "build", "app"); code != 4 {
+		t.Error(code, out)
+	}
+	if n := len(b.linked.d.Runs()); n != 0 {
+		t.Error(n, "runs")
+	}
+}
+
+// One argument is a project when forma knows one by it, else a node of the
+// project of the current directory. Asking again joins the run.
+func TestABuildIsStartedOnceAndJoined(t *testing.T) {
+	b := newBuilds(t)
+	b.linked.d.Script(func(id string) {}, nil)
+	term := faketerm.Start(t, b.command("build", "model", "app"))
+	term.Wait("at most 10.00 USD")
+	term.Send("q")
+	term.Exit()
+	if n := len(b.linked.d.Runs()); n != 1 {
+		t.Fatal(n, "runs", term.Text())
+	}
+	in := b.built("run-1")
+	if in.Project != "PRJ-app" || in.Node != "model" || in.MaxUSD != 10 || in.Env["LEGATUS_HOME"] != b.root+"/l" || !strings.Contains(in.Env["LGS_GIT"], "t@example.invalid") {
+		t.Fatalf("%+v", in)
+	}
+	for _, name := range []string{"HOME", "PATH", "TMPDIR"} {
+		if _, ok := in.Env[name]; ok {
+			t.Error("a step is given", name)
+		}
+	}
+	// Leaving the screen did not stop it: asking again, with another limit,
+	// joins it and says its limit.
+	term = faketerm.Start(t, b.command("build", "app", "--max-cost", "3"))
+	term.Wait("at most 10.00 USD")
+	term.Wait("keeps the node and the options it was started with")
+	b.linked.d.End("run-1", "completed", `{"summary":"Built."}`)
+	finished(t, term, "Built.")
+	if n := len(b.linked.d.Runs()); n != 1 {
+		t.Fatal(n, "runs")
+	}
+}
+
+func TestOneArgumentNamesANodeOrAProject(t *testing.T) {
+	for arg, node := range map[string]string{"model": "model", "app": ""} {
+		b := newBuilds(t)
+		b.linked.d.Script(func(id string) { b.linked.d.End(id, "completed", `{"summary":"Nothing was changed."}`) }, nil)
+		b.write("links.json", `{"project":"PRJ-app","links":[]}`, 0o644)
+		if code, out := b.run(b.code, "build", arg); code != ExitOK {
+			t.Fatal(arg, code, out)
+		}
+		if in := b.built("run-1"); in.Project != "PRJ-app" || in.Node != node {
+			t.Errorf("%s: %+v", arg, in)
+		}
+	}
+}
+
+// What a build that ended early left is recorded and removed.
+func TestStoppingTidiesWhatABuildLeft(t *testing.T) {
+	b := newBuilds(t)
+	step := b.command("step", "build-prepare")
+	base, err := exec.Command("git", "-C", b.code, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(b.root, "l"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	step.Stdin = strings.NewReader(`{"project":"PRJ-app","unit":"model","graph":"g1","branch":"forma/build-1","base":"` + strings.TrimSpace(string(base)) + `"}`)
+	if out, err := step.CombinedOutput(); err != nil || !strings.Contains(string(out), `"worktree"`) {
+		t.Fatal(err, string(out))
+	}
+	code, out := b.run(b.code, "build", "--stop", "app")
+	if code != ExitOK || !strings.Contains(out, "no build of app is under way") {
+		t.Fatal(code, out)
+	}
+	left, err := exec.Command("git", "-C", b.code, "worktree", "list").Output()
+	if err != nil || strings.Count(string(left), "\n") != 1 {
+		t.Fatal(string(left), err)
+	}
+}
+
+func TestABuildOnATerminal(t *testing.T) {
+	b := newBuilds(t)
+	d := b.linked.d
+	d.Script(func(id string) {
+		d.Open(id, fakedaemon.Gate{ID: "g1", Kind: "approval", Prompt: "Build 2 units of app. Approve to start."})
+	}, func(run string, _ fakedaemon.Answer) {
+		d.End(run, "completed", `{"summary":"2 units built on forma/build-1. Nothing is merged or pushed."}`)
+	})
+	term := faketerm.Start(t, b.command("build", "app"))
+	term.Wait("Approve to start")
+	decide(term, true, "")
+	finished(t, term, "Nothing is merged or pushed.")
+}

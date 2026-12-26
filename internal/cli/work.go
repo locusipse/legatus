@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/locusipse/legatus/internal/build"
 	"github.com/locusipse/legatus/internal/run"
 )
 
@@ -15,9 +16,9 @@ var views = map[string]run.View{
 		"read": "reading the repositories", "propose-": "a model is grouping them into projects",
 		"check-": "checking the proposal", "select-": "reading your choice", "apply": "making the projects",
 	}))},
-	handoffWork: {Step: stepWords(map[string]string{
-		"plan": "asking forma what a build would do", "dry-": "running the build against stand-ins",
-		"approve": "keeping what you approved",
+	build.Workflow: {Step: stepWords(map[string]string{
+		"plan": "reading the design and the repositories", "rehearse": "rehearsing the build against stand-ins",
+		"stage-": "building and checking units", "record": "recording the results", "clean": "removing the worktrees",
 	})},
 	repairWork: {Step: stepWords(map[string]string{
 		"read": "reading the projects", "propose-": "a model is proposing what replaces it",

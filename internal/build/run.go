@@ -1,0 +1,200 @@
+package build
+
+// Step is what the workflows call.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+
+	"github.com/locusipse/legatus/internal/tool"
+)
+
+// maxStepInput is what centurion.check@1 gives a command on stdin.
+const maxStepInput = 1 << 20
+
+// stepInput is what a step is given on its standard input.
+type stepInput struct {
+	Project string  `json:"project"`
+	Node    string  `json:"node"`
+	MaxUSD  float64 `json:"max_cost_usd"`
+	Unit    string  `json:"unit"`
+	Graph   string  `json:"graph"`
+	Branch  string  `json:"branch"`
+	Base    string  `json:"base"`  // the commit the work starts from
+	Tree    string  `json:"tree"`  // the tree that build-take gave
+	Fresh   bool    `json:"fresh"` // of prepare: drop what was written
+	Judge   bool    `json:"judge"` // of look: what the judge is given, not the builder
+	// Of rehearse: the plan to rehearse.
+	Plan string `json:"plan"` // the answer of build-plan, as it was
+	// Of look.
+	Open     []string `json:"open"`
+	Failures string   `json:"failures"`
+	// Of write.
+	Write  []Write  `json:"write"`
+	Delete []string `json:"delete"`
+	// Of record: what failed or was skipped, and the units whose commands run
+	// again, all when nil.
+	Results []Outcome `json:"results"`
+	Only    []string  `json:"only"`
+	// Of settle and commit.
+	outcomes
+}
+
+var (
+	buildBranch = regexp.MustCompile("^" + BranchPrefix + "[1-9][0-9]*$")
+	objectName  = regexp.MustCompile("^([0-9a-f]{40}|[0-9a-f]{64})$")
+)
+
+// plainName reports whether a name of forma's can be a file's.
+func plainName(name string) bool {
+	return name != "" && tool.Plain(name) && filepath.IsLocal(name) && !strings.ContainsAny(name, `/\`)
+}
+
+// signals is ctx, which ends when this process is asked to stop.
+func signals(ctx context.Context) (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+}
+
+// Step runs one step of a run: it reads a JSON object from in and writes one
+// to out. The workflows legatus/build and legatus/build-unit are the callers.
+func (t Tools) Step(ctx context.Context, name string, in io.Reader, out io.Writer) error {
+	data, err := io.ReadAll(io.LimitReader(in, maxStepInput))
+	if err != nil {
+		return err
+	}
+	x := &step{t: t, ctx: ctx}
+	if err := json.Unmarshal(data, &x.in); err != nil {
+		return err
+	}
+	answer, err := x.run(name)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(answer)
+}
+
+// needs is what each step must be given, beside the project.
+var needs = map[string][]string{
+	"build-plan":    nil,
+	"build-unit":    {"unit", "graph"},
+	"build-prepare": {"unit", "graph", "branch", "base"},
+	"build-look":    {"unit", "graph", "branch"},
+	"build-write":   {"unit", "graph", "branch"},
+	"build-take":    {"unit", "graph", "branch"},
+	"build-check":   {"unit", "graph", "branch", "base", "tree"},
+	"build-settle":  {"unit", "graph"},
+	"build-commit":  {"unit", "graph", "branch", "base", "tree"},
+	"build-record":  {"graph", "branch"},
+	"build-clean":   {"branch"},
+}
+
+func (x *step) given(name string) error {
+	if name == "build-rehearse" {
+		return nil
+	}
+	wants, known := needs[name]
+	if !known {
+		return fmt.Errorf("there is no step %q", name)
+	}
+	values := map[string]string{"project": x.in.Project, "unit": x.in.Unit, "graph": x.in.Graph,
+		"branch": x.in.Branch, "base": x.in.Base, "tree": x.in.Tree}
+	for _, value := range append([]string{"project"}, wants...) {
+		if values[value] == "" {
+			return fmt.Errorf("the step %s was given no %s", name, value)
+		}
+	}
+	return nil
+}
+
+func (x *step) run(name string) (any, error) {
+	if err := x.given(name); err != nil {
+		return nil, err
+	}
+	answer, err := x.dispatch(name)
+	if errors.Is(err, errChanged) {
+		return stepRefusal{"graph-changed", err.Error()}, nil
+	}
+	return answer, err
+}
+
+func (x *step) dispatch(name string) (any, error) {
+	switch {
+	case x.in.Branch != "" && !buildBranch.MatchString(x.in.Branch):
+		return nil, fmt.Errorf("a build's branch is %s<number>, not %q", BranchPrefix, x.in.Branch)
+	case x.in.Base != "" && !objectName.MatchString(x.in.Base), x.in.Tree != "" && !objectName.MatchString(x.in.Tree):
+		return nil, errors.New("base and tree are full object names")
+	}
+	switch name {
+	case "build-plan":
+		return x.plan()
+	case "build-rehearse":
+		return x.t.rehearse(x.ctx, x.in), nil
+	case "build-clean":
+		// Also for a design that is refused by now.
+		if !plainName(x.in.Project) {
+			return nil, fmt.Errorf("%q is no project's ID", x.in.Project)
+		}
+		x.u.Project.ID = x.in.Project
+		return x.clean()
+	}
+	spec := ""
+	if name == "build-look" {
+		spec = x.in.Unit
+	}
+	refused, err := x.load("", spec)
+	switch {
+	case err != nil:
+		return nil, err
+	case refused != nil:
+		return refused, nil
+	case x.in.Graph != x.u.Graph:
+		return stepRefusal{"graph-changed", "the design changed since the build was planned"}, nil
+	case name == "build-record":
+		return x.record()
+	}
+	u := x.find(x.in.Unit)
+	if u.ID == "" {
+		return nil, fmt.Errorf("the design has no unit %q", x.in.Unit)
+	}
+	switch name {
+	case "build-unit", "build-look", "build-check", "build-settle", "build-commit":
+		// Which accept lines can be run depends on what is built by now.
+		if u.Evals, err = x.evals(u); err != nil {
+			return nil, err
+		}
+	}
+	switch name {
+	case "build-unit":
+		return map[string]any{"unit": u.Unit, "evals": u.Evals}, nil
+	case "build-settle":
+		return x.settle(u)
+	}
+	repo, no := x.repo(u.Repository)
+	if no != nil {
+		return no, nil
+	}
+	switch name {
+	case "build-prepare":
+		return x.prepare(u, repo)
+	case "build-look":
+		return x.look(u, repo)
+	case "build-write":
+		return x.write(u, repo)
+	case "build-take":
+		return x.take(u, repo)
+	case "build-check":
+		return x.check(u, repo)
+	case "build-commit":
+		return x.commit(u, repo)
+	}
+	return nil, fmt.Errorf("there is no step %q", name)
+}

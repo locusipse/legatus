@@ -1,6 +1,7 @@
 package workflows_test
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,8 @@ func TestMain(m *testing.M) {
 
 // replies are what the stand-in answers the evals' turns with.
 var replies = fakehost.Replies{
+	// The builder of the model reads before it writes.
+	Reads: map[string][]string{"model": {"README.md"}},
 	Repair: map[string][]fakehost.Repair{
 		"create_order": {{Items: []string{"place_order"}, Why: "It creates an order from a cart."}},
 		"send_fax":     {{Why: "Nothing sends a fax."}},
@@ -50,7 +53,7 @@ func TestEvals(t *testing.T) {
 	if centurion == "" {
 		t.Skip("set LGS_E2E_CENTURION to a built Centurion")
 	}
-	for _, name := range []string{"repair-propose", "catch-up-draft", "onboard-propose"} {
+	for _, name := range []string{"repair-propose", "catch-up-draft", "onboard-propose", "build-unit"} {
 		t.Run(name, func(t *testing.T) {
 			tmp := t.TempDir()
 			args := []string{"--daemon", "never", "--database", filepath.Join(tmp, "unused.db"), "eval", "--out", filepath.Join(tmp, "out")}
@@ -62,15 +65,76 @@ func TestEvals(t *testing.T) {
 	}
 }
 
-func evaluate(t *testing.T, centurion, home, host string, args []string) {
-	t.Helper()
+// command is centurion in a home of its own, with host as the model's.
+func command(centurion, home, host string, args []string) *exec.Cmd {
 	cmd := exec.Command(centurion, args...)
 	cmd.Dir = root
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + home, "TMPDIR=" + home, "CENTURION_HOME=" + filepath.Join(home, "centurion"),
 		"CENTURION_CLAUDE=" + host, "CENTURION_CODEX=" + host}
-	out, err := cmd.CombinedOutput()
+	return cmd
+}
+
+func evaluate(t *testing.T, centurion, home, host string, args []string) {
+	t.Helper()
+	out, err := command(centurion, home, host, args).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Each check of the turn's eval fails a reply that has its fault.
+func TestTheChecksOfABuildsTurnsFailAFaultyReply(t *testing.T) {
+	centurion := os.Getenv("LGS_E2E_CENTURION")
+	if centurion == "" {
+		t.Skip("set LGS_E2E_CENTURION to a built Centurion")
+	}
+	faulty := fakehost.Replies{
+		// A file there is not, and a file outside the repository.
+		Reads: map[string][]string{"model": {"nothing.txt"}},
+		Build: map[string]map[string]string{"search": {"../search.txt": "x\n"}},
+		// The judge's replies have no eval to speak of.
+		NoVerdicts: true,
+	}
+	tmp := t.TempDir()
+	out := filepath.Join(tmp, "out")
+	cmd := command(centurion, tmp, fakehost.Script(t, tmp, faulty), []string{"--daemon", "never", "--database", filepath.Join(tmp, "unused.db"),
+		"eval", "--out", out, "--live", "--max-usd", "6", "./build-unit"})
+	said, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("faulty replies passed:\n%s", said)
+	}
+	data, err := os.ReadFile(filepath.Join(out, "report.json"))
+	if err != nil {
+		t.Fatal(err, string(said))
+	}
+	var report struct {
+		Evals []struct {
+			Cases []struct {
+				Name   string `json:"name"`
+				Scores []struct {
+					Name string `json:"name"`
+					Met  bool   `json:"met"`
+				} `json:"scores"`
+			} `json:"cases"`
+		} `json:"evals"`
+	}
+	if err := json.Unmarshal(data, &report); err != nil {
+		t.Fatal(err)
+	}
+	missed := map[string]bool{}
+	for _, e := range report.Evals {
+		for _, c := range e.Cases {
+			for _, s := range c.Scores {
+				if !s.Met {
+					missed[c.Name+" "+s.Name] = true
+				}
+			}
+		}
+	}
+	for _, want := range []string{"build-reads reads_what_is_there", "build-repairs writes_inside", "judge-passes a_verdict_for_each_eval"} {
+		if !missed[want] {
+			t.Error("not missed:", want, missed, string(said))
+		}
 	}
 }

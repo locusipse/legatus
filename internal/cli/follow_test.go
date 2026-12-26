@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/locusipse/legatus/internal/fakedaemon"
+	"github.com/locusipse/legatus/internal/fakeforma"
 	"github.com/locusipse/legatus/internal/fakehost"
 	"github.com/locusipse/legatus/internal/faketerm"
 )
@@ -25,6 +26,9 @@ const commandEnv = "LGS_TEST_COMMAND"
 func TestMain(m *testing.M) {
 	if os.Getenv(fakehost.Env) != "" {
 		os.Exit(fakehost.Main())
+	}
+	if os.Getenv(fakeforma.Env) != "" {
+		os.Exit(fakeforma.Main())
 	}
 	if os.Getenv(commandEnv) != "" {
 		os.Exit(Run(context.Background(), os.Args[1:], os.Stdout, os.Stderr, "test"))

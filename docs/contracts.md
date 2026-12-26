@@ -4,8 +4,8 @@ What the code relies on. No tool's code names Legatus; a change to any of
 these in a tool needs the matching change here. Status (2026-12-24): taken from
 the tools' sources. The workflow folders, starting, following, link repair and
 catching up have been tried against builds of Forma, Planar and Centurion, with
-a stand-in for the model, and so has making projects from a folder;
-nothing else has been tried against a real tool.
+a stand-in for the model, and so have making projects from a folder and
+building a design; nothing else has been tried against a real tool.
 
 ## Release archives
 
@@ -98,32 +98,40 @@ The repositories themselves are only read, with git, at `HEAD`: `config --get`,
 `rev-parse`, `log`, `ls-tree` and `cat-file`, with no hook, filter or
 `fsmonitor` and with `GIT_NO_LAZY_FETCH`.
 
-### Handing a cluster over
+### What a build reads and writes
 
-Used by `lgs handoff` ([internal/handoff](../internal/handoff)).
+Used by `lgs build` ([internal/build](../internal/build)). `lgs` reads no file
+of Forma's and imports none of its code.
+
+What a build reads was built and tested against Forma
+`70356d1ea3fe27830c6c041bf23102c5830d66db`; an older Forma has no `forma units`.
 
 | Relied on | Used for |
 |---|---|
-| `forma green --json <folder> <node>`: `green`, `graph`, `node` (`id`, `name`, `kind`) and `missing` (`errors`, `gaps`, `records`, `specs`); exit 1 with the answer when not green; `-h` succeeds | whether anything may start; asked again before each build |
-| `forma build-step plan <project> --node <node>` writes nothing and answers `graph`, `branch`, `repositories` (`name`, `path`, `base`, `from`, `left`), `waves` of units (`unit`, `id`, `repository`, `path`, `waits`, `evals[].method`) and `built`, or `refused` and `why`; `too-large` when the gate cannot show the node, `node` when it has nothing to build | the plan, its builds, and what a build left unbuilt |
-| `forma build-step unit <project> --unit U --graph H`: `spec` | the estimate |
-| `forma query <folder> node <node>`: `children`. It writes forma's cache, `.forma/view.sqlite`, in the project folder | cutting a cluster one build cannot hold, by the nodes that group its units. Asked before the approval, and only for such a cluster |
-| `forma build <project> --node N --max-cost USD` asks for its own approval, keeps the limit (0.05 to 50), joins an active build, builds only what is not built, goes on from an unmerged build branch, takes at most 60 units, and exits 0 when done or left | the builds |
-| `forma workflows --json` writes the workflow folder into `FORMA_HOME` and answers `path` and `workflows[].name`, `forma/build` and `forma/build-*` among them; the bundle `build` grants `process.exec` the `forma` program alone, and its files name that program as one quoted string | the dry run |
-| The build runs `forma build-step` steps only, with the answers of [internal/standin](../internal/standin) accepted, and its turns are `claude` turns of the builder or the judge | the dry run |
-| `centurion --daemon never --database D delivery start <name> --input J --key K --local --wait --json` runs in its own process up to a gate or the end, with a budget for a build; `gate approve <run> --local`; `workflow install` | the dry run |
-| `git ls-tree -r -l` in a repository at the plan's `base`, with nothing fetched | the sizes of files, for the estimate; a file of a partial clone that is not on the machine is not counted |
+| `forma units [--node N] [--at NAME=COMMIT]... [--spec UNIT]... <project>` writes nothing and prints one JSON object, `"forma":"units"`, `"version":1`: `project`, `graph`, `committed`, `repositories` (`name`, `path`, `head`, `base`, `from`, `left`, `last`, and `problem` on one that cannot be built from), `units` in the order of the plan (`unit`, `id`, `key`, `repository`, `path`, `language`, `waits`, `covers`, `evals` and `shared` with `method` and `commands`, `spec` for each unit asked, `built` with `state` `built`, `changed`, `undone`, `never`, or `unknown` for a unit in a repository that cannot be read or is not there), `selected`, `unowned`, `results`; or `refused` and `why` with exit 1, as for an `--at` commit that cannot be read | everything about the design, and what is built at a commit |
+| `forma green --json <folder> [node]`: `green`, `graph`, `missing` (`errors`, `gaps`, `records`, `specs`); exit 1 with the answer when not green | whether anything may start |
+| `forma results <folder> <file>` | loading what was found; the builder writes the whole file, with what it keeps of the loaded one, as runner `lgs build` |
+| `-h` of the three succeeds | refusing an older Forma |
 
-What Forma lacks, and what `lgs` does:
+The record of what is built is the commits of the branches `forma/build-<n>`,
+numbered over all of a project's repositories. One commit is one unit, also
+when it changes no file, and its message is, byte for byte, what `forma units`
+reads back:
 
-| Missing in Forma | What `lgs` does |
-|---|---|
-| A dry run of a build (`forma build --dry-run`) | rewrites the program path in a copy of the folder, and stands in for the steps and the model. A new step of a build makes the dry run fail until `lgs` knows it |
-| The builds a cluster needs when one cannot hold it | cuts it by the nodes under it and the units' `waits`, and asks `build-step plan` for each; the 60-unit limit is written into `lgs` |
-| A list of the green clusters | says how to name a node |
-| What a build would cost | its own estimate |
-| Whether a build that exited 0 built everything | asks `build-step plan` again |
-| What the builds of a plan have spent | holds the limit for each run of a build, says so at the approval and when it goes on, and asks for a new approval for a higher one |
+```
+Build: <unit>
+
+Forma-Unit: <unit ID>
+Forma-Key: <key>
+Forma-Tree: <tree the commit was made of>
+Forma-Eval: <eval ID> <pass|skip>      (one line each)
+Forma-Judged: "<Go-quoted file name>"  (one line each, sorted, no doubles)
+```
+
+[testdata/contract/](../testdata/contract) holds one message, one answer of
+`forma units` and two of `forma green` (green and not); Forma's repository holds
+the same four files, and each side has a test that fails when its own side
+changes.
 
 ## Planar
 
@@ -197,12 +205,14 @@ on the daemon's socket `<database>.sock`, with the scope `local`
 | `centurion.run.get` (`centurion.run.v1`) and `run.follow` of each run in it, with sequences without gaps | following |
 | `result.result` is what the workflow finished with; a failure's `error.message` says why | the run screen |
 | `centurion.gate.answer`; a repeated `request_key` is replayed; `already_answered` and `run_ended` | answering |
-| `run.cancel` with `run_id` and `request_key` | `lgs follow --stop` |
+| `run.cancel` with `run_id` and `request_key` | `lgs follow --stop`, `lgs build --stop` |
 | `centurion gate approve`, `reject` and `answer` take an interaction ID | the commands printed outside a terminal |
-| `centurion.check@1` over a `process.exec` grant: a granted program's bare name, `stdin`, `env` names listed in `env.allow`, and `passed`, `stdout`, `stderr` | the steps of a repair, catch-up, onboarding or handoff: `lgs step <name>` |
+| `centurion.check@1` over a `process.exec` grant: a granted program's bare name, `stdin`, `env` names listed in `env.allow`, and `passed`, `stdout`, `stderr` | the steps of a repair, catch-up, onboarding or build: `lgs step <name>` |
 | `process.exec` gives each root run an empty `HOME` of its own, sets `GIT_CONFIG_NOSYSTEM=1` and refuses a grant that names either | what the steps are [given](running.md#what-a-step-is-given) |
 | `centurion.turn@1` over `turn.call` with `response_schema` and `max_budget_usd`; `workflow.children` with narrowed `grants`; `wf.gate`, whose answer has the reason | the model turns and approvals |
-| `centurion eval` replays `testdata/<entry>_eval/recordings.jsonl` beside a bundle; a function of an eval's `checks` returns true or false | the evals of the three model steps |
+| A run starts at most 64 child runs | putting a large build's units in fewer of them |
+| `centurion --daemon never --database D delivery start <name> --input J --key K --local --wait --json` runs in its own process up to a gate or the end; `gate approve <run> --local`; `workflow install` | a build's rehearsal |
+| `centurion eval` replays `testdata/<entry>_eval/recordings.jsonl` beside a bundle; a function of an eval's `checks` returns true or false | the evals of the model steps |
 | An agent host is the program `CENTURION_CLAUDE` or `CENTURION_CODEX` names, else `claude` or `codex` on the daemon's `PATH` | checking before a start |
 
 `lgs` checks for an agent host with its own environment. A daemon that was

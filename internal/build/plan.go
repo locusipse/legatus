@@ -1,0 +1,496 @@
+package build
+
+// What a build would do: the units in their order, the repositories and the
+// branch, the commands that will run, what it is estimated to cost, and how
+// the run takes the units. Planning writes nothing.
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/locusipse/legatus/internal/price"
+	"github.com/locusipse/legatus/internal/tool"
+)
+
+// The limit on what the models of one build may cost, in USD.
+const (
+	DefaultUSD = 10.0
+	MostUSD    = 50.0
+	LeastUSD   = 0.05
+)
+
+const (
+	// The most of the gate's summary: Centurion cuts a gate's text off at 16 KB,
+	// and the rehearsal and the cost follow the summary.
+	maxPlanSummary = 14000
+	// maxNamed is how many accept lines that are not run the gate names, of
+	// each reason.
+	maxNamed = 5
+)
+
+// A run owns at most 64 child runs, so a design of more units than
+// childLimit is built several units to a child run. groupLimit is for a test of
+// that with a small design, set when the program is built.
+var (
+	groupLimit string
+	childLimit = func() int {
+		if n, err := strconv.Atoi(groupLimit); err == nil && n > 0 && n < mostChildren {
+			return n
+		}
+		return mostChildren
+	}()
+)
+
+const mostChildren = 60
+
+type planRepository struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	Base string `json:"base"`           // the commit the branch starts from
+	From string `json:"from,omitempty"` // the build branch that commit is of
+	Left string `json:"left,omitempty"` // a build branch that is not merged and not gone on from
+}
+
+// planUnit is a unit as the run is told it.
+type planUnit struct {
+	Unit       string   `json:"unit"`
+	Repository string   `json:"repository"`
+	Base       string   `json:"base"`
+	Waits      []string `json:"waits"` // of the units this build builds
+	Evals      []string `json:"evals"`
+}
+
+// Planned is what build-plan answers.
+type Planned struct {
+	Refused string `json:"refused,omitempty"`
+	Why     string `json:"why,omitempty"`
+	Nothing bool   `json:"nothing,omitempty"`
+	// Summary and Cost are the gate's text, before and after what the rehearsal
+	// says.
+	Summary      string           `json:"summary,omitempty"`
+	Cost         string           `json:"cost,omitempty"`
+	Graph        string           `json:"graph,omitempty"`
+	Branch       string           `json:"branch,omitempty"`
+	Repositories []planRepository `json:"repositories,omitempty"`
+	// Stages are built one after another, and the batches of a stage at the
+	// same time. A batch is one child run, which builds its units in order.
+	Stages [][][]planUnit `json:"stages,omitempty"`
+	// The units whose commands the question lists: the only ones whose commands
+	// the build runs again at the end.
+	Only []string `json:"only,omitempty"`
+}
+
+func refusal(kind, why string) (any, error) { return Planned{Refused: kind, Why: why}, nil }
+
+// plan says what a build would do.
+func (x *step) plan() (any, error) {
+	refused, err := x.load(x.in.Node, "")
+	switch {
+	case err != nil:
+		return nil, err
+	case refused != nil:
+		return refusal(refused.Refused, refused.Why)
+	}
+	g, err := x.t.Green(x.ctx, x.u.Project.Folder, x.in.Node)
+	switch {
+	case err != nil:
+		return nil, err
+	case !g.Green:
+		return refusal("green", g.NotGreen(x.in.Node, x.u.Project.Name))
+	case g.Graph != x.u.Graph:
+		return refusal("graph-changed", "the design changed while it was read: run lgs build again")
+	case !x.u.Committed:
+		return refusal("uncommitted", "the design has changes that are not committed: commit or restore them in "+x.u.Project.Folder+", then run lgs build again")
+	}
+
+	// Only the units to build and those they wait on can refuse the build.
+	kind, why, in, err := x.u.Ready(x.ctx, x.in.MaxUSD)
+	switch {
+	case err != nil:
+		return nil, err
+	case kind != "":
+		return refusal(kind, why)
+	}
+	var todo, again []*Unit
+	var done []string
+	reasons := map[string]string{}
+	for _, u := range x.all {
+		selected := slices.Contains(x.u.Selected, u.Unit)
+		if u.Built.holds() {
+			// What was built before, anywhere in the project, is checked again at
+			// the end.
+			if _, no := x.repo(u.Repository); no == nil {
+				again = append(again, u)
+			}
+			if selected {
+				done = append(done, u.Unit)
+			}
+			continue
+		}
+		if !selected {
+			continue
+		}
+		switch u.Built.State {
+		case stateUndone:
+			reasons[u.Unit] = "its code was removed or reverted"
+		case stateChanged:
+			reasons[u.Unit] = "changed"
+		default:
+			reasons[u.Unit] = "never built"
+		}
+		todo = append(todo, u)
+	}
+
+	// A number no repository has: the branch of this name is this build's alone.
+	last := 0
+	for _, r := range x.u.Repositories {
+		last = max(last, r.Last)
+	}
+	var repositories []planRepository
+	for _, r := range in {
+		repositories = append(repositories, planRepository{r.Name, r.Path, r.Base, r.From, r.Left})
+	}
+	branch := BranchPrefix + strconv.Itoa(last+1)
+
+	if len(todo) == 0 {
+		return Planned{Nothing: true, Summary: nothingToBuild(len(done))}, nil
+	}
+	Order(todo)
+	waves := Waves(todo)
+	summary := x.summary(waves, again, 0, reasons, repositories, branch, done)
+	if len(summary) > maxPlanSummary && x.in.Node != "" {
+		// A part is shorter only when the rest is not run again.
+		part := slices.DeleteFunc(slices.Clone(again), func(u *Unit) bool { return !slices.Contains(x.u.Selected, u.Unit) })
+		summary = x.summary(waves, part, len(again)-len(part), reasons, repositories, branch, done)
+		again = part
+	}
+	if len(summary) > maxPlanSummary {
+		return refusal("too-large", "the question cannot show every command and unit of this build: name a smaller node, as in 'lgs build <node>'")
+	}
+	var only []string
+	for _, u := range slices.Concat(todo, again) {
+		only = append(only, u.Unit)
+	}
+	estimate, err := x.estimate(todo)
+	if err != nil {
+		return nil, err
+	}
+	limit := x.in.MaxUSD
+	cost := fmt.Sprintf("The models are estimated to cost %.2f USD, and may cost at most %.2f USD in all: a unit is tried 3 times at most, and one turn costs at most 1 USD. %s",
+		estimate, limit, howEstimated)
+	if estimate > limit {
+		cost += " The estimate is over the limit, so the build would stop before its end: --max-cost sets the limit."
+	}
+	return Planned{
+		Summary: summary, Cost: cost + "\n\nApprove to start.", Graph: x.u.Graph, Branch: branch,
+		Repositories: repositories, Stages: x.stages(waves), Only: only,
+	}, nil
+}
+
+// base is the commit a build of a repository starts from.
+func (x *step) base(name string) string {
+	for _, r := range x.u.Repositories {
+		if r.Name == name {
+			return r.Base
+		}
+	}
+	return ""
+}
+
+// stages puts the units of the waves in child runs: one for each unit. When
+// there are more units than a run has child runs, each wave has an equal part
+// of those, and its units are shared among them; when there are more waves than
+// child runs, the units are built one after another.
+func (x *step) stages(waves [][]*Unit) [][][]planUnit {
+	all := slices.Concat(waves...)
+	of := func(u *Unit) planUnit {
+		p := planUnit{Unit: u.Unit, Repository: u.Repository, Base: x.base(u.Repository), Waits: []string{}, Evals: []string{}}
+		for _, w := range u.Waits {
+			if slices.ContainsFunc(all, func(o *Unit) bool { return o.Unit == w }) {
+				p.Waits = append(p.Waits, w)
+			}
+		}
+		for _, e := range u.Evals {
+			p.Evals = append(p.Evals, e.ID)
+		}
+		return p
+	}
+	var out [][][]planUnit
+	if len(waves) <= childLimit || len(all) <= childLimit {
+		for _, wave := range waves {
+			n := len(wave)
+			if len(all) > childLimit {
+				n = min(n, max(1, childLimit/len(waves)))
+			}
+			batches := make([][]planUnit, n)
+			for i, u := range wave {
+				batches[i%n] = append(batches[i%n], of(u))
+			}
+			out = append(out, batches)
+		}
+		return out
+	}
+	for part := range slices.Chunk(all, (len(all)+childLimit-1)/childLimit) {
+		var batch []planUnit
+		for _, u := range part {
+			batch = append(batch, of(u))
+		}
+		out = append(out, [][]planUnit{batch})
+	}
+	return out
+}
+
+// howEstimated is said with the estimate.
+const howEstimated = "An estimate, not a price: for each unit one turn of its builder and, where evals need a judge, one of the judge, " +
+	"at 3 USD a million tokens read and 15 a million written; reading files and trying again add turns."
+
+// estimate is what the models of the units are expected to cost: each turn
+// counted with the unit's spec, the repository's file names and up to 60 KB of
+// the files where the unit goes.
+func (x *step) estimate(todo []*Unit) (float64, error) {
+	sizes := map[string][2]int{} // of the names and of the files, by repository and path
+	usd := 0.0
+	names := []string{}
+	for _, u := range todo {
+		names = append(names, u.Unit)
+	}
+	// One call, however many units there are.
+	answer, err := x.t.Units(x.ctx, x.in.Project, "", nil, names...)
+	switch {
+	case err != nil:
+		return 0, err
+	case answer.Refused != "":
+		return 0, fmt.Errorf("the specs of the units cannot be read: %s", answer.Why)
+	case answer.Graph != x.u.Graph:
+		return 0, errChanged
+	}
+	specs := map[string]int{}
+	for _, u := range answer.Units {
+		specs[u.Unit] = len(u.Spec)
+	}
+	for _, u := range todo {
+		spec := specs[u.Unit]
+		key := u.Repository + "\x00" + u.Path
+		size, known := sizes[key]
+		if !known {
+			repo, _ := x.repo(u.Repository)
+			if size, err = files(x.ctx, repo.Dir, x.base(u.Repository), u.Path); err != nil {
+				return 0, err
+			}
+			sizes[key] = size
+		}
+		turns := 1
+		if slices.ContainsFunc(u.Evals, func(e Eval) bool { return e.Method == ByJudge }) {
+			turns++
+		}
+		usd += float64(turns) * price.Turn(spec+min(size[0], maxListing)+min(size[1], maxOpened))
+	}
+	return math.Ceil(usd*100) / 100, nil
+}
+
+// files is the bytes of the names of a repository's files at a commit, and of
+// the files under a path of it. Nothing is fetched: a file of a partial clone
+// that is not on the machine is not counted.
+func files(ctx context.Context, repo, commit, under string) ([2]int, error) {
+	var out [2]int
+	if repo == "" || commit == "" {
+		return out, nil
+	}
+	list, err := tool.GitRead(ctx, repo, nil, "ls-tree", "-r", "-l", "-z", "--full-tree", commit)
+	if err != nil {
+		return out, fmt.Errorf("read %s: git ls-tree: %w", tool.Quoted(repo), err)
+	}
+	under = strings.Trim(under, "/")
+	if under == "." {
+		under = ""
+	}
+	for _, entry := range strings.Split(string(list), "\x00") {
+		head, name, ok := strings.Cut(entry, "\t")
+		fields := strings.Fields(head)
+		if !ok || len(fields) != 4 {
+			continue
+		}
+		out[0] += len(name) + 3
+		if n, err := strconv.Atoi(fields[3]); err == nil && (under == "" || name == under || strings.HasPrefix(name, under+"/")) {
+			out[1] += n
+		}
+	}
+	return out, nil
+}
+
+// summary is what the person approves, without the cost.
+func (x *step) summary(waves [][]*Unit, again []*Unit, notAgain int, reasons map[string]string, repositories []planRepository, branch string, done []string) string {
+	built := len(done)
+	if len(waves) == 0 {
+		return nothingToBuild(built)
+	}
+	units, judged, skipped, none := 0, 0, 0, 0
+	var commands, lines []string
+	unmet := map[string]string{} // accept lines, and a unit each lacks
+	// What is there when the build ends, if every unit of it passes: also what
+	// is built outside the node that is named.
+	there := map[string]bool{}
+	for _, u := range x.all {
+		if u.Built.holds() {
+			there[u.Unit] = true
+		}
+	}
+	for _, wave := range waves {
+		for _, u := range wave {
+			there[u.Unit] = true
+		}
+	}
+	missing := func(e Eval) string {
+		for _, name := range e.Needs {
+			if !there[name] {
+				return name
+			}
+		}
+		return ""
+	}
+	counted := map[string]bool{}
+	count1 := func(e Eval) {
+		if !counted[e.ID] {
+			counted[e.ID] = true
+			switch e.Method {
+			case ByJudge:
+				judged++
+			case NotRun:
+				skipped++
+			}
+		}
+	}
+	// The commands of an eval that can be run.
+	list := func(e Eval) {
+		if missing(e) != "" {
+			return
+		}
+		for _, argv := range e.Commands {
+			if c := "  " + shown(argv); !slices.Contains(commands, c) {
+				commands = append(commands, c)
+			}
+		}
+	}
+	for i, wave := range waves {
+		var names []string
+		for _, u := range wave {
+			units++
+			names = append(names, fmt.Sprintf("%s (%s, %s)", u.Unit, u.Repository, reasons[u.Unit]))
+			if len(u.Evals) == 0 {
+				none++
+			}
+			for _, e := range u.Evals {
+				list(e)
+				if name := missing(e); name != "" {
+					unmet[e.ID] = name
+					e.Method = NotRun
+				}
+				count1(e)
+			}
+			// An accept line another unit owns is run by this one's build too.
+			for _, e := range u.Shared {
+				list(e)
+				if name := missing(e); name != "" {
+					unmet[e.ID] = name
+				}
+			}
+		}
+		lines = append(lines, fmt.Sprintf("Wave %d: %s", i+1, strings.Join(names, ", ")))
+	}
+	head := []string{fmt.Sprintf("Build %s of %s from the graph; %d built and current.", count(units, "unit"), x.u.Project.Name, built), ""}
+	for _, r := range repositories {
+		from := r.Base[:12]
+		if r.From != "" {
+			from = r.From + " (" + from + "), which holds builds that are not merged"
+		}
+		head = append(head, fmt.Sprintf("%s: new branch %s from %s. Your checkout is not touched.", r.Name, branch, from))
+		if r.Left != "" {
+			head = append(head, "  "+r.Left+" is not merged and your checkout has moved past where it started: what it built is built again.")
+		}
+	}
+	for _, u := range again {
+		for _, e := range slices.Concat(u.Evals, u.Shared) {
+			list(e)
+		}
+	}
+	// An accept line of a unit that is built, that a unit of this build completes.
+	for _, wave := range waves {
+		for _, u := range wave {
+			for _, e := range u.Shared {
+				if missing(e) == "" {
+					count1(e)
+				}
+			}
+		}
+	}
+	head = append(head, "")
+	if len(commands) > 0 {
+		head = append(head, "These commands of the evals run on this machine as you, with no sandbox, on code a model wrote"+
+			" (those of units built before run again at the end):")
+		head = append(head, commands...)
+	} else {
+		head = append(head, "No eval names a command.")
+	}
+	if notAgain > 0 {
+		head = append(head, fmt.Sprintf("Built before and outside this part: %s. The question has no room for their commands:"+
+			" they are not run again, and are recorded as skipped.", count(notAgain, "unit")))
+	}
+	head = append(head, "", fmt.Sprintf("Evals a judge reads the code for, not the builder: %d. Evals that cannot be run and are skipped: %d."+
+		" Units with no eval: %d.", judged, skipped, none), "")
+	apart := map[string]bool{}
+	for _, wave := range waves {
+		for _, u := range wave {
+			for _, e := range slices.Concat(u.Evals, u.Shared) {
+				if e.Why == Apart {
+					apart[e.ID] = true
+				}
+			}
+		}
+	}
+	// A few are named and the rest counted: they must not fill the gate.
+	few := func(ids []string, say func(id string) string, rest string) {
+		for i, id := range ids {
+			if i == maxNamed {
+				head = append(head, fmt.Sprintf("%d more %s.", len(ids)-i, rest), "")
+				break
+			}
+			head = append(head, say(id), "")
+		}
+	}
+	few(slices.Sorted(maps.Keys(apart)), func(id string) string {
+		return id + " is about units in more than one repository: no build runs it, and it is skipped."
+	}, "are about units in more than one repository and are skipped")
+	few(slices.Sorted(maps.Keys(unmet)), func(id string) string {
+		return fmt.Sprintf("%s needs %s, which this build does not build: it is not run.", id, unmet[id])
+	}, "need a unit this build does not build and are not run")
+	if len(x.u.Unowned) > 0 {
+		head = append(head, fmt.Sprintf("Evals of nodes that are no unit, which no build runs, and which are skipped: %d.", len(x.u.Unowned)), "")
+	}
+	return strings.Join(append(head, lines...), "\n") + "\n\nNothing is merged, pushed or deleted."
+}
+
+func nothingToBuild(built int) string {
+	verb := "are"
+	if built == 1 {
+		verb = "is"
+	}
+	return fmt.Sprintf("Nothing to build: %s %s built and current.", count(built, "unit"), verb)
+}
+
+// shown is a command as the question shows it. An argument with a character
+// that is not printed, which could hide what runs, is shown quoted.
+func shown(argv []string) string {
+	words := slices.Clone(argv)
+	for i, word := range words {
+		if strings.ContainsFunc(word, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			words[i] = strconv.QuoteToASCII(word)
+		}
+	}
+	return strings.Join(words, " ")
+}

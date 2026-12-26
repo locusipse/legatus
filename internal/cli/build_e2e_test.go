@@ -5,11 +5,8 @@ package cli
 import (
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"syscall"
 	"testing"
-	"time"
 
 	"github.com/locusipse/legatus/internal/fakehost"
 	"github.com/locusipse/legatus/internal/faketerm"
@@ -63,85 +60,27 @@ func (w *world) desk() (folder, repo string) {
 	return folder, repo
 }
 
-// listForma adds Forma's folder to Centurion's configuration, as a person is
-// told to by forma.
-func (w *world) listForma() {
-	w.t.Helper()
-	w.forma(w.root, "workflows")
-	config := filepath.Join(w.root, ".legatus", "centurion", "config.toml")
-	data, err := os.ReadFile(config)
-	if err != nil {
-		w.t.Fatal(err)
-	}
-	data = append(data, []byte("\n[workflow_folder.\"forma\"]\npath = \""+filepath.Join(w.root, ".legatus", "forma", "workflows")+"\"\n")...)
-	if err := os.WriteFile(config, data, 0o600); err != nil {
-		w.t.Fatal(err)
-	}
-}
-
-// killDaemonDuringDryRun kills the daemon of the test's own home as soon as a
-// dry run has made its folder.
-func (w *world) killDaemonDuringDryRun(tmp string) {
-	w.t.Helper()
-	lock := filepath.Join(w.root, ".legatus", "centurion", "data", "centurion.db.serve.lock")
-	for start := time.Now(); time.Since(start) < time.Minute; time.Sleep(10 * time.Millisecond) {
-		if dry, _ := filepath.Glob(filepath.Join(tmp, "lgs-dry-*")); len(dry) == 0 {
-			continue
-		}
-		data, err := os.ReadFile(lock)
-		if err != nil {
-			w.t.Fatal(err)
-		}
-		pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-		if err != nil || !strings.Contains(w.run(w.root, "ps", "-o", "command=", "-p", strconv.Itoa(pid)), w.root) {
-			w.t.Fatal("not the daemon of this test:", string(data), err)
-		}
-		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
-			w.t.Fatal(err)
-		}
-		return
-	}
-	w.t.Fatal("no dry run started")
-}
-
-func TestHandoffWithTheRealPrograms(t *testing.T) {
+func TestBuildWithTheRealPrograms(t *testing.T) {
 	// The stand-in's builder writes a file named after its unit.
 	w := newInstall(t, fakehost.Replies{})
-	w.listForma()
 	_, repo := w.desk()
 	head := w.head(repo)
 	branches := func() string {
 		return w.run(repo, "git", "for-each-ref", "--format=%(refname:short)", "refs/heads/forma")
 	}
-	// The dry runs make their folders here and nowhere else.
+	// The rehearsals make their folders here and nowhere else.
 	tmp := filepath.Join(w.root, "tmp")
 	if err := os.Mkdir(tmp, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("TMPDIR", tmp)
 
-	// A dry run that fails stops the handoff and says which part failed.
-	broken := filepath.Join(w.root, "noworkflows")
-	if err := os.WriteFile(broken, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	term := faketerm.Start(t, w.lgsIn(repo, "handoff", "shelf"))
-	term.Wait("writing forma's build")
-	if code := term.Exit(); code != ExitFailed || !strings.Contains(flat(term.Text()), "dry run of build 1 of 1 failed") {
-		t.Fatalf("exit %d\n%s", code, term.Text())
-	}
-	if err := os.Remove(broken); err != nil {
-		t.Fatal(err)
-	}
-
-	// A daemon that dies during the dry run: its step is run again.
-	term = faketerm.Start(t, w.lgsIn(repo, "handoff", "shelf"))
-	w.killDaemonDuringDryRun(tmp)
-	term.Wait("Hand over")
+	term := faketerm.Start(t, w.lgsIn(repo, "build"))
+	term.Wait("Approve to start")
 	for range 4 {
 		term.Send("\x1b[6~")
 	}
-	for _, want := range []string{"3 units to build", "Wave 3", "forma/build-1", "Dry run: passed", "An estimate, not a price", "Limit: at most 10.00 USD", "asks once more"} {
+	for _, want := range []string{"Build 3 units", "Wave 3", "forma/build-1", "Rehearsal: passed", "may cost at most 10.00 USD"} {
 		if !strings.Contains(flat(term.Text()), want) {
 			t.Errorf("no %q in\n%s", want, term.Text())
 		}
@@ -150,23 +89,15 @@ func TestHandoffWithTheRealPrograms(t *testing.T) {
 		t.Fatal("written before the approval: " + branches())
 	}
 	decide(term, false, "not yet")
-	finished(t, term, "you did not begin")
+	finished(t, term, "you did not approve: not yet")
 	if turns, err := fakehost.Budgets(w.root); err != nil || len(turns) != 0 || branches() != "" {
 		t.Fatal(turns, err, branches())
 	}
 
-	term = faketerm.Start(t, w.lgsIn(repo, "handoff", "shelf"))
-	term.Wait("Hand over")
-	approve(term)
+	term = faketerm.Start(t, w.lgsIn(repo, "build"))
 	term.Wait("Approve to start")
-	if branches() != "" {
-		t.Fatal("written before forma's gate: " + branches())
-	}
 	approve(term)
-	term.Wait("All that was approved is built")
-	if code := term.Exit(); code != ExitOK {
-		t.Fatalf("exit %d\n%s", code, term.Text())
-	}
+	finished(t, term, "Built: shelf.model")
 	if got := branches(); got != "forma/build-1\n" {
 		t.Fatal(got)
 	}
@@ -179,13 +110,44 @@ func TestHandoffWithTheRealPrograms(t *testing.T) {
 	if w.head(repo) != head {
 		t.Error("the checkout moved")
 	}
-	if left, _ := filepath.Glob(filepath.Join(tmp, "lgs-dry-*")); len(left) != 0 {
-		t.Error("a dry run left its folder:", left)
+	if left, _ := filepath.Glob(filepath.Join(tmp, "lgs-rehearsal-*")); len(left) != 0 {
+		t.Error("a rehearsal left its folder:", left)
 	}
 
 	// Again: nothing to build, and no run.
-	out, err := w.lgsIn(repo, "handoff", "shelf").CombinedOutput()
+	out, err := w.lgsIn(repo, "build").CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "there is nothing to build") {
 		t.Fatal(err, string(out))
+	}
+}
+
+// A unit that keeps failing stops the units that require it, and nothing is
+// committed for them; and what changes under a run at its question stops it.
+func TestAFailingBuildWithTheRealPrograms(t *testing.T) {
+	// The builder of the first unit never writes the file its eval looks for.
+	w := newInstall(t, fakehost.Replies{Build: map[string]map[string]string{"shelf.model": {"wrong.txt": "x\n"}}})
+	_, repo := w.desk()
+	log := func() string {
+		return w.run(repo, "git", "log", "--all", "--format=%s")
+	}
+
+	term := faketerm.Start(t, w.lgsIn(repo, "build"))
+	term.Wait("Approve to start")
+	approve(term)
+	code := term.Exit()
+	if code != ExitFailed || !strings.Contains(flat(term.Text()), "no unit passed: shelf.model") {
+		t.Fatalf("exit %d\n%s", code, term.Text())
+	}
+	if strings.Contains(log(), "Build:") || strings.Count(w.run(repo, "git", "worktree", "list"), "\n") != 1 {
+		t.Fatal(log(), w.run(repo, "git", "worktree", "list"))
+	}
+
+	term = faketerm.Start(t, w.lgsIn(repo, "build"))
+	term.Wait("Approve to start")
+	// The failed build made its branch, with nothing on it.
+	w.run(repo, "git", "checkout", "-q", "-b", "forma/build-2")
+	approve(term)
+	if code := term.Exit(); code != ExitFailed || !strings.Contains(flat(term.Text()), "forma/build-2") || strings.Contains(log(), "Build:") {
+		t.Fatalf("exit %d\n%s", code, term.Text())
 	}
 }

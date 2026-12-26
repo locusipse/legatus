@@ -272,8 +272,9 @@ func (s *Source) project(l *lines, p links.Project, here, old bool, about string
 	}
 	id := p.ID
 	fmt.Fprintf(&d, "ID: %s\n\no opens it in Forma.\np repairs its broken links: lgs repair %s\n"+
-		"u brings its pinned links forward: lgs catch-up %s\n\n"+
-		"To hand a cluster of its graph over to be built, type:\n  lgs handoff <node> %s\n", id, id, id, id)
+		"u brings its pinned links forward: lgs catch-up %s\n"+
+		"b builds what of its design is not built: lgs build %s\n\n"+
+		"To build one node and what it requires, type:\n  lgs build <node> %s\n", id, id, id, id, id)
 	legatus := func(key, label, command, what string) etui.Action {
 		return etui.Action{Key: key, Label: label,
 			Confirm: fmt.Sprintf("This runs: lgs %s %s\nfor the project %s. It may call a model, which costs money, "+
@@ -284,6 +285,7 @@ func (s *Source) project(l *lines, p links.Project, here, old bool, about string
 		{Key: "o", Label: "open in Forma", Handover: s.openProject(id)},
 		legatus("p", "repair links", "repair", "asks you before it changes a link"),
 		legatus("u", "catch up", "catch-up", "asks you before it changes anything"),
+		legatus("b", "build", "build", "asks you before it writes in a repository"),
 	}
 	l.add(item, d.String())
 }

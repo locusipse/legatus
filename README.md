@@ -7,11 +7,11 @@ local services. Each tool also installs and runs without it.
 ## Status
 
 Status (2026-12-25): the commands below are built and tested against fake
-tools and local release folders; `.`, `repair`, `catch-up`, `handoff` and
+tools and local release folders; `.`, `repair`, `catch-up`, `build` and
 following have also been tried against built Forma, Planar and Centurion, with a
 stand-in for the model. So has the screen `lgs` opens alone. No release is
-published. `.` and `handoff` have run against a real model a few times, `repair`
-and `catch-up` never, and nothing has run on Linux.
+published. `.` has run against a real model a few times; `build`, `repair` and
+`catch-up` never, and nothing has run on Linux.
 
 ## Getting started
 
@@ -46,7 +46,7 @@ If you have an install under `~/.centurion`, read
 | `lgs .` | In a repository, opens its project as `forma .` does. In a folder of repositories, makes projects of them: a model proposes, you approve ([running work](docs/running.md#projects-from-a-folder-of-repositories)) |
 | `lgs repair [project]` | Repairs links that point at nothing: a model proposes, you approve. `--all` looks at every project ([running work](docs/running.md#repairing-a-link)) |
 | `lgs catch-up [project]` | Brings a project's pinned links forward, with the fixes it needs, on one approval |
-| `lgs handoff <node> [project]` | Hands a green cluster of a project's graph over to be built: plans the builds, tries them against stand-ins, you begin, `forma build` runs ([running work](docs/running.md#handing-a-cluster-over-to-be-built)) |
+| `lgs build [node] [project]` | Builds what of a project's design is not built: plans it, rehearses it, asks you once, commits one unit at a time to a new branch. Runs the evals' commands as you, with no sandbox ([running work](docs/running.md#building-a-design)) |
 | `lgs follow <run>` | Shows work that was started and takes your answers; `--stop` stops it ([running work](docs/running.md)) |
 
 Exit codes: 0 done; 1 failed, a broken install,

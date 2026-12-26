@@ -11,7 +11,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/locusipse/legatus/internal/handoff"
+	"github.com/locusipse/legatus/internal/build"
 	"github.com/locusipse/legatus/internal/home"
 	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/tool"
@@ -58,11 +58,11 @@ func toolHome(dir string, t home.Tool) (string, error) {
 	return filepath.Join(u, t.Default), err
 }
 
-// stepGit gives a step's git the settings the run holds. The dry run's worker
+// stepGit gives a step's git the settings the run holds. The rehearsal's worker
 // takes none: nothing of the person's reaches what it runs.
 func stepGit(step string) (release func(), err error) {
 	given := os.Getenv(tool.GitSettingsVar)
-	if given == "" || step == handoff.Worker {
+	if given == "" || step == build.Worker {
 		return func() {}, nil
 	}
 	return tool.UseGitSettings(given)
