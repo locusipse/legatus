@@ -1,14 +1,17 @@
 package build
 
 import (
+	"context"
+	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
 
 // The files of testdata/contract are the same in forma's repository, where a
-// test reads the message and writes the answer of `forma units`. Here the
-// message is written and the answer read.
+// test reads the message and writes the answers of `forma units` and `forma
+// green`. Here the message is written and the answers read.
 
 func TestTheCommitMessageOfTheContract(t *testing.T) {
 	want, err := os.ReadFile("../../testdata/contract/commit.txt")
@@ -53,5 +56,45 @@ func TestTheAnswerOfUnitsOfTheContract(t *testing.T) {
 	if a.Graph == "" || a.Project.ID == "" || len(a.Repositories) != 2 || a.Repositories[0].Problem != "" || a.Repositories[1].Problem == "" || a.Repositories[0].Last != 1 ||
 		a.Repositories[0].From != "forma/build-1" || a.Results == nil || a.Results.Runner != "a builder" {
 		t.Fatalf("%+v %+v", a, a.Results)
+	}
+}
+
+func TestTheAnswerOfGreenOfTheContract(t *testing.T) {
+	// forma green exits 1 with its answer when the node is not green.
+	green := func(file string, exit int) Green {
+		t.Helper()
+		kept, err := filepath.Abs("../../testdata/contract/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		forma := filepath.Join(t.TempDir(), "forma")
+		if err := os.WriteFile(forma, fmt.Appendf(nil, "#!/bin/sh\ncat '%s'\nexit %d\n", kept, exit), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		g, err := Tools{Forma: forma}.Green(context.Background(), "/project", "node")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g
+	}
+
+	yes := green("green-yes.json", 0)
+	if !yes.Green || yes.Graph != "fa31477c9bccf6ab96aa44c62330405d842952abc9309b6f9b910e85d95b438c" ||
+		yes.Node == nil || *yes.Node != (Node{ID: "DM-01a27f54-e1bd-77ff-b96b-000000000001", Name: "model", Kind: "data-model"}) ||
+		len(yes.Lacking()) != 0 {
+		t.Fatalf("%+v %+v", yes, yes.Node)
+	}
+
+	no := green("green.json", 1)
+	if no.Green || no.Graph != "65488907720a1291f505fd8cb546ad1df0a6db3b16d4e0c7bee55783444ed380" || no.Node == nil || no.Node.Name != "desk-rules" {
+		t.Fatalf("%+v %+v", no, no.Node)
+	}
+	want := []string{
+		`gap: LIB-01a27f54-f150-72cd-a144-000000000009/node.json:1: "desk-rules" has no accept, invariant, budget or promise [no-evals]`,
+		"open question: which",
+		"spec stale: generated/specs/desk-rules.md (forma spec)",
+	}
+	if got := no.Lacking(); !slices.Equal(got, want) {
+		t.Fatalf("got %q\nwant %q", got, want)
 	}
 }
