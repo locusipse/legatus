@@ -21,17 +21,28 @@ if type(max_cost) ~= "number" or max_cost < LEAST_COST or max_cost > MOST_COST t
 end
 
 -- Runs one step of lgs, and gives its answer and the text of it. A step gives
--- the same end when it is run again, so one whose daemon died is.
-local function step(name, value, deadline_ms)
+-- the same end when it is run again, so one whose daemon died is. When soft is
+-- set, a step that fails is a refusal, so that what is known by then is said.
+local function step(name, value, deadline_ms, soft)
   value.project = input.project
-  local ran = json.decode(workflow.activity(name, "centurion.check@1", json.encode({
+  local answered, lost = workflow.try_activity(name, "centurion.check@1", json.encode({
     name = name, argv = json.array({ "lgs", "step", "build-" .. name }), stdin = json.encode(value), env = input.env,
     deadline_ms = deadline_ms,
-  }), { attempt_timeout_ms = deadline_ms + 60000, retry = { max_attempts = 5 } }))
-  if not ran.passed or ran.stdout.truncated then
-    return wf.fail("cut_short", ran.stderr.text ~= "" and ran.stderr.text or "the step " .. name .. " did not finish")
+  }), { attempt_timeout_ms = deadline_ms + 60000, retry = { max_attempts = 5 } })
+  local why = "the step " .. name .. " did not finish"
+  if answered ~= nil then
+    local ran = json.decode(answered)
+    if ran.passed and not ran.stdout.truncated then
+      return json.decode(ran.stdout.text), ran.stdout.text
+    end
+    why = ran.stderr.text ~= "" and ran.stderr.text or why
+  elseif type(lost) == "table" then
+    why = why .. " (" .. tostring(lost.code) .. ")"
   end
-  return json.decode(ran.stdout.text), ran.stdout.text
+  if soft then
+    return { refused = "step", why = why }
+  end
+  return wf.fail("cut_short", why)
 end
 
 local plan, planned = step("plan", { node = input.node, max_cost_usd = max_cost }, 900000)
@@ -57,7 +68,7 @@ end
 
 local cost, stopped, no_money = 0, nil, false
 local built, failed, blocked, notes, failures = {}, {}, {}, {}, {}
-local done = {}
+local done, unpaid = {}, {}
 
 -- Every eval of a unit that is not committed, as a result: what it did, or a
 -- skip.
@@ -87,7 +98,7 @@ local function block(u, on)
 end
 
 local function fail(u, why, results)
-  failed[#failed + 1] = { unit = u.unit, why = why }
+  failed[#failed + 1] = { unit = u.unit, repository = u.repository, why = why }
   left(u, results, "not built: " .. why)
 end
 
@@ -106,6 +117,9 @@ for number, stage in ipairs(plan.stages) do
         end
       end
       if stopped ~= nil or no_money then
+        if no_money then
+          unpaid[#unpaid + 1] = u.unit
+        end
         left(u, nil, "the build stopped before it")
       elseif on ~= nil then
         block(u, on)
@@ -122,6 +136,7 @@ for number, stage in ipairs(plan.stages) do
     no_money = true
     for _, units in ipairs(batches) do
       for _, u in ipairs(units) do
+        unpaid[#unpaid + 1] = u.unit
         left(u, nil, "not built: the cost limit is reached")
       end
     end
@@ -188,14 +203,31 @@ end
 wf.phase("End")
 local recorded = step("record", {
   graph = plan.graph, branch = plan.branch, results = json.array(failures), only = plan.only and json.array(plan.only),
-}, CHECK_MS)
+}, CHECK_MS, true)
 if recorded.refused then
   notes[#notes + 1] = "The results were not recorded: " .. recorded.why
+  if #failed > 0 then
+    notes[#notes + 1] = "A unit listed as failed may be committed: run lgs build again to see."
+  end
 end
+-- What the branch holds is built, also when the run of its unit did not say so.
+local commits, still = recorded.commits or {}, {}
+for _, f in ipairs(failed) do
+  if commits[f.unit] then
+    built[#built + 1] = { unit = f.unit, repository = f.repository, commit = commits[f.unit] }
+    notes[#notes + 1] = f.unit .. " was committed, though its build did not end well: " .. f.why
+  else
+    still[#still + 1] = f
+  end
+end
+failed = still
 for _, line in ipairs(recorded.broken or {}) do
   notes[#notes + 1] = line
 end
-step("clean", { graph = plan.graph, branch = plan.branch }, 900000)
+local cleaned = step("clean", { graph = plan.graph, branch = plan.branch }, 900000, true)
+if cleaned.refused then
+  notes[#notes + 1] = "The build's worktrees are still there, and lgs build removes them: " .. cleaned.why
+end
 
 -- The sandbox's strings have no pattern functions.
 local function first_line(why)
@@ -240,6 +272,9 @@ for _, f in ipairs(failed) do
 end
 for _, b in ipairs(blocked) do
   say("Not built: " .. b.unit .. ", which requires " .. b.on)
+end
+if #unpaid > 0 then
+  say("Not built, for the cost limit: " .. table.concat(unpaid, ", "))
 end
 for _, line in ipairs(notes) do
   say(line)

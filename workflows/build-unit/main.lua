@@ -133,6 +133,23 @@ if input.turn then
   return workflow.complete(json.encode(model_turn(input.turn.role, input.turn.task, input.turn.budget_usd)))
 end
 
+-- The bundle's input contract cannot name these: the eval's turn has none.
+local function given()
+  if type(input.project) ~= "string" or type(input.graph) ~= "string" or type(input.branch) ~= "string"
+    or type(input.units) ~= "table" or type(input.budget_usd) ~= "number" then
+    return false
+  end
+  for _, u in ipairs(input.units) do
+    if type(u) ~= "table" or type(u.unit) ~= "string" or type(u.base) ~= "string" or type(u.waits) ~= "table" then
+      return false
+    end
+  end
+  return true
+end
+if not given() then
+  return wf.fail("bad_input", "the input names project, graph, branch, units (each with unit, base and waits) and budget_usd")
+end
+
 local ATTEMPTS, BUILD_TURNS, JUDGE_TURNS = 3, 6, 4
 local TURN_BUDGET, LEAST_BUDGET = 1, 0.05
 -- The commands of a unit's evals run one after another, each with a limit of
@@ -144,19 +161,26 @@ local spent, notes = 0, {}
 local unit, budget, cost, results, steps
 
 -- Runs one step of lgs for the unit. A step gives the same end when it is run
--- again, so one whose daemon died is.
+-- again, so one whose daemon died is. A step that fails ends its unit, as a
+-- refusal does: the other units of this run go on.
 local function step(name, value, deadline_ms)
   value = value or {}
   value.project, value.unit, value.graph, value.branch = input.project, unit, input.graph, input.branch
   steps = steps + 1
   local key = name .. "-" .. steps
   deadline_ms = deadline_ms or 900000
-  local ran = json.decode(workflow.activity(key, "centurion.check@1", json.encode({
+  local answered, lost = workflow.try_activity(key, "centurion.check@1", json.encode({
     name = name, argv = json.array({ "lgs", "step", "build-" .. name }), stdin = json.encode(value), env = input.env,
     deadline_ms = deadline_ms,
-  }), { attempt_timeout_ms = deadline_ms + 60000, retry = { max_attempts = 5 } }))
+  }), { attempt_timeout_ms = deadline_ms + 60000, retry = { max_attempts = 5 } })
+  if answered == nil then
+    local code = type(lost) == "table" and lost.code or lost
+    return { refused = "step", why = "the step " .. name .. " did not finish (" .. tostring(code) .. ")" }
+  end
+  local ran = json.decode(answered)
   if not ran.passed or ran.stdout.truncated then
-    return wf.fail("cut_short", ran.stderr.text ~= "" and ran.stderr.text or "the step " .. name .. " did not finish")
+    local said = ran.stderr.text ~= "" and ran.stderr.text or "no message"
+    return { refused = "step", why = "the step " .. name .. " failed: " .. said }
   end
   return json.decode(ran.stdout.text)
 end
