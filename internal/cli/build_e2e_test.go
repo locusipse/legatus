@@ -1,0 +1,124 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/locusipse/legatus/internal/fakehost"
+	"github.com/locusipse/legatus/internal/faketerm"
+)
+
+const (
+	deskSystem = "SYS-00000000-0000-7000-8000-000000000041"
+	deskModel  = "DM-00000000-0000-7000-8000-000000000042"
+	deskSearch = "LIB-00000000-0000-7000-8000-000000000043"
+	deskLoans  = "SVC-00000000-0000-7000-8000-000000000044"
+)
+
+// desk makes a project of one repository whose system "shelf" has three
+// units, one requiring the next, with their specs, and returns its folder and
+// the repository.
+func (w *world) desk() (folder, repo string) {
+	w.t.Helper()
+	repo = filepath.Join(w.root, "desk")
+	if err := os.Mkdir(repo, 0o755); err != nil {
+		w.t.Fatal(err)
+	}
+	w.run(repo, "git", "init", "-q")
+	w.run(repo, "git", "commit", "-q", "--allow-empty", "-m", "start")
+	w.forma(repo, "project", "new", "--name", "desk")
+	folder = filepath.Join(w.root, ".legatus", "forma", "projects", "desk")
+	products, _ := filepath.Glob(filepath.Join(folder, "graph", "PROD-*"))
+	if len(products) != 1 {
+		w.t.Fatal("no product in", folder)
+	}
+	node := func(id, kind, name, parent string, more map[string]any) {
+		more["intent"] = "It is " + name + "."
+		if kind != "system" {
+			more["pattern"] = map[string]any{"name": "plain", "version": "1"}
+		}
+		w.node(folder, id, kind, name, parent, more)
+	}
+	requires := func(id, name string) []any {
+		return []any{map[string]any{"node": id, "uses": []any{map[string]any{"name": name}}}}
+	}
+	node(deskSystem, "system", "shelf", filepath.Base(products[0]), map[string]any{"invariants": []string{"A book is never lost."}})
+	node(deskModel, "data-model", "model", deskSystem, map[string]any{
+		"exposes": []any{map[string]any{"names": []string{"Book"}}}, "invariants": []string{"`test -f shelf.model.txt` succeeds"}})
+	node(deskSearch, "library", "search", deskSystem, map[string]any{"requires": requires(deskModel, "Book"),
+		"exposes": []any{map[string]any{"names": []string{"find"}}}, "invariants": []string{"Search never writes."}})
+	node(deskLoans, "service", "loans", deskSystem, map[string]any{"requires": requires(deskSearch, "find"),
+		"invariants": []string{"A loan names one book."}})
+	w.forma(folder, "fmt", folder)
+	w.forma(folder, "spec", folder)
+	w.run(folder, "git", "add", "--all")
+	w.run(folder, "git", "commit", "-q", "-m", "the graph")
+	return folder, repo
+}
+
+func TestBuildWithTheRealPrograms(t *testing.T) {
+	// The stand-in's builder writes a file named after its unit.
+	w := newInstall(t, fakehost.Replies{})
+	_, repo := w.desk()
+	head := w.head(repo)
+	branches := func() string {
+		return w.run(repo, "git", "for-each-ref", "--format=%(refname:short)", "refs/heads/forma")
+	}
+	// The rehearsals make their folders here and nowhere else.
+	tmp := filepath.Join(w.root, "tmp")
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", tmp)
+
+	term := faketerm.Start(t, w.lgsIn(repo, "build"))
+	term.Wait("Approve to start")
+	for range 4 {
+		term.Send("\x1b[6~")
+	}
+	for _, want := range []string{"Build 3 units", "Wave 3", "forma/build-1", "Rehearsal: passed", "may cost at most 10.00 USD"} {
+		if !strings.Contains(flat(term.Text()), want) {
+			t.Errorf("no %q in\n%s", want, term.Text())
+		}
+	}
+	if branches() != "" || w.head(repo) != head {
+		t.Fatal("written before the approval: " + branches())
+	}
+	decide(term, false, "not yet")
+	term.Exit()
+	if turns, err := fakehost.Budgets(w.root); err != nil || len(turns) != 0 || branches() != "" {
+		t.Fatal(turns, err, branches())
+	}
+
+	term = faketerm.Start(t, w.lgsIn(repo, "build"))
+	term.Wait("Approve to start")
+	approve(term)
+	if code := term.Exit(); code != ExitOK {
+		t.Fatalf("exit %d\n%s", code, term.Text())
+	}
+	if got := branches(); got != "forma/build-1\n" {
+		t.Fatal(got)
+	}
+	log := w.run(repo, "git", "log", "--format=%s", "forma/build-1")
+	for _, unit := range []string{"Build: shelf.model", "Build: shelf.search", "Build: shelf.loans"} {
+		if !strings.Contains(log, unit) {
+			t.Error("no", unit, "in", log)
+		}
+	}
+	if w.head(repo) != head {
+		t.Error("the checkout moved")
+	}
+	if left, _ := filepath.Glob(filepath.Join(tmp, "lgs-rehearsal-*")); len(left) != 0 {
+		t.Error("a rehearsal left its folder:", left)
+	}
+
+	// Again: nothing to build, and no run.
+	out, err := w.lgsIn(repo, "build").CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "there is nothing to build") {
+		t.Fatal(err, string(out))
+	}
+}

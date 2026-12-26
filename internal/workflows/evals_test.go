@@ -50,11 +50,13 @@ func TestEvals(t *testing.T) {
 	if centurion == "" {
 		t.Skip("set LGS_E2E_CENTURION to a built Centurion")
 	}
-	for _, name := range []string{"repair-propose", "catch-up-draft", "onboard-propose"} {
+	for _, name := range []string{"repair-propose", "catch-up-draft", "onboard-propose", "build-unit"} {
 		t.Run(name, func(t *testing.T) {
 			tmp := t.TempDir()
 			args := []string{"--daemon", "never", "--database", filepath.Join(tmp, "unused.db"), "eval", "--out", filepath.Join(tmp, "out")}
-			if os.Getenv("LGS_RECORD") != "" {
+			// The replies of a build's turns are not the stand-in's: its cases name
+			// the files each must ask for and write.
+			if os.Getenv("LGS_RECORD") != "" && name != "build-unit" {
 				args = append(args, "--live", "--update", "--max-usd", "1")
 			}
 			evaluate(t, centurion, tmp, fakehost.Script(t, tmp, replies), append(args, "./"+name))

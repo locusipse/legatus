@@ -15,8 +15,8 @@ import (
 
 	etcli "github.com/locusipse/etcli-go"
 
+	"github.com/locusipse/legatus/internal/build"
 	"github.com/locusipse/legatus/internal/fetch"
-	"github.com/locusipse/legatus/internal/handoff"
 	"github.com/locusipse/legatus/internal/home"
 	"github.com/locusipse/legatus/internal/install"
 	"github.com/locusipse/legatus/internal/manifest"
@@ -119,17 +119,25 @@ func (a *app) tree() etcli.Cmd {
 				Run:         etcli.Handle(a.catchUp),
 			},
 			{
-				Name: "handoff", Desc: "Hand a green cluster of a project's graph over to be built",
-				LongDesc: "lgs handoff <node> hands the node, and all under it, of a project's graph over to be\n" +
-					"built. It goes on only when forma says the cluster is green. It plans the builds, runs\n" +
-					"them against stand-ins, estimates them and stops for you to begin; then forma build\n" +
-					"runs in this terminal and asks you once more. Nothing is merged or pushed.",
-				Flags: []etcli.Flag{{Long: "--max-cost", ValueName: "USD", Desc: "The most the builds' model calls may cost in all (default 10 for each build, at most 50 for one)"}},
+				Name: "build", Desc: "Build the units of a project's design that are not built",
+				LongDesc: "lgs build builds the units of the project, or of a node of its design and what it\n" +
+					"requires, that were never built or are stale. The node, or with none the whole\n" +
+					"project, must be green. It plans, rehearses against stand-ins, estimates the cost and\n" +
+					"asks once; before you approve, no repository is written to and no model is called.\n" +
+					"Each unit is built on a new branch, forma/build-<n>; nothing is merged or pushed.\n" +
+					"Eval commands run on this machine as you, with no sandbox.\n\n" +
+					"One argument alone is a project when forma knows a project by it, and else a node of\n" +
+					"the current directory's project. Run it again to come back to a build under way.",
+				Flags: []etcli.Flag{
+					{Long: "--max-cost", ValueName: "USD", Desc: "The most the model calls may cost, from 0.05 to 50 (default 10)"},
+					{Long: "--run", ValueName: "ID", Desc: "Show the build with this run ID, also one that has ended"},
+					{Long: "--stop", Kind: etcli.Bool, Default: false, Desc: "Stop the project's build; what it committed stays on its branch"},
+				},
 				Positionals: []etcli.Positional{
-					{Name: "node", Optional: true, Desc: "A node or cluster of the graph, by name or ID"},
+					{Name: "node", Optional: true, Desc: "A node of the design, by name or ID (default: the whole project)"},
 					{Name: "project", Optional: true, Desc: "Its name or ID (default: that of the current directory)"},
 				},
-				Run: etcli.Handle(a.handoff),
+				Run: etcli.Handle(a.build),
 			},
 			{
 				Name: "follow", Desc: "Show work that was started, by its run ID",
@@ -174,10 +182,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version s
 		switch {
 		case strings.HasPrefix(args[1], "onboard-"):
 			err = a.onboardStep(ctx, args[1])
-		case args[1] == handoff.Worker:
-			err = handoff.DryWorker(ctx, os.Stdin, a.stdout)
-		case strings.HasPrefix(args[1], "handoff-"):
-			err = a.handoffStep(ctx, args[1])
+		case args[1] == build.Worker:
+			err = build.RehearsalWorker(ctx, os.Stdin, a.stdout)
+		case strings.HasPrefix(args[1], "build-"):
+			err = a.buildStep(ctx, args[1])
 		default:
 			err = a.step(ctx, args[1], os.Stdin)
 		}
@@ -187,14 +195,14 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version s
 		}
 		return ExitOK
 	}
-	// The stand-ins of a dry run.
+	// The stand-ins of a rehearsal.
 	if len(args) >= 2 && args[0] == "stand-in" {
 		var err error
 		switch {
 		case args[1] == "claude":
 			err = standin.Builder(args[2:], os.Stdin, a.stdout)
-		case args[1] == "forma" && len(args) > 2:
-			err = standin.Step(args[2], args[3:], a.stdout)
+		case args[1] == "lgs" && len(args) > 2:
+			err = standin.Step(args[2], args[3:], os.Stdin, a.stdout)
 		default:
 			err = fmt.Errorf("there is no stand-in %q", args[1])
 		}

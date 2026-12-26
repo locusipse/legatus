@@ -1,6 +1,6 @@
 // Package standin stands in for the programs a run calls, where nothing must
-// be called: `claude`, for the dry run of a handoff and for the tests of the
-// workflows, and the forma program's build steps, for the dry run. It reads no
+// be called: `claude`, for the rehearsal of a build and for the tests of the
+// workflows, and the steps of a build, for the rehearsal. It reads no
 // repository, writes nothing and calls no model.
 package standin
 
@@ -85,72 +85,60 @@ func Builder(args []string, in io.Reader, out io.Writer) error {
 	return fmt.Errorf("a build has no task %q", x.Task)
 }
 
-// Answers is what the stand-in forma answers a build's steps with.
-type Answers struct {
-	// Plan is the answer of the plan step, and Units each unit of it, by name.
-	Plan  json.RawMessage            `json:"plan"`
-	Units map[string]json.RawMessage `json:"units"`
-	Graph string                     `json:"graph"`
-}
-
-// Step answers one step of a build, as `forma build-step <step> <project>
-// ...` would when all goes well. file holds the Answers.
-func Step(file string, args []string, out io.Writer) error {
-	if len(args) < 2 || args[0] != "build-step" {
-		return fmt.Errorf("the dry run stands in for forma build-step alone, not %q", strings.Join(args, " "))
+// Step answers one step of a build, as `lgs step <name>` would when all goes
+// well. plan holds what build-plan answers, and in the step's input.
+func Step(plan string, args []string, in io.Reader, out io.Writer) error {
+	if len(args) != 2 || args[0] != "step" {
+		return fmt.Errorf("the rehearsal stands in for the steps of a build alone, not %q", strings.Join(args, " "))
 	}
-	data, err := os.ReadFile(file)
+	data, err := io.ReadAll(in)
 	if err != nil {
 		return err
 	}
-	var a Answers
-	if err := json.Unmarshal(data, &a); err != nil {
+	var x struct {
+		Unit  string `json:"unit"`
+		Judge bool   `json:"judge"`
+	}
+	if err := json.Unmarshal(data, &x); err != nil {
 		return err
 	}
-	flag := func(name string) string {
-		for i := 2; i+1 < len(args); i++ {
-			if args[i] == name {
-				return args[i+1]
-			}
-		}
-		return ""
-	}
-	unit := flag("--unit")
 	const commit = "0000000000000000000000000000000000000000"
+	none := []any{}
 	var answer any
 	switch args[1] {
-	case "plan":
-		answer = a.Plan
-	case "unit":
-		u, ok := a.Units[unit]
-		if !ok {
-			return fmt.Errorf("the plan has no unit %q", unit)
+	case "build-plan":
+		b, err := os.ReadFile(plan)
+		if err != nil {
+			return err
 		}
-		answer = map[string]any{"unit": u, "spec": "", "graph": a.Graph}
-	case "prepare":
-		answer = map[string]any{"unit": unit, "worktree": "", "tip": commit}
-	case "look":
+		answer = json.RawMessage(b)
+	case "build-rehearse":
+		answer = map[string]any{"ok": true, "said": ""}
+	case "build-unit":
+		// A judged eval, so that the judge's turn is taken too.
+		answer = map[string]any{"unit": x.Unit, "evals": []any{map[string]any{"id": "rehearsal", "method": "judge"}}}
+	case "build-look":
 		task := `{"task":"build"}`
-		for _, each := range args {
-			if each == "--judge" {
-				task = `{"task":"judge"}`
-			}
+		if x.Judge {
+			task = `{"task":"judge"}`
 		}
-		answer = map[string]any{"task": task, "given": []any{}}
-	case "write":
-		answer = map[string]any{"not_written": []any{}}
-	case "take":
-		answer = map[string]any{"unit": unit, "tree": commit, "base": commit, "files": []string{"stand-in"}}
-	case "check":
-		answer = map[string]any{"unit": unit, "tree": commit, "checked": commit, "results": []any{}}
-	case "settle":
-		answer = map[string]any{"passed": true, "results": []any{}}
-	case "commit":
+		answer = map[string]any{"task": task, "given": none}
+	case "build-write":
+		answer = map[string]any{"not_written": none}
+	case "build-take":
+		answer = map[string]any{"tree": commit, "base": commit, "files": []string{"stand-in"}}
+	case "build-check":
+		answer = map[string]any{"checked": commit, "results": none}
+	case "build-settle":
+		answer = map[string]any{"passed": true, "results": none}
+	case "build-commit":
 		answer = map[string]any{"commit": commit, "already": false}
-	case "record", "clean":
+	case "build-record":
+		answer = map[string]any{"pass": 0, "fail": 0, "skip": 0, "built": none, "broken": none}
+	case "build-prepare", "build-clean":
 		answer = map[string]any{}
 	default:
-		return fmt.Errorf("the dry run knows no build step %q: this forma is newer than lgs knows", args[1])
+		return fmt.Errorf("the rehearsal knows no step %q", args[1])
 	}
 	return json.NewEncoder(out).Encode(answer)
 }
