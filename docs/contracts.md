@@ -203,6 +203,7 @@ on the daemon's socket `<database>.sock`, with the scope `local`
 | `run.start_bundle` with `bundle`, `input`, `request_key` and `budget` (the members of the delivery profile); the same key and input give the same run | starting |
 | `daemon.hold` keeps the daemon up while its connection is open | following |
 | `centurion.run.get` (`centurion.run.v1`) and `run.follow` of each run in it, with sequences without gaps | following |
+| `turns` with `run_id` and `started_at_ms`; `centurion.run.get` of a turn's run gives its latest `step.key` and its own `turns` | naming the unit each model of a build works on |
 | `result.result` is what the workflow finished with; a failure's `error.message` says why | the run screen |
 | `centurion.gate.answer`; a repeated `request_key` is replayed; `already_answered` and `run_ended` | answering |
 | `run.cancel` with `run_id` and `request_key` | `lgs follow --stop`, `lgs build --stop` |

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,9 @@ const maxFollows = 60
 type View struct {
 	// Step says what a step key stands for; "" shows nothing.
 	Step func(key string) string
+	// Working names what a model turn works on, by the key of its run's
+	// latest step; "" names nothing. Nil leaves every model unnamed.
+	Working func(key string) string
 	// Result words what the work returned.
 	Result func(value json.RawMessage) string
 	// Failure words why it failed.
@@ -46,10 +50,7 @@ type state struct {
 	Step   *struct {
 		Key string `json:"key"`
 	} `json:"step"`
-	Turns []struct {
-		Vendor string `json:"vendor"`
-		Model  string `json:"model"`
-	} `json:"turns"`
+	Turns  []turn          `json:"turns"`
 	Result json.RawMessage `json:"result"`
 	Error  json.RawMessage `json:"error"`
 	Runs   []struct {
@@ -61,6 +62,20 @@ type state struct {
 		Prompt  string   `json:"prompt"`
 		Choices []string `json:"choices"`
 	} `json:"gates"`
+}
+
+// turn is a model turn that runs now, in the run or one under it.
+type turn struct {
+	Run     string `json:"run_id"`
+	Started int64  `json:"started_at_ms"`
+	Vendor  string `json:"vendor"`
+	Model   string `json:"model"`
+}
+
+// turnID is what tells one turn from another: a run takes one at a time.
+type turnID struct {
+	run     string
+	started int64
 }
 
 // source is one run as the run screen sees it. It keeps every event it has
@@ -79,11 +94,12 @@ type source struct {
 	state  etui.State
 	step   string
 	turns  string
-	over   bool // the final event is made
+	names  map[turnID]string // what each turn asked about works on
+	over   bool              // the final event is made
 }
 
 func newSource(d *daemon, runID string, view View) *source {
-	return &source{d: d, run: runID, view: view, nonce: newKey(), cursor: map[string]uint64{}, prompt: map[string]bool{}}
+	return &source{d: d, run: runID, view: view, nonce: newKey(), cursor: map[string]uint64{}, names: map[turnID]string{}, prompt: map[string]bool{}}
 }
 
 func (s *source) emit(e etui.Event) {
@@ -248,6 +264,22 @@ func (st *stream) refresh(ctx context.Context) error {
 		st.subs[id] = r.ID
 	}
 
+	var turns []string
+	for _, t := range now.Turns {
+		name, over, err := st.working(ctx, t)
+		if err != nil {
+			return err
+		}
+		model := t.Vendor + " " + t.Model
+		switch {
+		case over:
+		case name == "":
+			turns = append(turns, model)
+		default:
+			turns = append(turns, name+" ("+model+")")
+		}
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.over {
@@ -265,10 +297,6 @@ func (st *stream) refresh(ctx context.Context) error {
 	}
 	if now.Step != nil {
 		s.stepped(now.Step.Key)
-	}
-	var turns []string
-	for _, t := range now.Turns {
-		turns = append(turns, t.Vendor+" "+t.Model)
 	}
 	if list := strings.Join(turns, ", "); list != s.turns {
 		s.turns = list
@@ -324,6 +352,41 @@ func (st *stream) refresh(ctx context.Context) error {
 		s.emit(etui.Event{Prompt: &etui.Prompt{ID: g.ID, Kind: kind, Text: g.Prompt, Choices: g.Choices}})
 	}
 	return nil
+}
+
+// working names what a turn works on, "" when that cannot be told, and says
+// when the turn has ended since it was listed. A turn's run is asked once: its
+// latest step names the work until the turn ends, though the run may go on to
+// other work after it.
+func (st *stream) working(ctx context.Context, t turn) (name string, over bool, err error) {
+	s := st.s
+	if s.view.Working == nil || t.Run == "" {
+		return "", false, nil
+	}
+	id := turnID{t.Run, t.Started}
+	s.mu.Lock()
+	name, asked := s.names[id]
+	s.mu.Unlock()
+	if asked {
+		return name, false, nil
+	}
+	raw, err := st.c.call(ctx, "centurion.run.get", map[string]string{"run_id": t.Run}, st.take)
+	var refused *apiError
+	var of state
+	switch {
+	case errors.As(err, &refused):
+	case err != nil:
+		return "", false, err
+	case json.Unmarshal(raw, &of) != nil:
+	case !slices.ContainsFunc(of.Turns, func(o turn) bool { return o.Run == id.run && o.Started == id.started }):
+		return "", true, nil
+	case of.Step != nil:
+		name = s.view.Working(of.Step.Key)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.names[id] = name
+	return name, false, nil
 }
 
 func (s *source) outcome(now state) (result, failure string) {

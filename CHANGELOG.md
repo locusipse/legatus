@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The progress of `lgs build` names the unit each model works on.
 - `lgs .` after a killed step waits for what that step left running before it
   reads, so that an approval is not taken for a plan that is stale.
 - A stopped or killed `lgs repair` or `lgs catch-up` is put back again with a

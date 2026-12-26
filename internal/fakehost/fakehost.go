@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/locusipse/legatus/internal/standin"
 )
@@ -36,6 +37,8 @@ type Replies struct {
 	Reads map[string][]string `json:"reads"`
 	// BuildUSD is what each turn of a build costs, when it is set.
 	BuildUSD float64 `json:"build_usd"`
+	// BuildMS is how long each turn of a build takes, when it is set.
+	BuildMS int `json:"build_ms"`
 	// NoVerdicts makes the judge answer with none.
 	NoVerdicts bool `json:"no_verdicts"`
 }
@@ -172,6 +175,9 @@ func answer(file string, in io.Reader, out io.Writer) error {
 		return fmt.Errorf("the prompt has no task")
 	}
 	var said any
+	if x.Unit != "" {
+		time.Sleep(time.Duration(r.BuildMS) * time.Millisecond)
+	}
 	cost := 0.001
 	switch x.Task {
 	case "repair":

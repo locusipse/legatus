@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -162,6 +163,42 @@ func TestAStepThatErrorsInAGroup(t *testing.T) {
 		}
 	}
 	w.noWorktrees(repo)
+}
+
+// The plain lines of a build name the unit of every model at work, also where a
+// run builds several units one after another.
+func TestTheProgressOfABuildNamesItsUnits(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{BuildMS: 4000},
+		"-ldflags", "-X github.com/locusipse/legatus/internal/build.groupLimit=4")
+	_, repo := w.shelf(part{name: "a"}, part{name: "b"}, part{name: "c"}, part{name: "d"}, part{name: "e", requires: "a"})
+	term := w.begin(repo)
+	says(t, term, "5 units in 2 stages")
+	approve(term)
+	// A second lgs build joins the run, and writes lines: it is on no terminal.
+	out, err := w.lgsIn(repo, "build").CombinedOutput()
+	if err != nil {
+		t.Fatal(err, string(out))
+	}
+	finished(t, term, "Built: ")
+	said, named := 0, map[string]bool{}
+	for _, line := range strings.Split(string(out), "\n") {
+		_, models, ok := strings.Cut(line, "a model is working: ")
+		if !ok {
+			continue
+		}
+		said++
+		for _, model := range strings.Split(models, ", ") {
+			m := regexp.MustCompile(`^(shelf\.[a-e]) \(claude sonnet\)$`).FindStringSubmatch(model)
+			if m == nil {
+				t.Errorf("%q names no unit in %q", model, line)
+				continue
+			}
+			named[m[1]] = true
+		}
+	}
+	if said == 0 || len(named) != 5 {
+		t.Errorf("%d lines name %v:\n%s", said, named, out)
+	}
 }
 
 // Stopping a build that runs a command keeps what it committed, and the next

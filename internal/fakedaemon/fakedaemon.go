@@ -42,7 +42,16 @@ type run struct {
 	input, result, failure     json.RawMessage
 	events                     []event
 	gates                      []*gate
+	turns                      []turn
 	created                    time.Time
+}
+
+// turn is a model turn that runs now.
+type turn struct {
+	Run    string `json:"run_id"`
+	Vendor string `json:"vendor"`
+	Model  string `json:"model"`
+	Start  int    `json:"started_at_ms"`
 }
 
 type event struct {
@@ -80,6 +89,7 @@ type Daemon struct {
 	answerKeys []string
 	answered   []Answer
 	holds      int
+	started    int // turns so far
 	// Without names operations the welcome leaves out.
 	without   []string
 	retired   []string
@@ -240,6 +250,24 @@ func (d *Daemon) Step(id, key string) {
 	d.event(id, "activity.completed", key)
 }
 
+// Turn starts a model turn of the run, the only one it has: one that runs ends.
+func (d *Daemon) Turn(id, vendor, model string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.started++
+	d.runs[id].turns = []turn{{id, vendor, model, d.started}}
+}
+
+// TurnDone ends the turn of the run.
+func (d *Daemon) TurnDone(id string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.runs[id].turns = nil
+}
+
+// Gets returns how often the run was read.
+func (d *Daemon) Gets(id string) int { return d.Calls("centurion.run.get " + id) }
+
 // Open opens a gate of the run.
 func (d *Daemon) Open(id string, g Gate) {
 	d.mu.Lock()
@@ -399,6 +427,7 @@ func (d *Daemon) serve(c *client) {
 			}
 			reply(map[string]any{"run": map[string]string{"id": id}})
 		case "centurion.run.get":
+			d.calls[req.Op+" "+a.Run]++
 			if r := d.runs[a.Run]; r != nil {
 				reply(d.view(r))
 			} else {
@@ -482,8 +511,18 @@ func (d *Daemon) view(r *run) map[string]any {
 			tree = append(tree, id)
 		}
 	}
+	turns := []turn{}
+	var step any
+	// A step is answered for a run of a run only: what a test reads of the run
+	// it follows is what its events said.
+	for _, e := range r.events {
+		if r.parent != "" && e.Command != nil {
+			step = map[string]string{"key": *e.Command, "event": e.Type}
+		}
+	}
 	for _, id := range tree {
 		x := d.runs[id]
+		turns = append(turns, x.turns...)
 		runs = append(runs, map[string]any{"run_id": id, "status": x.status, "last_event_sequence": len(x.events)})
 		for _, g := range x.gates {
 			if g.answer == nil && !ended(x.status) {
@@ -493,7 +532,7 @@ func (d *Daemon) view(r *run) map[string]any {
 		}
 	}
 	return map[string]any{"format": "centurion.run.v1", "run_id": r.id, "status": r.status, "ended": ended(r.status),
-		"last_event_sequence": len(r.events), "step": nil, "turns": []any{}, "result": r.result, "error": r.failure,
+		"last_event_sequence": len(r.events), "step": step, "turns": turns, "result": r.result, "error": r.failure,
 		"runs": runs, "gates": gates}
 }
 
