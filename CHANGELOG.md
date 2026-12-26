@@ -28,9 +28,10 @@
 - `lgs .` opens the project of a repository, or makes projects of a folder's
   repositories: a model proposes them, you approve the plan and its estimate,
   and Forma makes and, if chosen, extracts them.
-- `lgs handoff <node>` hands a green cluster of a project's graph over to be
-  built: it plans the builds, runs Forma's build against stand-ins, estimates
-  and stops for you, then runs `forma build`.
+- `lgs build [node]` builds what of a project's design is not built, in place
+  of Forma's `forma build`: one run plans it, rehearses it, asks once and
+  commits each unit that passes its evals to a new branch. The evals' commands
+  run as you, with no sandbox.
 - A run's steps have an empty home, as Centurion now gives each run. The command
   passes them the homes of Forma and Planar and what git says of who commits
   ([what a step is given](docs/running.md#what-a-step-is-given)), and no home,
