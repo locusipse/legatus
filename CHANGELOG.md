@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `lgs .` after a killed step waits for what that step left running before it
+  reads, so that an approval is not taken for a plan that is stale.
 - A stopped or killed `lgs repair` or `lgs catch-up` is put back again with a
   Forma that commits what it accepts, also one left stuck by an earlier `lgs`.
 - Ctrl-C in a program opened from the screen no longer closes the screen on a

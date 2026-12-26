@@ -1,11 +1,13 @@
 package onboard
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -783,6 +785,134 @@ func TestANoteThatGitIgnoresIsCommitted(t *testing.T) {
 
 // A stop that arrives while a command fails is obeyed there, also when nothing
 // comes after it.
+// After a step is killed, what it left running may still make a project and
+// holds the lock: a folder with a plan that is not finished is read after it.
+func TestAReadWaitsForWhatStillChangesProjects(t *testing.T) {
+	root := scratch(t)
+	w := folder(t, root)
+	tools := testTools(t, root)
+	ctx := context.Background()
+	held, release := make(chan struct{}), make(chan struct{})
+	ended := make(chan error, 1)
+	hold := func() {
+		t.Helper()
+		go func() {
+			ended <- tools.exclusive(ctx, func(context.Context) error {
+				held <- struct{}{}
+				<-release
+				return nil
+			})
+		}()
+		<-held
+	}
+	free := func() {
+		t.Helper()
+		release <- struct{}{}
+		if err := <-ended; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// With no plan that is not finished, nothing is waited for.
+	hold()
+	if got, err := tools.read(ctx, w); err != nil || got.Digest == "" {
+		t.Fatal(got, err)
+	}
+	free()
+
+	a := approved(t, tools, w, "none", proposal())
+	was := stepLasts
+	t.Cleanup(func() { stepLasts = was })
+	stepLasts = -time.Second
+	if got, err := tools.Apply(ctx, a); err != nil || !got.More {
+		t.Fatal(got, err)
+	}
+	stepLasts = was
+	record, err := tools.Load(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	hold()
+	answered := make(chan ReadAnswer, 1)
+	go func() {
+		got, err := tools.read(ctx, w)
+		if err != nil {
+			t.Error(err)
+		}
+		answered <- got
+	}()
+	select {
+	case got := <-answered:
+		t.Fatal("read while a change was made", got)
+	case <-time.After(500 * time.Millisecond):
+	}
+	// What was left running makes the rest, and ends.
+	if _, _, err := tools.carry(ctx, &record, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	record.Done = false
+	if err := tools.Save(record); err != nil {
+		t.Fatal(err)
+	}
+	free()
+	if got := <-answered; got.Nothing == "" {
+		t.Fatal("read before the change ended", got)
+	}
+
+	// The wait ends with a stop, and at its limit.
+	hold()
+	defer free()
+	stopped, stop := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer stop()
+	if _, err := tools.read(stopped, w); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	waits := readWaits
+	t.Cleanup(func() { readWaits = waits })
+	readWaits = 200 * time.Millisecond
+	if _, err := tools.read(ctx, w); err == nil || !strings.Contains(err.Error(), "has not ended") {
+		t.Fatal(err)
+	}
+}
+
+// The process of a step that waits is ended by a stop sent to it.
+func TestAStopEndsAReadThatWaits(t *testing.T) {
+	const env = "LGS_TEST_WAIT"
+	if file := os.Getenv(env); file != "" {
+		os.Stdout.WriteString("waits\n")
+		t.Fatal(tool.WaitFree(context.Background(), file, 20*time.Second))
+	}
+	file := filepath.Join(t.TempDir(), "apply.lock")
+	err := tool.Exclusive(context.Background(), file, func(context.Context) error {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestAStopEndsAReadThatWaits$")
+		cmd.Env = append(os.Environ(), env+"="+file)
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			return err
+		}
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		if _, err := bufio.NewReader(out).ReadString('\n'); err != nil {
+			return err
+		}
+		time.Sleep(200 * time.Millisecond)
+		// The process this test started.
+		if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			return err
+		}
+		var exit *exec.ExitError
+		if err := cmd.Wait(); !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGTERM {
+			t.Error("the stop did not end it:", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAStopWhileACommandFails(t *testing.T) {
 	for _, at := range []struct {
 		name string
