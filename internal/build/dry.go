@@ -135,7 +135,7 @@ func RehearsalWorker(ctx context.Context, in io.Reader, out io.Writer) error {
 		}
 	}
 	tried := Rehearsed{OK: true, Said: fmt.Sprintf("Rehearsal: passed. The build ran against stand-ins for %d units in %d stages and reached its end. "+
-		"It shows that the workflows start, reach every stage and end on this plan; not that a model will succeed, and no command of an eval ran.", units, waves)}
+		"It shows that the build starts, reaches every stage and ends on this plan; not that a model will succeed, and no command of an eval ran.", units, waves)}
 	if err := j.run(ctx, units); err != nil {
 		tried = Rehearsed{Why: tool.Line(err.Error(), 2*maxText)}
 	}
@@ -211,7 +211,7 @@ func (j job) run(ctx context.Context, units int) error {
 	if err := j.standIn(d); err != nil {
 		return fmt.Errorf("%s: %w", writing, err)
 	}
-	const loading = "loading the workflows in Centurion"
+	const loading = "loading the build in Centurion"
 	config := fmt.Sprintf("[workflow_folder.\"lgs-legatus\"]\npath = %q\n", d.path("workflows"))
 	if err := os.WriteFile(d.path("c", "config.toml"), []byte(config), 0o600); err != nil {
 		return err
@@ -229,9 +229,11 @@ func (j job) run(ctx context.Context, units int) error {
 		ID     string `json:"id"`
 		Status string `json:"status"`
 		Result struct {
-			State  string                       `json:"state"`
-			Built  []struct{ Unit string }      `json:"built"`
-			Failed []struct{ Unit, Why string } `json:"failed"`
+			Result struct {
+				State  string                       `json:"state"`
+				Built  []struct{ Unit string }      `json:"built"`
+				Failed []struct{ Unit, Why string } `json:"failed"`
+			} `json:"result"`
 		} `json:"result"`
 		Error *struct {
 			Message string `json:"message"`
@@ -258,7 +260,7 @@ func (j job) run(ctx context.Context, units int) error {
 			return step("running the build", said, err)
 		}
 	}
-	res := r.Result
+	res := r.Result.Result
 	switch {
 	case r.Error != nil:
 		return fmt.Errorf("running the build: %s", r.Error.Message)

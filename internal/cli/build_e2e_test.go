@@ -89,7 +89,7 @@ func TestBuildWithTheRealPrograms(t *testing.T) {
 		t.Fatal("written before the approval: " + branches())
 	}
 	decide(term, false, "not yet")
-	term.Exit()
+	finished(t, term, "you did not approve: not yet")
 	if turns, err := fakehost.Budgets(w.root); err != nil || len(turns) != 0 || branches() != "" {
 		t.Fatal(turns, err, branches())
 	}
@@ -97,9 +97,7 @@ func TestBuildWithTheRealPrograms(t *testing.T) {
 	term = faketerm.Start(t, w.lgsIn(repo, "build"))
 	term.Wait("Approve to start")
 	approve(term)
-	if code := term.Exit(); code != ExitOK {
-		t.Fatalf("exit %d\n%s", code, term.Text())
-	}
+	finished(t, term, "Built: shelf.model")
 	if got := branches(); got != "forma/build-1\n" {
 		t.Fatal(got)
 	}

@@ -39,7 +39,7 @@ if plan.refused then
   return wf.fail(plan.refused, plan.why)
 end
 if plan.nothing then
-  return workflow.complete(json.encode({ state = "nothing", summary = plan.summary .. " No model was called.", cost_usd = 0 }))
+  return wf.finish({ state = "nothing", summary = plan.summary .. " No model was called.", cost_usd = 0 })
 end
 
 local tried = step("rehearse", { max_cost_usd = max_cost, plan = planned }, 900000)
@@ -50,9 +50,9 @@ end
 local approved, answer = wf.gate("begin", plan.summary .. "\n\n" .. tried.said .. "\n\n" .. plan.cost)
 if not approved then
   local why = answer.reason ~= nil and answer.reason ~= "" and (": " .. answer.reason) or ""
-  return workflow.complete(json.encode({
+  return wf.finish({
     state = "not_started", summary = "Nothing was changed: you did not approve" .. why .. ". No model was called.", cost_usd = 0,
-  }))
+  })
 end
 
 local cost, stopped, no_money = 0, nil, false
@@ -250,8 +250,8 @@ end
 say(string.format("Cost: %.2f USD of at most %.2f.", cost, max_cost))
 say("Nothing is merged, pushed or deleted.")
 
-return workflow.complete(json.encode({
+return wf.finish({
   state = no_money and "stopped_at_cost" or "done", summary = table.concat(lines, "\n"), branch = plan.branch,
   built = json.array(built), failed = json.array(failed), blocked = json.array(blocked), notes = json.array(notes),
   cost_usd = cost, max_cost_usd = max_cost,
-}))
+})

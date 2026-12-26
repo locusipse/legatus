@@ -252,7 +252,7 @@ func TestARehearsalThatFailsSaysWhichPartAndLeavesNothing(t *testing.T) {
 	j := rehearsalIn(t, "#!/bin/sh\necho 'error: no such folder' >&2\nexit 1\n")
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
-	if tried := worker(t, j, nil); tried.OK || !strings.Contains(tried.Why, "loading the workflows in Centurion") || !strings.Contains(tried.Why, "no such folder") {
+	if tried := worker(t, j, nil); tried.OK || !strings.Contains(tried.Why, "loading the build in Centurion") || !strings.Contains(tried.Why, "no such folder") {
 		t.Error(tried)
 	}
 	leftIn(t, tmp)
