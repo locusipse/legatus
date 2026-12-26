@@ -103,6 +103,9 @@ The repositories themselves are only read, with git, at `HEAD`: `config --get`,
 Used by `lgs build` ([internal/build](../internal/build)). `lgs` reads no file
 of Forma's and imports none of its code.
 
+What a build reads was built and tested against Forma
+`70356d1ea3fe27830c6c041bf23102c5830d66db`; an older Forma has no `forma units`.
+
 | Relied on | Used for |
 |---|---|
 | `forma units [--node N] [--at NAME=COMMIT]... [--spec UNIT]... <project>` writes nothing and prints one JSON object, `"forma":"units"`, `"version":1`: `project`, `graph`, `committed`, `repositories` (`name`, `path`, `head`, `base`, `from`, `left`, `last`, and `problem` on one that cannot be built from), `units` in the order of the plan (`unit`, `id`, `key`, `repository`, `path`, `language`, `waits`, `covers`, `evals` and `shared` with `method` and `commands`, `spec` for each unit asked, `built` with `state` `built`, `changed`, `undone`, `never`, or `unknown` for a unit in a repository that cannot be read or is not there), `selected`, `unowned`, `results`; or `refused` and `why` with exit 1, as for an `--at` commit that cannot be read | everything about the design, and what is built at a commit |
@@ -125,9 +128,10 @@ Forma-Eval: <eval ID> <pass|skip>      (one line each)
 Forma-Judged: "<Go-quoted file name>"  (one line each, sorted, no doubles)
 ```
 
-[testdata/contract/](../testdata/contract) holds one message and one answer of
-`forma units`; Forma's repository holds the same two files, and each side has a
-test that fails when its own side changes.
+[testdata/contract/](../testdata/contract) holds one message, one answer of
+`forma units` and two of `forma green` (green and not); Forma's repository holds
+the same four files, and each side has a test that fails when its own side
+changes.
 
 ## Planar
 
