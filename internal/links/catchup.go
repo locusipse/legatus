@@ -322,7 +322,7 @@ func (b Behind) summary(x Draft, rows []string) string {
 		fmt.Fprintf(&s, "  - the record of the link of %s to %s moves to commit %s of %s (%s), as one commit\n", quoted(m.NodeName), named(m.Names, m.Item), short(m.Commit), quoted(m.OtherN), line(m.To, maxName))
 	}
 	if len(rows) > 0 {
-		s.WriteString("  - the fixes above are a change set that is accepted, as one commit\n")
+		s.WriteString("  - the fixes above are a change set that is accepted and committed\n")
 	}
 	s.WriteString("\nApproving does all of it. Rejecting changes nothing")
 	if b.Touched() {
