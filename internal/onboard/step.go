@@ -3,6 +3,7 @@ package onboard
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -93,6 +94,9 @@ func (t Tools) Step(ctx context.Context, name string, in io.Reader, out io.Write
 }
 
 func (t Tools) read(ctx context.Context, folder string) (ReadAnswer, error) {
+	if err := t.waitForLeft(ctx, folder); err != nil {
+		return ReadAnswer{}, err
+	}
 	f, err := t.Facts(ctx, folder)
 	if err != nil {
 		return ReadAnswer{}, err
@@ -110,6 +114,22 @@ func (t Tools) read(ctx context.Context, folder string) (ReadAnswer, error) {
 	}
 	out.Resume = f.resume(record)
 	return out, nil
+}
+
+// waitForLeft waits, when the folder's approved plan is not carried out whole, for
+// what still changes projects: a step that was killed may leave a command of
+// forma that goes on making one and holds the lock, and what is read before
+// its end is stale once the person has answered.
+func (t Tools) waitForLeft(ctx context.Context, folder string) error {
+	record, err := t.Load(folder)
+	if err != nil || record.Asked == "" || record.Done {
+		return err
+	}
+	err = tool.WaitFree(ctx, t.lockFile(), readWaits)
+	if errors.Is(err, tool.ErrLocked) {
+		return errors.New("another change to projects has not ended, so the folder was not read and nothing was changed: run 'lgs .' again when it has")
+	}
+	return err
 }
 
 // resume is the reply that carries out the rest of a recorded plan, or nil
@@ -171,7 +191,7 @@ func (t Tools) plan(ctx context.Context, x Proposal) (f *Facts, plan Plan, refus
 		return
 	}
 	if f.Digest() != x.Digest {
-		return f, plan, "the repositories or the projects changed; they are read again", true, nil
+		return f, plan, "the repositories or the projects changed", true, nil
 	}
 	reply, bad := ParseReply(x.Reply)
 	if bad == nil {

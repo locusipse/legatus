@@ -231,7 +231,8 @@ Forma's first extraction may ask you to add its workflow folder to Centurion's
 A project that cannot be made does not stop the others: it is listed with the
 reason. `lgs .` again goes on from what is there, after a stop or a kill too,
 with no project or note made twice; what was approved and not made is shown
-again with no model turn. A plan starts each extraction once; a later plan that
+again with no model turn. Before it reads, it waits for what still changes
+projects, such as a command a killed step left, a few minutes at most. A plan starts each extraction once; a later plan that
 chooses the project again starts it again. What was chosen and has not started
 stays chosen, also when making the projects was cut short or its project could
 not be made yet: the next question names it, and whatever you answer it keeps
