@@ -120,3 +120,34 @@ func TestBuildWithTheRealPrograms(t *testing.T) {
 		t.Fatal(err, string(out))
 	}
 }
+
+// A unit that keeps failing stops the units that require it, and nothing is
+// committed for them; and what changes under a run at its question stops it.
+func TestAFailingBuildWithTheRealPrograms(t *testing.T) {
+	// The builder of the first unit never writes the file its eval looks for.
+	w := newInstall(t, fakehost.Replies{Build: map[string]map[string]string{"shelf.model": {"wrong.txt": "x\n"}}})
+	_, repo := w.desk()
+	log := func() string {
+		return w.run(repo, "git", "log", "--all", "--format=%s")
+	}
+
+	term := faketerm.Start(t, w.lgsIn(repo, "build"))
+	term.Wait("Approve to start")
+	approve(term)
+	code := term.Exit()
+	if code != ExitFailed || !strings.Contains(flat(term.Text()), "no unit passed: shelf.model") {
+		t.Fatalf("exit %d\n%s", code, term.Text())
+	}
+	if strings.Contains(log(), "Build:") || strings.Count(w.run(repo, "git", "worktree", "list"), "\n") != 1 {
+		t.Fatal(log(), w.run(repo, "git", "worktree", "list"))
+	}
+
+	term = faketerm.Start(t, w.lgsIn(repo, "build"))
+	term.Wait("Approve to start")
+	// The failed build made its branch, with nothing on it.
+	w.run(repo, "git", "checkout", "-q", "-b", "forma/build-2")
+	approve(term)
+	if code := term.Exit(); code != ExitFailed || !strings.Contains(flat(term.Text()), "forma/build-2") || strings.Contains(log(), "Build:") {
+		t.Fatalf("exit %d\n%s", code, term.Text())
+	}
+}
