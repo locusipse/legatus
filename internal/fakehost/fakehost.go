@@ -34,6 +34,8 @@ type Replies struct {
 	Build map[string]map[string]string `json:"build"`
 	// Reads is what the builder of a unit asks to open before it writes.
 	Reads map[string][]string `json:"reads"`
+	// BuildUSD is what each turn of a build costs, when it is set.
+	BuildUSD float64 `json:"build_usd"`
 	// NoVerdicts makes the judge answer with none.
 	NoVerdicts bool `json:"no_verdicts"`
 }
@@ -262,6 +264,9 @@ func answer(file string, in io.Reader, out io.Writer) error {
 		said = map[string]any{"read": []string{}, "verdicts": verdicts}
 	default:
 		return fmt.Errorf("unknown task %q", x.Task)
+	}
+	if r.BuildUSD > 0 && (x.Task == "build" || x.Task == "judge") {
+		cost = r.BuildUSD
 	}
 	return standin.Result(out, said, cost)
 }

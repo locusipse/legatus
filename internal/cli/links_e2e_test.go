@@ -149,8 +149,10 @@ func (w *world) links() []string {
 	return all
 }
 
-// newInstall is an install of the real programs, in a home of its own.
-func newInstall(t *testing.T, replies fakehost.Replies) *world {
+// newInstall is an install of the real programs, in a home of its own, with
+// lgs built with the flags of go build given. While root/hook-forma or root/hook-centurion is there, that
+// program runs it first.
+func newInstall(t *testing.T, replies fakehost.Replies, flags ...string) *world {
 	t.Helper()
 	programs := map[string]string{}
 	for name, env := range map[string]string{"centurion": "LGS_E2E_CENTURION", "centuriond": "LGS_E2E_CENTURIOND", "forma": "LGS_E2E_FORMA", "planar": "LGS_E2E_PLANAR"} {
@@ -171,7 +173,7 @@ func newInstall(t *testing.T, replies fakehost.Replies) *world {
 
 	// The real lgs: a step of a run is it, with only the settings granted.
 	built := filepath.Join(root, "lgs-built")
-	w.run("../..", "go", "build", "-o", built, "./cmd/lgs")
+	w.run("../..", "go", append(append([]string{"build"}, flags...), "-o", built, "./cmd/lgs")...)
 	program, err := os.ReadFile(built)
 	if err != nil {
 		t.Fatal(err)
@@ -189,6 +191,9 @@ func newInstall(t *testing.T, replies fakehost.Replies) *world {
 				slow = "if [ \"$1\" = record ] && rm '" + root + "/slow' 2>/dev/null; then echo $PPID >'" + root + "/applying'; sleep 3; fi\n"
 				// And with root/slownew, one project is made slowly.
 				slow += "if [ \"$1 $2\" = 'project new' ] && rm '" + root + "/slownew' 2>/dev/null; then echo $PPID >'" + root + "/applying'; sleep 3; fi\n"
+			}
+			if name != "planar" {
+				slow += "if [ -e '" + root + "/hook-" + name + "' ]; then . '" + root + "/hook-" + name + "'; fi\n"
 			}
 			comps[component]["bin/"+name] = "#!/bin/sh\n" + slow + "exec '" + programs[name] + "' \"$@\"\n"
 		}
