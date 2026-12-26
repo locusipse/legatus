@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -90,12 +91,12 @@ func (b *builds) built(id string) (in struct {
 
 func TestWhatStopsABuildEarly(t *testing.T) {
 	b := newBuilds(t)
-	for _, args := range [][]string{{"build", "--max-cost", "0.01"}, {"build", "--max-cost", "much"}, {"build", "--run", "run-1", "model"}} {
+	for _, args := range [][]string{{"build", "--max-cost", "0.01"}, {"build", "--max-cost", "much"}, {"build", "--max-cost", "50.01"}} {
 		if code, out := b.run(b.code, args...); code != ExitUsage {
 			t.Error(args, code, out)
 		}
 	}
-	b.d.NotGreen = []string{"the question app.which is open"}
+	b.d.Open = []string{"app.which"}
 	b.d.Save(t, b.design)
 	code, out := b.run(b.code, "build", "app")
 	for _, want := range []string{"app.which", "nothing is built", "Forma's queue", "'forma'"} {
@@ -103,7 +104,7 @@ func TestWhatStopsABuildEarly(t *testing.T) {
 			t.Error(code, "no", want, "in", out)
 		}
 	}
-	b.d.NotGreen, b.d.Uncommitted = nil, true
+	b.d.Open, b.d.Uncommitted = nil, true
 	b.d.Save(t, b.design)
 	if code, out := b.run(b.code, "build", "app"); code != ExitFailed || !strings.Contains(out, "not committed") {
 		t.Error(code, out)
@@ -116,6 +117,32 @@ func TestWhatStopsABuildEarly(t *testing.T) {
 	b.committed("model", "forma/build-1")
 	if code, out := b.run(b.code, "build", "model", "app"); code != ExitOK || !strings.Contains(out, "there is nothing to build: 1 units are built and current") {
 		t.Error(code, out)
+	}
+	// What the plan would refuse is refused before a run: a limit too small, a
+	// repository with changes and one git cannot commit in.
+	b.d.Units = append(b.d.Units, fakeforma.Unit{Name: "loans", ID: "ID-loans", Key: "k1", Repository: "desk", Waits: []string{}})
+	b.d.Save(t, b.design)
+	if code, out := b.run(b.code, "build", "--max-cost", "0.05", "app"); code != ExitFailed || !strings.Contains(out, "--max-cost sets the limit") {
+		t.Error(code, out)
+	}
+	untracked := filepath.Join(b.code, "untracked")
+	if err := os.WriteFile(untracked, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := b.run(b.code, "build", "app"); code != ExitFailed || !strings.Contains(out, "1 file with changes that are not committed") {
+		t.Error(code, out)
+	}
+	if err := os.Remove(untracked); err != nil {
+		t.Fatal(err)
+	}
+	nobody := b.command("build", "app")
+	nobody.Dir = b.code
+	// The identity of the tests' commits comes from the environment here.
+	nobody.Env = append(slices.DeleteFunc(nobody.Environ(), func(v string) bool {
+		return strings.HasPrefix(v, "GIT_AUTHOR_") || strings.HasPrefix(v, "GIT_COMMITTER_") || strings.HasPrefix(v, "GIT_CONFIG_GLOBAL=")
+	}), "GIT_CONFIG_GLOBAL="+os.DevNull)
+	if out, err := nobody.CombinedOutput(); exit(err) != ExitFailed || !strings.Contains(string(out), "git has no identity to commit with") {
+		t.Error(exit(err), string(out))
 	}
 	// A forma without units.
 	b.write("bin/forma", "#!/bin/sh\nexit 2\n", 0o755)
@@ -152,6 +179,7 @@ func TestABuildIsStartedOnceAndJoined(t *testing.T) {
 	// joins it and says its limit.
 	term = faketerm.Start(t, b.command("build", "app", "--max-cost", "3"))
 	term.Wait("at most 10.00 USD")
+	term.Wait("keeps the node and the options it was started with")
 	b.linked.d.End("run-1", "completed", `{"summary":"Built."}`)
 	finished(t, term, "Built.")
 	if n := len(b.linked.d.Runs()); n != 1 {

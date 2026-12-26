@@ -130,7 +130,6 @@ func (a *app) tree() etcli.Cmd {
 					"the current directory's project. Run it again to come back to a build under way.",
 				Flags: []etcli.Flag{
 					{Long: "--max-cost", ValueName: "USD", Desc: "The most the model calls may cost, from 0.05 to 50 (default 10)"},
-					{Long: "--run", ValueName: "ID", Desc: "Show the build with this run ID, also one that has ended"},
 					{Long: "--stop", Kind: etcli.Bool, Default: false, Desc: "Stop the project's build; what it committed stays on its branch"},
 				},
 				Positionals: []etcli.Positional{

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,7 +25,6 @@ type buildArgs struct {
 	Node    *string
 	Project *string
 	MaxCost *string
-	Run     *string
 	Stop    bool
 }
 
@@ -43,6 +43,9 @@ var needBuild = []run.Need{
 // at a time: with more of those, a build outlives more such deaths.
 var buildBudget = map[string]int64{
 	"input_bytes": 256 << 20, "result_bytes": 256 << 20, "evidence_bytes": 256 << 20, "activity_concurrency": 16,
+	// Of the whole run and its child runs: a unit takes some twenty activities,
+	// and more when it is tried again. This is the most Centurion allows.
+	"attempt_ceiling": 65536,
 }
 
 // buildTools finds the programs the work asks.
@@ -91,21 +94,18 @@ func named(ctx context.Context, t build.Tools, node, project *string) (links.Pro
 func (a *app) build(ctx context.Context, args *buildArgs) error {
 	max := build.DefaultUSD
 	if args.MaxCost != nil {
-		v, err := usd(*args.MaxCost, build.MostUSD)
+		v, err := usd(*args.MaxCost, math.Inf(1))
 		if err != nil {
 			return err
 		}
+		if v > build.MostUSD {
+			return fmt.Errorf("%w: --max-cost takes at most %.0f US dollars for a build", errUsage, build.MostUSD)
+		}
 		max = v
-	}
-	if args.Run != nil && (args.Node != nil || args.MaxCost != nil || args.Stop) {
-		return fmt.Errorf("%w: --run shows one run, and takes nothing else", errUsage)
 	}
 	c, err := a.work()
 	if err != nil {
 		return err
-	}
-	if args.Run != nil {
-		return c.Follow(ctx, *args.Run)
 	}
 	if err := c.Check(ctx, needBuild); err != nil {
 		return err
@@ -126,6 +126,9 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	if args.Stop {
 		return a.stopBuild(ctx, c, t, req, p)
 	}
+	if args.Node != nil || args.MaxCost != nil {
+		req.Kept = "it keeps the node and the options it was started with; to start over: 'lgs build --stop', then 'lgs build' again"
+	}
 	if joined, err := c.Join(ctx, req); joined || err != nil {
 		a.tidy(ctx, c, t, req, p.ID)
 		return err
@@ -141,7 +144,7 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		return fmt.Errorf("%s", g.NotGreen(node, p.Name))
 	}
 	// With nothing to build there is no run.
-	answer, err := t.Units(ctx, p.ID, node, "", nil)
+	answer, err := t.Units(ctx, p.ID, node, nil)
 	switch {
 	case err != nil:
 		return err
@@ -154,10 +157,17 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		a.say("there is nothing to build: %d units are built and current; nothing was changed", done)
 		return nil
 	}
+	// What the plan would refuse is refused before a run is started.
+	switch kind, why, _, err := answer.Ready(ctx, max); {
+	case err != nil:
+		return err
+	case kind != "":
+		return fmt.Errorf("%s; nothing was started or changed", strings.TrimSuffix(why, ", and nothing was started"))
+	}
 	// The plan looks at each repository with the person's settings there.
 	folders := []string{p.Folder}
-	for _, r := range p.Repositories {
-		if r.Path != "" {
+	for _, r := range answer.Repositories {
+		if r.Path != "" && r.Problem == "" {
 			folders = append(folders, r.Path)
 		}
 	}
@@ -188,7 +198,7 @@ func (a *app) tidy(ctx context.Context, c *run.Client, t build.Tools, req run.Re
 		err = t.Tidy(ctx, project)
 	}
 	if err != nil {
-		a.say("the build's worktrees are still there; lgs build removes them: %v", err)
+		a.say("tidying up after the last build: %v", err)
 	}
 }
 
@@ -210,6 +220,10 @@ func (a *app) stopBuild(ctx context.Context, c *run.Client, t build.Tools, req r
 		if on, err := c.Active(ctx, req); err == nil && on == "" {
 			break
 		}
+	}
+	if on, err := c.Active(ctx, req); err != nil || on != "" {
+		a.say("the build has not ended yet: it may still be running a command. Its worktrees stay; 'lgs build --stop' again removes them once it has ended")
+		return nil
 	}
 	a.tidy(ctx, c, t, req, p.ID)
 	a.say("what it committed stays on its branch; lgs build goes on from it")

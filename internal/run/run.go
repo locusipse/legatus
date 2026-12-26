@@ -94,6 +94,8 @@ type Request struct {
 	Covers []string
 	// Budget is what the run is given more or less of than other work.
 	Budget map[string]int64
+	// Kept is said on joining, of what was asked that the run does not take up.
+	Kept string
 }
 
 // Client starts and follows work.
@@ -391,7 +393,7 @@ func (c *Client) Join(ctx context.Context, req Request) (bool, error) {
 	if !on {
 		return false, err
 	}
-	c.joining(r)
+	c.joining(r, req)
 	return true, c.follow(ctx, d, r.Run, c.Views[req.Workflow])
 }
 
@@ -413,7 +415,7 @@ func (c *Client) begin(ctx context.Context, d *daemon, dc *conn, centurion strin
 		if on, err := running(ctx, dc, r.Run); err != nil {
 			return "", err
 		} else if on {
-			c.joining(r)
+			c.joining(r, req)
 			return r.Run, nil
 		}
 		r = record{}
@@ -424,7 +426,7 @@ func (c *Client) begin(ctx context.Context, d *daemon, dc *conn, centurion strin
 		if slices.ContainsFunc(req.Covers, func(x string) bool { return !slices.Contains(other.Covers, x) }) {
 			return "", fail(ExitFailed, "part of this is already under way, and nothing was started: follow it with '%s', and run this again when it has ended", ComeBack(other.Run))
 		}
-		c.joining(other)
+		c.joining(other, req)
 		return other.Run, nil
 	}
 	for i, name := range names {
@@ -472,10 +474,13 @@ func (c *Client) begin(ctx context.Context, d *daemon, dc *conn, centurion strin
 	return r.Run, save(path, r)
 }
 
-func (c *Client) joining(r record) {
+func (c *Client) joining(r record, req Request) {
 	c.say("this is already under way; joining it")
 	if r.Limit != "" {
 		c.say("its limit is that of the start that made it, whatever is asked now: %s", r.Limit)
+	}
+	if req.Kept != "" {
+		c.say("%s", req.Kept)
 	}
 }
 
