@@ -640,7 +640,7 @@ func dieDuringAnApply(t *testing.T, step bool) {
 	w.killWhileApplying(term, step)
 	w.waitLong(term, "1 link repaired.")
 	finished(t, term, "1 link repaired.")
-	if got := strings.Join(w.links(), "\n"); !strings.Contains(got, "core.checkout place_order latest current") || commits() != before+2 {
+	if got := strings.Join(w.links(), "\n"); !strings.Contains(got, "core.checkout place_order latest current") || commits() != before+3 {
 		t.Fatal(commits()-before, got)
 	}
 
@@ -651,7 +651,7 @@ func dieDuringAnApply(t *testing.T, step bool) {
 	w.killWhileApplying(term, step)
 	w.waitLong(term, "with the fixes")
 	finished(t, term, "with the fixes")
-	if got := strings.Join(w.links(), "\n"); !strings.Contains(got, "core.basket price pinned current") || commits() != before+2 {
+	if got := strings.Join(w.links(), "\n"); !strings.Contains(got, "core.basket price pinned current") || commits() != before+3 {
 		t.Fatal(commits()-before, got)
 	}
 }

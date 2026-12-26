@@ -23,10 +23,17 @@ type stand struct {
 const standIn = `#!/bin/sh
 s='@S@'
 commit() { echo "$1" >> "$s/app/graph/log"; git -C "$s/app" add -f graph/log; git -C "$s/app" commit -q -m "$1"; }
+# forma commits an accepted change and its proposal, not the drop; an older one
+# does not, as the stand-in with a file "old-forma" beside it.
+accept() { [ -f "$s/old-forma" ] && return 0
+	set -- graph/LIB-1/text.md graph/PROP-1/node.json graph/PROP-1/change.diff graph/PROP-1/report.json
+	git -C "$s/app" add -f "$@"
+	git -C "$s/app" commit -q -m "Accept: $(cat "$s/proposal")" -- "$@"; }
 # A file named for a moment makes the stand-in do something then, once.
 at() { [ -f "$s/$1" ] || return 0; rm "$s/$1"; case $1 in
 	kill-*) kill -9 $PPID; exit 1 ;;
 	wait-*) : > "$s/waiting"; sleep 1 ;;
+	mine-*) echo mine > "$s/app/graph/mine"; git -C "$s/app" add graph/mine; git -C "$s/app" commit -q -m mine -- graph/mine ;;
 	edit-*) echo mine > "$s/app/graph/LIB-9/node.json" ;;
 	finder-*) for d in . LIB-1 PROP-1; do echo x > "$s/app/graph/$d/.DS_Store"; done ;;
 	esac; }
@@ -41,8 +48,8 @@ case "$1 $2" in
 "project list") echo '[{"id":"PRJ-app","name":"app","folder":"'$s'/app"},{"id":"PRJ-shop","name":"shop","folder":"'$s'/shop"}]' ;;
 "drop --name") echo "$3" > "$s/drop"; cat >/dev/null; folder "$4" DROP-1 text.md ;;
 "intake "*) cat "$s/intake.json" ;;
-"propose "*) cat >/dev/null; folder "$7" PROP-1 change.diff report.json; echo '{"id":"P","applies":true}' ;;
-"record "*) echo now > "$s/app/graph/LIB-1/text.md"; at finder-record; at edit-record; at kill-record; at wait-record; show after.json ;;
+"propose "*) grep -o '"name":"lgs-[0-9a-f]*"' | cut -d'"' -f4 > "$s/proposal"; folder "$7" PROP-1 change.diff report.json; echo '{"id":"P","applies":true}' ;;
+"record "*) echo now > "$s/app/graph/LIB-1/text.md"; at finder-record; at edit-record; at kill-record; at wait-record; at mine-before; accept; at kill-accepted; at wait-accepted; at mine-accepted; at kill-shown; show after.json ;;
 "query "*) case "$3" in
 	status) echo '{"nodes":[{"id":"LIB-2","name":"core.orders","total":1}]}' ;;
 	node) echo '{"id":"LIB-1","name":"core.checkout","intent":"checks out"}' ;;

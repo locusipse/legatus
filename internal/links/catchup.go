@@ -322,7 +322,7 @@ func (b Behind) summary(x Draft, rows []string) string {
 		fmt.Fprintf(&s, "  - the record of the link of %s to %s moves to commit %s of %s (%s), as one commit\n", quoted(m.NodeName), named(m.Names, m.Item), short(m.Commit), quoted(m.OtherN), line(m.To, maxName))
 	}
 	if len(rows) > 0 {
-		s.WriteString("  - the fixes above are a change set that is accepted, as one commit\n")
+		s.WriteString("  - the fixes above are a change set that is accepted and committed\n")
 	}
 	s.WriteString("\nApproving does all of it. Rejecting changes nothing")
 	if b.Touched() {
@@ -349,7 +349,7 @@ func (t Tools) checkDraft(ctx context.Context, x Draft) (Behind, []Edit, Checked
 		err = t.copied(ctx, b.Project, func(folder string) error {
 			d, err := t.drop(ctx, folder, "lgs catch-up tries a change set.")
 			if err == nil {
-				_, err = t.propose(ctx, folder, d, why(x), edits)
+				_, err = t.propose(ctx, folder, d, "lgs-"+random(), why(x), edits)
 			}
 			return err
 		})

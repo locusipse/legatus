@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -72,10 +73,12 @@ func TestAKilledApplyIsPutBack(t *testing.T) {
 		at      string
 		commits int // of the whole change
 	}{
-		"repair, after forma committed": {true, "kill-add", 2},
-		"repair, half accepted":         {true, "kill-record", 2},
-		"catch-up, after forma moved":   {false, "kill-move", 2},
-		"catch-up, half accepted":       {false, "kill-record", 2},
+		"repair, after forma committed": {true, "kill-add", 3},
+		"repair, half accepted":         {true, "kill-record", 3},
+		"repair, after the accept":      {true, "kill-accepted", 3},
+		"catch-up, after forma moved":   {false, "kill-move", 3},
+		"catch-up, half accepted":       {false, "kill-record", 3},
+		"catch-up, after the accept":    {false, "kill-accepted", 3},
 	} {
 		for _, next := range []string{"looked at", "asked again"} {
 			t.Run(name+", "+next, func(t *testing.T) {
@@ -193,6 +196,180 @@ func TestAnUnnotedCommitIsKept(t *testing.T) {
 	if err != nil || !strings.Contains(note, ref) || s.git("app", "rev-parse", ref) != head || s.git("app", "rev-parse", "HEAD") != start {
 		t.Fatal(note, err)
 	}
+}
+
+// A stop sent while forma accepts leaves nothing of the change, though forma
+// has committed it by then.
+func TestAStopAroundTheAccept(t *testing.T) {
+	for _, repair := range []bool{true, false} {
+		for _, at := range []string{"wait-record", "wait-accepted"} {
+			name := "catch-up, " + at
+			if repair {
+				name = "repair, " + at
+			}
+			t.Run(name, func(t *testing.T) {
+				s := newStand(t)
+				a := s.apply(repair)
+				start := s.git("app", "rev-parse", "HEAD")
+				s.write(at, "", 0o644)
+				s.stop(a)
+				if s.git("app", "rev-parse", "HEAD") != start || s.git("app", "status", "--porcelain", "--untracked-files=all") != "" {
+					t.Fatal(s.git("app", "log", "--oneline"))
+				}
+				if _, err := os.Stat(s.tools.journalFile("PRJ-app")); !errors.Is(err, fs.ErrNotExist) {
+					t.Fatal("the journal is kept:", err)
+				}
+			})
+		}
+	}
+}
+
+// A commit a person made while forma accepted is not taken for the change's,
+// before forma's commit or after it: nothing of the history is taken off.
+func TestAPersonsCommitDuringTheAcceptIsRefused(t *testing.T) {
+	ctx := context.Background()
+	for _, at := range []string{"mine-before", "mine-accepted"} {
+		for _, how := range []string{"stopped", "killed", "an older forma, stopped"} {
+			t.Run(at+", "+how, func(t *testing.T) {
+				s := newStand(t)
+				d := s.behind("new")
+				s.write(at, "", 0o644)
+				if how != "stopped" && how != "killed" {
+					s.write("old-forma", "", 0o644)
+				}
+				if how == "killed" {
+					// After the person's commit.
+					s.write("kill-shown", "", 0o644)
+					_ = s.process(asked{Draft: &d}).Run()
+				} else {
+					s.write("wait-accepted", "", 0o644)
+					s.stop(asked{Draft: &d})
+				}
+				head := s.git("app", "rev-parse", "HEAD")
+				_, err := s.tools.Recover(ctx, "PRJ-app")
+				if err == nil || !strings.Contains(err.Error(), "another commit") || s.git("app", "rev-parse", "HEAD") != head ||
+					s.git("app", "log", "-1", "--format=%s", "--", "graph/mine") != "mine" {
+					t.Fatal(err, s.git("app", "log", "--oneline"))
+				}
+			})
+		}
+	}
+}
+
+// With a forma that commits nothing on record, a change is one commit less, and
+// a stopped or killed one is put back the same.
+func TestAnOlderFormaThatCommitsNothing(t *testing.T) {
+	ctx := context.Background()
+	for _, repair := range []bool{true, false} {
+		for _, how := range []string{"applied", "wait-accepted", "kill-accepted"} {
+			t.Run(fmt.Sprint(repair, " ", how), func(t *testing.T) {
+				s := newStand(t)
+				a := s.apply(repair)
+				s.write("old-forma", "", 0o644)
+				start, commits := s.git("app", "rev-parse", "HEAD"), s.commits()
+				switch how {
+				case "applied":
+					var got Applied
+					var err error
+					if repair {
+						got, err = s.tools.Repair(ctx, *a.Repair)
+					} else {
+						got, err = s.tools.CatchUp(ctx, *a.Draft)
+					}
+					if err != nil || !got.Applied || s.commits() != commits+2 {
+						t.Fatal(got, err, s.git("app", "log", "--oneline"))
+					}
+					return
+				case "wait-accepted":
+					s.write(how, "", 0o644)
+					s.stop(a)
+				default:
+					s.write(how, "", 0o644)
+					_ = s.process(a).Run()
+					if note, err := s.tools.Recover(ctx, "PRJ-app"); err != nil || !strings.Contains(note, "cut short") {
+						t.Fatal(note, err)
+					}
+				}
+				if s.git("app", "rev-parse", "HEAD") != start || s.git("app", "status", "--porcelain", "--untracked-files=all") != "" {
+					t.Fatal(s.git("app", "log", "--oneline"))
+				}
+			})
+		}
+	}
+}
+
+// A journal of an earlier version names no proposal and did not note forma's
+// commit of it. The change it was left by is put back, and no other commit is
+// taken for it.
+func TestAJournalThatNamesNoProposalIsPutBack(t *testing.T) {
+	ctx := context.Background()
+	// The commits of a change after its first, which the journal noted: forma's
+	// of the proposal, then this package's.
+	for name, x := range map[string]struct {
+		subject string
+		file    string
+		ours    bool // committed
+		noted   bool // of it
+		back    bool
+	}{
+		"stopped":                      {"Accept: lgs-0a1b2c3d4e5f", "LIB-1/text.md", true, true, true},
+		"killed before ours":           {"Accept: lgs-0a1b2c3d4e5f", "LIB-1/text.md", false, false, true},
+		"killed before ours was noted": {"Accept: lgs-0a1b2c3d4e5f", "LIB-1/text.md", true, false, true},
+		"a person's subject":           {"Accept: the new limits", "LIB-1/text.md", true, true, false},
+		"a node it does not cover":     {"Accept: lgs-0a1b2c3d4e5f", "LIB-9/node.json", true, true, false},
+		"a file beside the graph":      {"Accept: lgs-0a1b2c3d4e5f", "../mine", false, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStand(t)
+			s.write("app/graph/LIB-9/node.json", "app", 0o644)
+			s.git("app", "add", "graph")
+			s.git("app", "commit", "-q", "-m", "another node")
+			p := Project{ID: "PRJ-app", Name: "app", Folder: filepath.Join(s.root, "app")}
+			start := s.git("app", "rev-parse", "HEAD")
+			commit := func(file, subject string) string {
+				s.write("app/graph/"+file, subject, 0o644)
+				s.git("app", "add", "graph/"+file)
+				s.git("app", "commit", "-q", "-m", subject)
+				return s.git("app", "rev-parse", "HEAD")
+			}
+			j := journal{Project: p, Branch: branch(ctx, p), Start: start, Asked: "x",
+				Commits: []string{commit("log", "Move a link record")},
+				Nodes:   []string{"LIB-1"}, Folders: []string{"", "LIB-1", "LIB-9"}}
+			commit(x.file, x.subject)
+			if x.ours {
+				last := commit("DROP-1/text.md", catchUpMessage)
+				if x.noted {
+					j.Commits = append(j.Commits, last)
+				}
+			}
+			if err := s.tools.save(j); err != nil {
+				t.Fatal(err)
+			}
+			head := s.git("app", "rev-parse", "HEAD")
+			note, err := s.tools.Recover(ctx, "PRJ-app")
+			if !x.back {
+				if err == nil || s.git("app", "rev-parse", "HEAD") != head {
+					t.Fatal(note, err, s.git("app", "log", "--oneline"))
+				}
+				return
+			}
+			if err != nil || !strings.Contains(note, "cut short") || s.git("app", "rev-parse", "HEAD") != start ||
+				s.git("app", "status", "--porcelain", "--untracked-files=all") != "" {
+				t.Fatal(note, err, s.git("app", "log", "--oneline"))
+			}
+		})
+	}
+}
+
+// apply is a repair or a catch-up, for a process of its own.
+func (s *stand) apply(repair bool) asked {
+	s.t.Helper()
+	if repair {
+		p := s.broken()
+		return asked{Repair: &p}
+	}
+	d := s.behind("new")
+	return asked{Draft: &d}
 }
 
 // What git ignores in graph/ is the person's: an apply does not commit it. A

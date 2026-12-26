@@ -192,7 +192,7 @@ func (c Card) check(x Proposal) Checked {
 	for _, name := range x.Names {
 		fmt.Fprintf(&b, "  - a link from %s to %s of %s is added (%s), as one commit\n", quoted(c.Node.Name), quoted(name), quoted(c.OtherN), c.Follow)
 	}
-	fmt.Fprintf(&b, "  - the link to %s is removed by a change set that is accepted, as one commit\n", c.name())
+	fmt.Fprintf(&b, "  - the link to %s is removed by a change set that is accepted and committed\n", c.name())
 	b.WriteString("\nApproving does this. Rejecting changes nothing; a reason asks for another proposal.")
 	if b.Len() > maxSummary {
 		return Checked{Refused: "it is too long to show whole"}
