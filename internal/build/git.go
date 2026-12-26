@@ -178,12 +178,13 @@ func (r Repo) Linked(dir string) (Worktree, error) {
 	if err != nil {
 		return Worktree{}, err
 	}
-	want, err := os.Stat(dir)
+	// A link is no working tree of a build's.
+	want, err := os.Lstat(dir)
 	if err != nil {
 		return Worktree{}, err
 	}
 	for _, w := range list {
-		if have, err := os.Stat(w.Path); err == nil && os.SameFile(want, have) {
+		if have, err := os.Lstat(w.Path); err == nil && os.SameFile(want, have) {
 			if w.Main || w.Branch != "" {
 				break
 			}
@@ -238,6 +239,10 @@ func (r Repo) AddWorktree(dir, commit string) error {
 // RemoveWorktree removes a working tree a build made, with what is in it. One
 // that is not there is no error.
 func (r Repo) RemoveWorktree(dir string) error {
+	// Of a link only the link goes: git would remove what it points at.
+	if info, err := os.Lstat(dir); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return os.Remove(dir)
+	}
 	// Twice forced: one that was cut off while it was added is locked.
 	_, _ = r.git("worktree", "remove", "--force", "--force", dir)
 	return os.RemoveAll(dir)

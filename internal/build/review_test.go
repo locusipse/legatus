@@ -77,12 +77,7 @@ func (b *bench) buildAll(plan map[string]any) {
 	for _, name := range strings.Fields(strings.ReplaceAll(planned(plan), ",", " ")) {
 		b.built(name, map[string]string{name + ".txt": "x\n"}, `[]`)
 	}
-	only, _ := plan["only"].([]any)
-	more := map[string]any{}
-	if only != nil {
-		more["only"] = only
-	}
-	b.step("record", "", more)
+	b.step("record", "")
 	b.step("clean", "")
 }
 
@@ -182,7 +177,7 @@ func TestRecordKeepsWhatWasLoadedWhileItRan(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := b.call("record", map[string]any{"project": "PRJ-app", "graph": b.graph, "branch": b.branch})
+		_, err := b.call("record", map[string]any{"project": "PRJ-app", "graph": b.graph, "branch": b.branch, "only": b.only})
 		done <- err
 	}()
 	appeared(t, mark)
@@ -337,5 +332,105 @@ func TestStagesOfManyWaves(t *testing.T) {
 		if len(slices.Compact(built)) != c.waves*c.wide || len(stages) != c.stages || children != c.children {
 			t.Errorf("%d waves of %d: %d stages, %d children", c.waves, c.wide, len(stages), children)
 		}
+	}
+}
+
+// Clean up follows no link: not one a person put in the build's folder, and not
+// one an eval's command made.
+func TestCleanUpFollowsNoLink(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	other := newRepository(t, filepath.Join(b.root, "other"))
+	theirs := func(name string) string {
+		dir := filepath.Join(b.root, name)
+		gitIn(t, other, "worktree", "add", "-q", "--detach", dir)
+		if err := os.WriteFile(filepath.Join(dir, "uncommitted"), []byte("mine\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	put, made, checked, built := theirs("put"), theirs("made"), theirs("checked"), theirs("built")
+	// The command runs in check-*/tree of the build's folder.
+	script := filepath.Join(b.root, "link.sh")
+	if err := os.WriteFile(script, []byte("ln -sfn '"+made+"' ../../unit-made\nmkdir -p ../../check-x\nln -sfn '"+checked+"' ../../check-x/tree\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.add("shelf", command("LIB-shelf:invariant:1", "sh "+script))
+	b.plan("shelf")
+	mine := b.step("prepare", "shelf")["worktree"].(string)
+	folder := filepath.Dir(mine)
+	if err := os.WriteFile(filepath.Join(mine, "shelf.txt"), []byte("s\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	taken := b.step("take", "shelf")
+	b.step("check", "shelf", map[string]any{"base": taken["base"], "tree": taken["tree"]})
+	if err := os.Symlink(put, filepath.Join(folder, "unit-put")); err != nil {
+		t.Fatal(err)
+	}
+	// Also where a unit's own worktree would be.
+	if err := os.Symlink(built, filepath.Join(folder, "unit-model")); err != nil {
+		t.Fatal(err)
+	}
+	b.d.Nodes["model"] = []string{"model"}
+	b.step("prepare", "model")
+	b.step("clean", "")
+	for _, dir := range []string{put, made, checked, built} {
+		if _, err := os.Stat(filepath.Join(dir, "uncommitted")); err != nil {
+			t.Error("removed through a link:", err)
+		}
+	}
+	if _, err := os.Lstat(folder); !os.IsNotExist(err) || worktrees(t, b.code) != 1 || worktrees(t, other) != 5 {
+		t.Error(err, worktrees(t, b.code), worktrees(t, other))
+	}
+}
+
+// A branch merged after the question, in a repository the build does not use,
+// makes no command run that the question did not show.
+func TestAMergeElsewhereRunsNothingMore(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	two := newRepository(t, filepath.Join(b.root, "two"))
+	b.d.Repositories = append(b.d.Repositories, fakeforma.Repository{Name: "two", Path: two})
+	b.add("aa", b.recording("LIB-aa:invariant:1"))
+	b.unit("aa").Repository = "two"
+	b.save()
+	plan := b.plan("aa")
+	b.base = plan["repositories"].([]any)[0].(map[string]any)["base"].(string)
+	b.built("aa", map[string]string{"aa.txt": "x\n"}, `[]`)
+	b.step("record", "")
+	b.step("clean", "")
+	// The checkout moves on: what is on the branch does not count as built.
+	gitIn(t, two, "commit", "-qm", "on", "--allow-empty")
+	if err := os.Remove(filepath.Join(b.root, "ran")); err != nil {
+		t.Fatal(err)
+	}
+	plan = b.plan("model")
+	if strings.Contains(plan["summary"].(string), "LIB-aa") {
+		t.Fatal(plan["summary"])
+	}
+	b.built("model", map[string]string{"model.txt": "m\n"}, `[]`)
+	gitIn(t, two, "merge", "-q", "--no-edit", "forma/build-1")
+	b.step("record", "")
+	if ran, err := os.ReadFile(filepath.Join(b.root, "ran")); err == nil {
+		t.Fatalf("a command ran that was not shown: %s", ran)
+	}
+}
+
+// A commit made after the build recorded is recorded by tidying.
+func TestACommitAfterTheRecordIsRecorded(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.plan("")
+	b.built("model", map[string]string{"model.txt": "m\n"}, `[]`)
+	search := b.try("search", map[string]string{"search.txt": "s\n"}, searchVerdicts)
+	b.step("record", "")
+	if made := search.commit(); made["commit"] == nil {
+		t.Fatal(made)
+	}
+	if err := b.tools.Tidy(context.Background(), "PRJ-app"); err != nil {
+		t.Fatal(err)
+	}
+	if got, data := b.loaded(); got[searchID+":invariant:1"] != "pass" {
+		t.Fatal(data)
 	}
 }

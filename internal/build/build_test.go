@@ -112,6 +112,7 @@ type bench struct {
 	file, root, code    string
 	tools               Tools
 	graph, branch, base string
+	only                []any // whose commands the last question lists
 }
 
 func newBench(t *testing.T) *bench {
@@ -183,6 +184,9 @@ func (b *bench) plan(node string) map[string]any {
 	if err != nil {
 		b.t.Fatal(err)
 	}
+	if only, ok := plan["only"].([]any); ok {
+		b.only = only
+	}
 	if graph, ok := plan["graph"].(string); ok {
 		b.graph, b.branch = graph, plan["branch"].(string)
 		b.base = plan["repositories"].([]any)[0].(map[string]any)["base"].(string)
@@ -195,6 +199,9 @@ func (b *bench) plan(node string) map[string]any {
 func (b *bench) step(name, unit string, more ...map[string]any) map[string]any {
 	b.t.Helper()
 	input := map[string]any{"project": "PRJ-app", "unit": unit, "graph": b.graph, "branch": b.branch, "base": b.base}
+	if name == "record" {
+		input["only"] = b.only
+	}
 	for _, m := range more {
 		for k, v := range m {
 			input[k] = v

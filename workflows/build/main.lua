@@ -187,12 +187,15 @@ for number, stage in ipairs(plan.stages) do
           built[#built + 1] = { unit = u.unit, repository = u.repository, commit = each.commit }
         elseif each.state == "blocked" then
           block(u, each.on)
+        elseif each.state == "cost" then
+          -- The money ran out on it: it did not fail.
+          no_money = true
+          unpaid[#unpaid + 1] = u.unit
+          left(u, each.results, "not built: the cost limit is reached")
         else
           fail(u, each.why, each.results)
           if each.state == "stop" then
             stopped = each.why
-          elseif each.state == "cost" then
-            no_money = true
           end
         end
       end
@@ -202,7 +205,7 @@ end
 
 wf.phase("End")
 local recorded = step("record", {
-  graph = plan.graph, branch = plan.branch, results = json.array(failures), only = plan.only and json.array(plan.only),
+  graph = plan.graph, branch = plan.branch, results = json.array(failures), only = json.array(plan.only),
 }, CHECK_MS, true)
 if recorded.refused then
   notes[#notes + 1] = "The results were not recorded: " .. recorded.why
@@ -211,9 +214,10 @@ if recorded.refused then
   end
 end
 -- What the branch holds is built, also when the run of its unit did not say so.
-local commits, still = recorded.commits or {}, {}
+local commits, still, late = recorded.commits or {}, {}, {}
 for _, f in ipairs(failed) do
   if commits[f.unit] then
+    late[f.unit] = true
     built[#built + 1] = { unit = f.unit, repository = f.repository, commit = commits[f.unit] }
     notes[#notes + 1] = f.unit .. " was committed, though its build did not end well: " .. f.why
   else
@@ -271,7 +275,11 @@ for _, f in ipairs(failed) do
   say("Failed: " .. f.unit .. ": " .. first_line(f.why))
 end
 for _, b in ipairs(blocked) do
-  say("Not built: " .. b.unit .. ", which requires " .. b.on)
+  if late[b.on] then
+    say("Not built: " .. b.unit .. ", which requires " .. b.on .. ": that was not known to be committed in time, so run lgs build again")
+  else
+    say("Not built: " .. b.unit .. ", which requires " .. b.on)
+  end
 end
 if #unpaid > 0 then
   say("Not built, for the cost limit: " .. table.concat(unpaid, ", "))

@@ -249,39 +249,28 @@ func TestADaemonThatDiesDuringABuild(t *testing.T) {
 func TestABuildStopsAtItsCostLimit(t *testing.T) {
 	w := newInstall(t, fakehost.Replies{BuildUSD: 0.14})
 	_, repo := w.shelf(part{name: "model"}, part{name: "search", requires: "model"}, part{name: "loans", requires: "search"})
-	term := w.begin(repo, "--max-cost", "0.45")
+	// The money runs out on search, whose judge gets no turn, and before loans.
+	term := w.begin(repo, "--max-cost", "0.30")
 	approve(term)
 	finished(t, term, "Build stopped at its cost limit")
-	says(t, term, "Not built, for the cost limit: shelf.loans", "of at most 0.45")
-	if got := w.commits(repo); got != "shelf.search shelf.model" {
+	says(t, term, "Not built, for the cost limit: shelf.search, shelf.loans", "of at most 0.30")
+	if strings.Contains(flat(term.Text()), "Failed:") {
+		t.Error("a unit the money ran out on is said to have failed:\n" + term.Text())
+	}
+	if got := w.commits(repo); got != "shelf.model" {
 		t.Fatal(got, "\n", term.Text())
 	}
 	w.noWorktrees(repo)
 	term = w.begin(repo)
 	approve(term)
-	finished(t, term, "Built: shelf.loans")
+	finished(t, term, "Built: shelf.search")
+	says(t, term, "shelf.loans (")
 }
 
 // A feature of two repositories is built, each unit on its repository's branch.
 func TestABuildOfTwoRepositories(t *testing.T) {
 	w := newInstall(t, fakehost.Replies{})
-	folder, repo := w.shelf(part{name: "model"}, part{name: "search", requires: "model"})
-	two := filepath.Join(w.root, "two")
-	if err := os.Mkdir(two, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	w.run(two, "git", "init", "-q")
-	w.run(two, "git", "commit", "-q", "--allow-empty", "-m", "start")
-	w.forma(two, "project", "add", "--as", "two", "desk")
-	places, err := json.Marshal(map[string]any{"forma": "placement", "version": 1, "places": []map[string]string{
-		{"node": partID(0), "repository": "desk", "path": "model", "language": "go"},
-		{"node": partID(1), "repository": "two", "path": "search", "language": "go"},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	w.write(strings.TrimPrefix(folder, w.root)+"/graph/placement.json", string(places))
-	w.commitDesign(folder)
+	repo, two := w.twoRepositories()
 	term := w.begin(repo)
 	approve(term)
 	finished(t, term, "Built: shelf.model")
@@ -320,4 +309,80 @@ func TestWhatChangesAtTheQuestion(t *testing.T) {
 		"invariants": []string{"`test -f shelf.model.txt` succeeds"}})
 	w.commitDesign(folder)
 	refused(term, "the design changed")
+}
+
+// A unit whose commit step fails after it committed is listed as built, and
+// what requires it says why it was not built.
+func TestAUnitCommittedThoughItsRunDidNotSaySo(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	_, repo := w.shelf(part{name: "model"}, part{name: "search", requires: "model"})
+	// lgs commits, and the step then says that it failed.
+	program := w.lgs + ".real"
+	if err := os.Rename(w.lgs, program); err != nil {
+		t.Fatal(err)
+	}
+	w.write(strings.TrimPrefix(w.lgs, w.root), "#!/bin/sh\nif [ \"$1 $2\" = 'step build-commit' ] && rm '"+w.root+
+		"/fail' 2>/dev/null; then '"+program+"' \"$@\"; echo 'lost after the commit' >&2; exit 1; fi\nexec '"+program+"' \"$@\"\n")
+	if err := os.Chmod(w.lgs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Uninstall is of the program that was installed.
+	t.Cleanup(func() {
+		if err := os.Rename(program, w.lgs); err != nil {
+			t.Error(err)
+		}
+	})
+	w.write("fail", "")
+	term := w.begin(repo)
+	approve(term)
+	finished(t, term, "Built: shelf.model")
+	says(t, term, "shelf.model was committed, though its build did not end well", "lost after the commit",
+		"Not built: shelf.search, which requires shelf.model: that was not known to be committed in time")
+	if strings.Contains(flat(term.Text()), "Failed:") || w.commits(repo) != "shelf.model" {
+		t.Fatal(w.commits(repo), "\n", term.Text())
+	}
+}
+
+// What the builder could not write is said, and a repository that gets no
+// commit is not named as one to look at.
+func TestWhatABuildOfTwoRepositoriesLeaves(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{Build: map[string]map[string]string{
+		"shelf.model":  {"shelf.model.txt": "m\n", ".git/config": "no\n"},
+		"shelf.search": {"wrong.txt": "x\n"},
+	}})
+	repo, two := w.twoRepositories()
+	term := w.begin(repo)
+	approve(term)
+	finished(t, term, "Built: shelf.model")
+	says(t, term, "committed without what its builder could not write", ".git/config",
+		"Look: branch forma/build-1 of desk", "Failed: shelf.search")
+	if strings.Contains(flat(term.Text()), "forma/build-1 of two") || w.commits(two) != "" {
+		t.Fatal(w.commits(two), "\n", term.Text())
+	}
+	w.noWorktrees(repo)
+	w.noWorktrees(two)
+}
+
+// twoRepositories makes the project "desk" with a unit model in the repository
+// desk, and search, which requires it, in the repository two.
+func (w *world) twoRepositories() (repo, two string) {
+	w.t.Helper()
+	folder, repo := w.shelf(part{name: "model"}, part{name: "search", requires: "model"})
+	two = filepath.Join(w.root, "two")
+	if err := os.Mkdir(two, 0o755); err != nil {
+		w.t.Fatal(err)
+	}
+	w.run(two, "git", "init", "-q")
+	w.run(two, "git", "commit", "-q", "--allow-empty", "-m", "start")
+	w.forma(two, "project", "add", "--as", "two", "desk")
+	places, err := json.Marshal(map[string]any{"forma": "placement", "version": 1, "places": []map[string]string{
+		{"node": partID(0), "repository": "desk", "path": "model", "language": "go"},
+		{"node": partID(1), "repository": "two", "path": "search", "language": "go"},
+	}})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.write(strings.TrimPrefix(folder, w.root)+"/graph/placement.json", string(places))
+	w.commitDesign(folder)
+	return repo, two
 }

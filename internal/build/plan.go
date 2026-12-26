@@ -81,8 +81,8 @@ type Planned struct {
 	// Stages are built one after another, and the batches of a stage at the
 	// same time. A batch is one child run, which builds its units in order.
 	Stages [][][]planUnit `json:"stages,omitempty"`
-	// Set when the gate cannot show the commands of all that is built: the only
-	// units whose commands run again at the end.
+	// The units whose commands the question lists: the only ones whose commands
+	// the build runs again at the end.
 	Only []string `json:"only,omitempty"`
 }
 
@@ -163,16 +163,19 @@ func (x *step) plan() (any, error) {
 	}
 	Order(todo)
 	waves := Waves(todo)
-	var only []string
 	summary := x.summary(waves, again, 0, reasons, repositories, branch, done)
 	if len(summary) > maxPlanSummary && x.in.Node != "" {
 		// A part is shorter only when the rest is not run again.
-		only = x.u.Selected
-		part := slices.DeleteFunc(slices.Clone(again), func(u *Unit) bool { return !slices.Contains(only, u.Unit) })
+		part := slices.DeleteFunc(slices.Clone(again), func(u *Unit) bool { return !slices.Contains(x.u.Selected, u.Unit) })
 		summary = x.summary(waves, part, len(again)-len(part), reasons, repositories, branch, done)
+		again = part
 	}
 	if len(summary) > maxPlanSummary {
 		return refusal("too-large", "the question cannot show every command and unit of this build: name a smaller node, as in 'lgs build <node>'")
+	}
+	var only []string
+	for _, u := range slices.Concat(todo, again) {
+		only = append(only, u.Unit)
 	}
 	estimate, err := x.estimate(todo)
 	if err != nil {

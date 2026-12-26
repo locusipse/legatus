@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -656,6 +657,15 @@ func (x *step) commitOnce(u *Unit, repo Repo, in outcomes, rechecked bool) (stri
 		if other != u && other.Repository == u.Repository && records[other.ID].holds() && len(after[other.ID].Undone) > 0 {
 			return "", not("undoes", "it removes or reverts what "+other.Unit+" built: "+strings.Join(after[other.ID].Undone, ", ")), nil
 		}
+	}
+	// What the branch holds from here on is not recorded, also when the build
+	// has recorded and this step was given up on.
+	folder, err := x.folder()
+	if err != nil {
+		return "", nil, err
+	}
+	if err := os.Remove(filepath.Join(folder, recordedMark)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", nil, err
 	}
 	if err := repo.Move(x.in.Branch, commit, tip); err != nil {
 		return "", nil, err

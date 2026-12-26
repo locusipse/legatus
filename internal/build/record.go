@@ -51,7 +51,9 @@ func (x *step) record() (any, error) {
 		var again []Eval
 		for _, u := range x.all {
 			at := records[u.ID]
-			if u.Repository != r.Name || !at.holds() || at.Commit == tip && !at.Amended || x.in.Only != nil && !slices.Contains(x.in.Only, u.Unit) {
+			// Only what the question listed: what counts as built can have changed
+			// since, as by a merge in a repository the build does not use.
+			if u.Repository != r.Name || !at.holds() || at.Commit == tip && !at.Amended || !slices.Contains(x.in.Only, u.Unit) {
 				continue
 			}
 			evals, err := x.evals(u)
@@ -245,6 +247,11 @@ func (x *step) clean() (any, error) {
 // cleaned removes the worktrees under the build's folder, and the folder. It
 // needs no design: each worktree says which repository it is of. The caller
 // holds the project's lock.
+//
+// No link is followed: a person or an eval's command can put one in the folder,
+// and git would remove the working tree it points at. Only a real folder that
+// its repository lists, at that very path, as a working tree with no branch is
+// removed with git; the folder's removal takes a link and not what it names.
 func (x *step) cleaned() ([]string, error) {
 	folder, err := x.folder()
 	if err != nil {
@@ -260,13 +267,16 @@ func (x *step) cleaned() ([]string, error) {
 		if strings.HasPrefix(e.Name(), "check-") {
 			dir = filepath.Join(dir, "tree")
 		}
+		if !realFolder(filepath.Join(folder, e.Name())) || !realFolder(dir) {
+			continue
+		}
 		// Without it git would answer for a repository above the folder.
 		if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
 			continue
 		}
 		list, err := (Repo{Dir: dir}).Worktrees()
-		if err != nil || len(list) == 0 {
-			continue // its repository is gone: the folder is removed below
+		if err != nil || !slices.ContainsFunc(list, func(w Worktree) bool { return w.Path == dir && !w.Main && w.Branch == "" }) {
+			continue // no working tree of a build's: the folder is removed below
 		}
 		if err := (Repo{Dir: list[0].Path}).RemoveWorktree(dir); err != nil {
 			return nil, err
@@ -274,6 +284,12 @@ func (x *step) cleaned() ([]string, error) {
 		removed = append(removed, dir)
 	}
 	return removed, os.RemoveAll(folder)
+}
+
+// realFolder reports whether a path is a folder itself, and no link to one.
+func realFolder(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.IsDir()
 }
 
 // Left reports whether a build of the project left worktrees behind.
