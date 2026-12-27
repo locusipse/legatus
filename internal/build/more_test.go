@@ -37,10 +37,12 @@ func (b *bench) waiting(mark string, seconds string) tried {
 	return tried{b, "shelf", map[string]any{"base": taken["base"], "tree": taken["tree"]}}
 }
 
+// appeared waits until the file is there and written to: the shell that makes it
+// opens it before it writes.
 func appeared(t *testing.T, path string) {
 	t.Helper()
 	for end := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, err := os.Stat(path); err == nil {
+		if info, err := os.Stat(path); err == nil && info.Size() > 0 {
 			return
 		} else if time.Now().After(end) {
 			t.Fatal("never there:", path)
