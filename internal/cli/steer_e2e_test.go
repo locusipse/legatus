@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -362,4 +363,236 @@ func (w *world) wrapAsk() {
 	w.t.Helper()
 	w.write("hook-forma", "case \"$1 $2\" in 'ask --json'|'propose --base') '"+os.Getenv("LGS_E2E_FORMA")+"' \"$@\"; code=$?\n"+
 		"if rm '"+w.root+"/hold' 2>/dev/null; then echo x >'"+w.root+"/held'; sleep 4; fi; exit $code ;; esac\n")
+}
+
+// A proposed change that the person rejects turns its finding down: the design
+// stays as it is, and nothing is asked or paid for again.
+func TestAProposedChangeThatIsRejected(t *testing.T) {
+	r := fakehost.Replies{Reviews: reviews(found(between("Specs differ", "shelf.clock", "shelf.model"))), Second: map[string][]fakehost.Second{
+		"Specs differ": {{Is: "conflict", Question: "Does the clock tell the day?", Undo: "cheap", Why: "The specs differ.",
+			Edits: []fakehost.Edit{{Node: "shelf.clock", Manifest: map[string]any{"intent": "It is a clock with the day."}}}}}}}
+	w := newInstall(t, r)
+	folder, repo := w.shelf(part{name: "model"}, part{name: "clock"})
+	w.wrapHost()
+	w.build(t, repo, "Waiting for you: 1 decision in Forma")
+	p, built := w.open(folder, "proposal"), w.commits(repo)
+
+	w.forma(folder, "record", "--notes", "The day is on the wall.", folder, p.Name, "rejected")
+	w.forma(folder, "spec", folder)
+	w.commitDesign(folder)
+	head, turns := w.head(folder), len(w.given("review"))+len(w.given("check"))
+
+	text := w.build(t, repo, "The recorded review stands.")
+	holds(t, text, "Review: no blocking finding.", "Turned down before", "Specs differ", p.Name, "The day is on the wall.")
+	for _, not := range []string{"Waiting for you", "not ready to merge"} {
+		if strings.Contains(text, not) {
+			t.Errorf("%q in\n%s", not, text)
+		}
+	}
+	if got := w.result(repo); !got.Review.Ready || len(got.Waiting) != 0 {
+		t.Errorf("%+v", got)
+	}
+	if n := len(w.given("review")) + len(w.given("check")); n != turns || len(w.given("answers")) != 0 {
+		t.Error(n-turns, "turns of a review and", len(w.given("answers")), "drafts were paid for")
+	}
+	if w.head(folder) != head || w.commits(repo) != built || len(w.records(folder)) != 1 {
+		t.Error("something was changed:", w.records(folder), w.commits(repo))
+	}
+	if got := w.inSpecs(folder, "a clock with the day"); got != "" {
+		t.Error("the rejected change is in a spec:", got)
+	}
+
+	// The next review, of a branch with more on it, does not ask it again.
+	w.addPart(folder, 2, "lamp")
+	text = w.build(t, repo, "Built: shelf.lamp")
+	holds(t, text, "Review: no blocking finding.", "Turned down before", p.Name)
+	if len(w.records(folder)) != 1 {
+		t.Error(w.records(folder))
+	}
+}
+
+// answered is a project whose one question is answered so that the design
+// changes, before the build that drafts the change.
+func answered(t *testing.T, drafts ...fakehost.CatchUp) (w *world, folder, repo string, q asks) {
+	t.Helper()
+	w = newInstall(t, fakehost.Replies{Reviews: reviews(found(silent("The model is silent", "shelf.model")), found()), Answers: drafts})
+	folder, repo = w.shelf(part{name: "model"})
+	w.wrapHost()
+	w.build(t, repo, "Waiting for you: 1 decision in Forma")
+	q = w.open(folder, "question")
+	w.answers(folder, q, sayIt)
+	return w, folder, repo, q
+}
+
+func saysSo() fakehost.CatchUp {
+	return fakehost.CatchUp{Why: "It was answered.", Edits: []fakehost.Edit{{Node: "shelf.model",
+		Manifest: map[string]any{"intent": "It is a model, and says so."}}}}
+}
+
+// inSpecs names the committed specs that hold a text.
+func (w *world) inSpecs(folder, text string) string {
+	w.t.Helper()
+	return w.run(folder, "sh", "-c", `git grep -lF "$1" HEAD -- generated || test $? = 1`, "sh", text)
+}
+
+// followed checks that the change for q was made once, and that all of it is
+// committed and built.
+func (w *world) followed(t *testing.T, folder, repo string, q asks) {
+	t.Helper()
+	if n := strings.Count(w.run(folder, "git", "log", "--format=%s"), "Follow the answers"); n != 1 {
+		t.Error(n, "commits of the change:\n"+w.run(folder, "git", "log", "--format=%h %s"))
+	}
+	var all struct{ Nodes []asks }
+	if err := json.Unmarshal([]byte(w.forma(folder, "query", folder, "status")), &all); err != nil {
+		t.Fatal(err)
+	}
+	decisions := 0
+	for _, n := range all.Nodes {
+		if n.Kind == "decision" && n.Name == q.Name+"-answer" {
+			decisions++
+		}
+	}
+	if decisions != 1 {
+		t.Errorf("%d decisions for the answer: %+v", decisions, all.Nodes)
+	}
+	if got := w.inSpecs(folder, "It is a model, and says so."); got == "" {
+		t.Error("no committed spec holds the change")
+	}
+	w.forma(folder, "spec", folder)
+	if left := w.run(folder, "git", "status", "--porcelain"); left != "" {
+		t.Error("the committed specs are not those of the design:", left)
+	}
+	if left, _ := filepath.Glob(filepath.Join(w.root, ".legatus", "work", "applying", "*.json")); len(left) != 0 {
+		t.Error("a half made change is noted:", left)
+	}
+	if got := w.commits(repo); got != "shelf.model shelf.model" {
+		t.Error(got)
+	}
+	w.noWorktrees(repo)
+	if out := flat(w.run(repo, w.lgs, "build")); !strings.Contains(out, "nothing to build") {
+		t.Error(out)
+	}
+}
+
+// The change that follows from an answer is made once and whole, though the
+// run is stopped, or its daemon or its step dies, before or after forma accepts
+// it, or before its specs are written.
+func TestAFollowedAnswerThatIsCutShort(t *testing.T) {
+	const (
+		stopped = "stopped"
+		daemon  = "the daemon dies"
+		step    = "the step dies"
+		both    = "the daemon and the step die"
+	)
+	for at, hows := range map[string][]string{
+		"before the accept": {stopped, step, both},
+		"after the accept":  {stopped, daemon, both},
+		"before the specs":  {stopped, step, both},
+	} {
+		for _, how := range hows {
+			t.Run(at+", "+how, func(t *testing.T) {
+				w, folder, repo, q := answered(t, saysSo())
+				// In the project's folder: forma also accepts each draft in a copy.
+				hold := "rm '" + w.root + "/slowly' 2>/dev/null; then echo $PPID >'" + w.root + "/applying'; sleep 3; fi"
+				accepts := "if [ \"$1 $2 $4\" = 'record " + folder + " accepted' ]; then "
+				w.write("hook-forma", map[string]string{
+					"before the accept": accepts + "if " + hold + "; fi\n",
+					"after the accept": accepts + "'" + os.Getenv("LGS_E2E_FORMA") + "' \"$@\"; code=$?; if " + hold +
+						"; exit $code; fi\n",
+					"before the specs": "if [ \"$1 $2\" = 'spec " + folder + "' ]; then if " + hold + "; fi\n",
+				}[at])
+				term := w.begin(repo)
+				says(t, term, "Decided: "+sayIt)
+				w.write("slowly", "")
+				approve(term)
+				pid := w.applying(term)
+				if how == daemon || how == both {
+					w.killDaemon()
+				}
+				switch how {
+				case stopped:
+					w.run(repo, w.lgs, "build", "--stop")
+				case step, both:
+					w.killStep(pid)
+				}
+				if how == stopped || how == step {
+					term.Exit()
+					for end := time.Now().Add(time.Minute); syscall.Kill(pid, 0) == nil; time.Sleep(100 * time.Millisecond) {
+						if time.Now().After(end) {
+							t.Fatal("the step", pid, "goes on")
+						}
+					}
+					if how == step {
+						says(t, term, "Nothing was built", "run lgs build again")
+					}
+					if got := w.commits(repo); got != "shelf.model" {
+						t.Error("built around a change that was cut short:", got)
+					}
+					time.Sleep(4 * time.Second) // the forma of a dead step ends
+					term = w.begin(repo)
+					// A change that was put back is drafted and asked again.
+					if strings.Contains(flat(term.Text()), "Decided: "+sayIt) {
+						approve(term)
+					}
+				}
+				w.waitLong(term, "Approve to start.")
+				approve(term)
+				finished(t, term, "Built: shelf.model")
+				says(t, term, "Review: no blocking finding.")
+				w.followed(t, folder, repo, q)
+			})
+		}
+	}
+}
+
+// A draft that forma refuses is never shown for approval. The next draft is
+// told why; when none is good, the person is, and nothing is built or called
+// ready.
+func TestADraftThatFormaRefuses(t *testing.T) {
+	bad := fakehost.CatchUp{Why: "It was answered.", Edits: []fakehost.Edit{{Node: "shelf.model", Manifest: map[string]any{"intent": ""}}}}
+	t.Run("the next is good", func(t *testing.T) {
+		w, folder, repo, q := answered(t, bad, saysSo())
+		term := w.begin(repo)
+		says(t, term, "Decided: "+sayIt, "It is a model, and says so.")
+		if drafts := w.given("answers"); len(drafts) != 2 || strings.Count(strings.Join(drafts, "\n"), "forma refuses it") != 1 {
+			t.Error(len(drafts), "drafts, or the second was not told why")
+		}
+		approve(term)
+		term.Wait("Approve to start.")
+		approve(term)
+		finished(t, term, "Built: shelf.model")
+		w.followed(t, folder, repo, q)
+	})
+	t.Run("none is good", func(t *testing.T) {
+		w, folder, repo, q := answered(t, bad)
+		head, built := w.head(folder), w.commits(repo)
+		term := faketerm.Start(t, w.lgsIn(repo, "build"))
+		finished(t, term, "Nothing was built")
+		text := flat(term.Text())
+		holds(t, text, "the drafted change could not be used: forma refuses it", "The next lgs build drafts it again", "USD spent")
+		for _, not := range []string{"no blocking finding", "ready to merge", "[a]"} {
+			if strings.Contains(text, not) {
+				t.Errorf("%q in\n%s", not, text)
+			}
+		}
+		if n := len(w.given("answers")); n != 3 {
+			t.Error(n, "drafts")
+		}
+		if w.head(folder) != head || w.commits(repo) != built || w.run(folder, "git", "status", "--porcelain") != "" {
+			t.Error("something was changed")
+		}
+		// The last verdict on the branch stays.
+		if got := w.result(repo); got.Review.Ready {
+			t.Errorf("%+v", got)
+		}
+
+		w.replies(fakehost.Replies{Reviews: reviews(found()), Answers: []fakehost.CatchUp{saysSo()}})
+		term = w.begin(repo)
+		says(t, term, "Decided: "+sayIt)
+		approve(term)
+		term.Wait("Approve to start.")
+		approve(term)
+		finished(t, term, "Built: shelf.model")
+		w.followed(t, folder, repo, q)
+	})
 }
