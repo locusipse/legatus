@@ -213,6 +213,7 @@ on the daemon's socket `<database>.sock`, with the scope `local`
 | `daemon.hold` keeps the daemon up while its connection is open | following |
 | `centurion.run.get` (`centurion.run.v1`) and `run.follow` of each run in it, with sequences without gaps | following |
 | `run.list` with `status` `completed` and `bundle.list`, which lists every installed version that is not retired, each with its own `definition_id`; a run's `result` | whether a build's branch was reviewed: a completed `legatus/review` run of the project whose `reviewed` is true, whose `tips` are the branches' tips and whose `scope` begins no later than the difference now does, or, for what is checked out, are in it and hold every built unit. Its `graph`, `findings`, `fix` and `evals_open` say what is left to do, and are given to the next run as its input. `lgs` keeps no record of its own, so a run Centurion no longer holds counts for nothing |
+| the same of completed `legatus/build` runs: the `result` in the run's result, with its `project` and `settled` | which patch commits were followed up: the patch commits named by no run have what requires their unit checked by the next build |
 | `turns` with `run_id` and `started_at_ms`; `centurion.run.get` of a turn's run gives its latest `step.key` and its own `turns` | naming the unit each model of a build works on |
 | `result.result` is what the workflow finished with; a failure's `error.message` says why | the run screen |
 | `centurion.gate.answer`; a repeated `request_key` is replayed; `already_answered` and `run_ended` | answering |

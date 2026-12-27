@@ -406,21 +406,29 @@ costs. The next `lgs build` tries again. A review
 that does not complete, because a turn was lost twice, its answer was not valid,
 or it ran out of turns or money, leaves the branch **built, not reviewed**, and
 the next `lgs build` does only the review, after its own question. A branch
-counts as reviewed when Centurion holds a completed review run that read the
-same commit of each repository and began no later: a review of part of a branch
-does not count for the whole. `lgs build` then says its findings again and calls
-no model, unless there is something left to do:
+counts as reviewed when Centurion holds a completed review run of this design
+that read the same commit of each repository and began no later: a review of
+part of a branch does not count for the whole, and a review of an earlier design
+does not count. `lgs build` then says that the review was of an earlier design,
+names the units it read that the design no longer has, and offers a new review.
+
+A reviewed branch's findings are said again and no model is called, unless there
+is something left to do:
 
 - With a finding to patch, the run asks once and [patches](#fixing) without
-  making that review again.
+  making that review again. The question names the findings that were tried
+  before, with why they were not fixed; approving the run tries them again.
 - With an eval that did not pass or was not known to, the run asks once, since
   commands run, checks the evals again with no reviewer and no model, and says
   the verdict that follows from the recorded findings and the new results.
-- When the design changed since the review and nothing is to build, it says
-  that the review was of an earlier design, names the units it read that the
-  design no longer has, and repeats it. Nothing is patched from it. Nothing about it is written in a commit, in Forma or in a file.
-The reviews of an older version of the review bundle count; those of a version
-retired by hand with `centurion bundle retire` do not.
+- With a patch that was [not followed up](#fixing), the run checks what requires
+  the unit.
+
+The verdict of a recorded review is of the commits it read. When a branch has
+others by the time it is used, as after a commit made while the question waited,
+the branch is not ready, and the next `lgs build` reviews it. The reviews of an
+older version of the review bundle count; those of a version retired by hand
+with `centurion bundle retire` do not.
 
 A branch that what you have checked out already holds, because it is checked out
 or merged, is not reviewed. `lgs build` then says the recorded review of that
@@ -442,6 +450,13 @@ quotes a line that is in that unit's spec. Every other finding is listed only.
 - The unit's evals and its judge check the patch as in a build, with three
   attempts. A patch that does not pass leaves the unit's earlier commit as it
   is, and the finding is reported as not fixed.
+- A blocking finding that was not patched, because it is about the design or
+  between units, the builder declined it, the patch failed or there was no money
+  or round left for it, stays in the result and stays blocking, whatever the next
+  review of the same run says. That reviewer is told of it. A finding that was
+  declined or failed is not tried again in the same run. A finding that was
+  patched is judged by the next review alone. The review's record keeps what
+  stays until the branch has new commits, which are reviewed anew.
 - A patch is one more commit of the unit, with a line for every eval and one
   `Forma-Finding` line for each finding. Whether the finding is gone, the next
   review says.
@@ -464,9 +479,16 @@ quotes a line that is in that unit's spec. Every other finding is listed only.
 - With nothing to build, patches go to a new branch `forma/build-<n+1>`, made
   only when there is one to commit.
 - A build stopped, or its daemon killed, in a patch or a review loses no commit,
-  and `lgs build` goes on. A stop between a patch and the check of the units that
-  require it leaves them unchecked: the next `lgs build` runs their commands and
-  reviews, and patches none of them unless that review finds something.
+  and `lgs build` goes on.
+- A patch is **followed up** when the units that require it were checked. A
+  patch commit of such a unit that no completed build says it followed up, as
+  after a stop, a killed daemon, the cost limit or a judge that gave no verdict
+  twice, is followed up first by the next `lgs build`: the judge says again
+  whether what the unit gives changed, and if so the evals of all units that
+  require it, also through others, run again. Until then the branch is not
+  ready. It is told from the commits' `Forma-Finding` lines and the recorded
+  runs; a build retired from Centurion's records is asked about again.
+- A patch is not started on a branch that you have checked out.
 
 ### What runs on your machine
 
