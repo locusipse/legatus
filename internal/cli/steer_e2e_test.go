@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/locusipse/legatus/internal/fakehost"
 	"github.com/locusipse/legatus/internal/faketerm"
@@ -270,9 +271,21 @@ func TestAnAnswerIsFollowedBeforeABuild(t *testing.T) {
 
 	term := w.begin(repo)
 	says(t, term, "first a model drafts the change of the design", "Decided: "+sayIt, "It is a model, and says so.")
-	for range 4 {
-		term.Send("\x1b[6~")
+	pages := func() {
+		for range 4 {
+			term.Send("\x1b[6~")
+		}
 	}
+	pages()
+	// A reason asks for another draft, which is told of it.
+	decide(term, false, "say it shorter")
+	for end := time.Now().Add(time.Minute); len(w.given("answers")) < 2 && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+	}
+	if drafts := strings.Join(w.given("answers"), "\n"); strings.Count(drafts, "say it shorter") != 1 {
+		t.Error("the reason did not reach another draft")
+	}
+	time.Sleep(3 * time.Second) // forma checks the draft before it is shown
+	pages()
 	decide(term, false, "")
 	finished(t, term, "Nothing was built: the change of the design that follows from what you decided is not made")
 	if w.head(folder) != head || w.commits(repo) != built {
@@ -287,7 +300,7 @@ func TestAnAnswerIsFollowedBeforeABuild(t *testing.T) {
 	approve(term)
 	finished(t, term, "Built: shelf.model")
 	says(t, term, "Review: no blocking finding.")
-	if n := len(w.given("answers")); n != 2 {
+	if n := len(w.given("answers")); n != 3 {
 		t.Error(n, "drafts")
 	}
 	if got := w.commits(repo); got != "shelf.model shelf.clock shelf.model" {

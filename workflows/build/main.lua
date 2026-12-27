@@ -124,7 +124,8 @@ local function follow_answers()
     local task = read.task
     task.task, task.nodes, task.feedback = "answers", json.array(task.nodes), json.array(feedback)
     children = children + 1
-    local group = "draft-" .. number
+    -- Apart from the keys of the steps: that of a second check is "draft-2".
+    local group = "drafting-" .. number
     workflow.children(group, {
       workflow = DRAFT, items = { { key = "d", input = json.encode({ task = json.encode(task), max_budget_usd = budget }) } },
       concurrency = 1, on_failure = "collect_all", grants = { "turn.call" },
