@@ -138,15 +138,20 @@ for number, stage in ipairs(plan.stages or {}) do
     end
   end
 
-  if ready > 0 and math.floor((max_cost - hold - cost) / ready * 100) / 100 < LEAST_COST then
-    no_money = true
-    for _, units in ipairs(batches) do
-      for _, u in ipairs(units) do
-        unpaid[#unpaid + 1] = u.unit
-        left(u, nil, "not built: the cost limit is reached")
-      end
+  -- A limit that cannot pay for all of them builds the first: each takes the
+  -- least a turn needs. In its batch a unit is after those it requires.
+  local fits = math.max(0, math.floor((math.floor((max_cost - hold - cost) * 100 + 1e-6)) / math.floor(LEAST_COST * 100 + 0.5)))
+  while ready > fits do
+    local units = batches[#batches]
+    local u = table.remove(units)
+    if #units == 0 then
+      table.remove(batches)
     end
-  elseif ready > 0 then
+    ready, no_money = ready - 1, true
+    unpaid[#unpaid + 1] = u.unit
+    left(u, nil, "not built: the cost limit is reached")
+  end
+  if ready > 0 then
     local items, budgets, spendable = {}, {}, max_cost - hold - cost
     for at, units in ipairs(batches) do
       local list = {}

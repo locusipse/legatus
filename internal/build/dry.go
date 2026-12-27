@@ -66,8 +66,9 @@ func (t Tools) rehearse(ctx context.Context, in stepInput) Rehearsed {
 	if err := json.Unmarshal([]byte(in.Plan), &j.Plan); err != nil {
 		return fail(err)
 	}
-	// The rehearsal is of the way through the run: its review is not left out
-	// for a limit that is below what a real one typically costs.
+	// The rehearsal is of the way through the run: the person's limit leaves
+	// out neither units nor the review.
+	j.MaxUSD = MostUSD
 	if j.Plan.Review != nil {
 		j.Plan.Review.Typical = 0
 	}

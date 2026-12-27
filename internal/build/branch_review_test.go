@@ -327,7 +327,7 @@ func TestTheBlockingFindingsAreSaidFirst(t *testing.T) {
 }
 
 // The question shows what a review typically costs and the most it can cost,
-// and says what is held back for it, or that there may be none.
+// and that the money for it is held back at any limit.
 func TestThePlanOfAReview(t *testing.T) {
 	t.Parallel()
 	b := newBench(t)
@@ -343,9 +343,16 @@ func TestThePlanOfAReview(t *testing.T) {
 	if !strings.Contains(cost, "The review: typically 0.") || !strings.Contains(cost, "at most 2.00; 1.00 USD is held back") || p["review"].(map[string]any)["hold_usd"] != 1.0 {
 		t.Fatal(cost)
 	}
-	p, cost = plan(1.1)
-	if !strings.Contains(cost, "nothing is held back, so there may be no review") || p["review"].(map[string]any)["hold_usd"] != 0.0 {
+	// Also at a low limit: the units are what builds less, and the question
+	// says when the next run builds the rest.
+	p, cost = plan(1.05)
+	if !strings.Contains(cost, "1.00 USD is held back") || !strings.Contains(cost, "are built by the next lgs build") || p["review"].(map[string]any)["hold_usd"] != 1.0 {
 		t.Fatal(cost)
+	}
+	// Nothing is started when what is left pays for no turn.
+	low, err := b.call("plan", map[string]any{"project": "PRJ-app", "max_cost_usd": 1.04})
+	if why, _ := low["why"].(string); err != nil || low["refused"] != "limit" || !strings.Contains(why, "--max-cost that works is 1.05") {
+		t.Fatal(low, err)
 	}
 	// With nothing to build the question is of the review alone, until what is
 	// checked out holds the branch.

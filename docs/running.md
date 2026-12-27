@@ -436,10 +436,10 @@ as when the daemon is killed, is not ended.
 - A turn of the builder or the judge is given at most 40 KB of spec and 60 KB
   of files; the reviewer's limits are under [The review](#the-review). A file
   over 40 KB is not given to any of them, and not written over.
-- 1 USD of the limit is held back from the units for the review: a turn at its
-  whole limit. When what is left would be less than the units are estimated to
-  cost, nothing is held back: the units go first, the gate says so, and there
-  may be no review.
+- 1 USD of the limit is always held back from the units for the review: a turn
+  at its whole limit. A low limit builds fewer units in a run: the gate says so,
+  and the next `lgs build` builds the rest and then reviews. A limit under 1.05
+  USD builds nothing, and `lgs build` says so without asking.
 - The gate holds 16 KB. When it cannot show every command and unit, nothing is
   asked: name a smaller node. With a node, when only the commands of units
   outside it do not fit, those are not run again and are recorded as skipped.

@@ -294,10 +294,10 @@ func TestABuildStopsAtItsCostLimit(t *testing.T) {
 	w := newInstall(t, fakehost.Replies{BuildUSD: 0.14})
 	_, repo := w.shelf(part{name: "model"}, part{name: "search", requires: "model"}, part{name: "loans", requires: "search"})
 	// The money runs out on search, whose judge gets no turn, and before loans.
-	term := w.begin(repo, "--max-cost", "0.30")
+	term := w.begin(repo, "--max-cost", "1.30")
 	approve(term)
 	finished(t, term, "Build stopped at its cost limit")
-	says(t, term, "Not built, for the cost limit: shelf.search, shelf.loans", "of at most 0.30")
+	says(t, term, "Not built, for the cost limit: shelf.search, shelf.loans", "of at most 1.30")
 	if strings.Contains(flat(term.Text()), "Failed:") {
 		t.Error("a unit the money ran out on is said to have failed:\n" + term.Text())
 	}
@@ -547,10 +547,11 @@ func TestAReviewThatDoesNotComplete(t *testing.T) {
 // A build that ends at its cost limit before its review says so, and the next
 // one does only the review.
 func TestABuildWithNoMoneyForItsReview(t *testing.T) {
-	w := newInstall(t, fakehost.Replies{BuildUSD: 0.14})
+	// The unit's turn costs more than it was given, and eats into what was held
+	// for the review.
+	w := newInstall(t, fakehost.Replies{BuildUSD: 1.15})
 	_, repo := w.shelf(part{name: "model"})
-	term := w.begin(repo, "--max-cost", "0.15")
-	says(t, term, "there may be no review")
+	term := w.begin(repo, "--max-cost", "1.2")
 	approve(term)
 	finished(t, term, "Built, not reviewed.")
 	says(t, term, "Built: shelf.model", "Not reviewed: the cost limit is reached")
@@ -693,12 +694,28 @@ func TestTheUnitsLeaveTheReviewItsMoney(t *testing.T) {
 	}
 }
 
+// A low limit builds fewer units and leaves the review its money; the next run
+// builds the rest.
+func TestALowLimitBuildsFewerUnits(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{BuildUSD: 0.02})
+	_, repo := w.shelf(part{name: "a"}, part{name: "b"}, part{name: "c"})
+	// 0.10 is left for three units: two turns of 0.05.
+	term := w.begin(repo, "--max-cost", "1.10")
+	approve(term)
+	finished(t, term, "Build stopped at its cost limit")
+	says(t, term, "Built: shelf.a (", ", shelf.b (", "Not built, for the cost limit: shelf.c")
+	term = w.begin(repo)
+	approve(term)
+	finished(t, term, "Built: shelf.c")
+	says(t, term, "Review: no blocking finding.")
+}
+
 // A review is not started with less than it typically costs.
 func TestAReviewIsNotStartedWithTooLittle(t *testing.T) {
-	w := newInstall(t, fakehost.Replies{BuildUSD: 0.14})
+	w := newInstall(t, fakehost.Replies{BuildUSD: 1.15})
 	_, repo := w.shelf(part{name: "model"})
 	w.wrapReview()
-	term := w.begin(repo, "--max-cost", "0.2")
+	term := w.begin(repo, "--max-cost", "1.2")
 	approve(term)
 	finished(t, term, "Built, not reviewed.")
 	says(t, term, "Not reviewed: the cost limit is reached")
