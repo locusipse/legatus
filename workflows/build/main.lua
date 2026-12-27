@@ -144,8 +144,13 @@ local function fail(u, why, results)
   left(u, results, "not built: " .. why)
 end
 
--- Money for one review is not for the units.
+-- Money for one review is not for the units, nor for patches.
 local hold = plan.review.hold_usd
+
+-- The units that money pays for, each taking the least a turn needs.
+local function turns_in(money)
+  return math.max(0, math.floor(money * 100 + 1e-6) // math.floor(LEAST_COST * 100 + 0.5))
+end
 
 for number, stage in ipairs(plan.stages or {}) do
   wf.phase("Stage " .. number)
@@ -177,15 +182,20 @@ for number, stage in ipairs(plan.stages or {}) do
     end
   end
 
-  if ready > 0 and math.floor((max_cost - hold - cost) / ready * 100) / 100 < LEAST_COST then
-    no_money = true
-    for _, units in ipairs(batches) do
-      for _, u in ipairs(units) do
-        unpaid[#unpaid + 1] = u.unit
-        left(u, nil, "not built: the cost limit is reached")
-      end
+  -- A limit that cannot pay for all of them builds the first: in its batch a
+  -- unit is after those it requires.
+  local fits = turns_in(max_cost - hold - cost)
+  while ready > fits do
+    local units = batches[#batches]
+    local u = table.remove(units)
+    if #units == 0 then
+      table.remove(batches)
     end
-  elseif ready > 0 then
+    ready, no_money = ready - 1, true
+    unpaid[#unpaid + 1] = u.unit
+    left(u, nil, "not built: the cost limit is reached")
+  end
+  if ready > 0 then
     local items, budgets, spendable = {}, {}, max_cost - hold - cost
     for at, units in ipairs(batches) do
       local list = {}
@@ -433,12 +443,12 @@ local function round(number, waves, reserve, allowance)
       end
     end
     table.sort(names)
+    -- As in a build, a limit that cannot pay for all of them takes the first.
     local room = max_cost - reserve - cost
-    if #units > 0 and room < LEAST_COST then
-      for _, u in ipairs(units) do
-        left_out(u, "the cost limit is reached")
-      end
-    elseif #units > 0 then
+    while #units > turns_in(room) do
+      left_out(table.remove(units), "the cost limit is reached")
+    end
+    if #units > 0 then
       -- Units of one child run after another cannot be shared out: they may
       -- require each other.
       local batches = each > 1 and { units } or split(units, math.min(#units, per_wave))
@@ -566,7 +576,7 @@ for number = 1, FIX_ROUNDS do
     break
   end
   -- The review that must follow a patch is held back before it starts.
-  local reserve = plan.review.typical_usd
+  local reserve = hold
   local allowance = (CHILDREN - children - (FIX_ROUNDS + 1 - number)) // (FIX_ROUNDS + 1 - number)
   if cheapest ~= nil and max_cost - cost - reserve < math.max(LEAST_COST, cheapest) then
     notes[#notes + 1] = "No round of fixing was started: what is left of the limit does not pay for a patch and the review after it."

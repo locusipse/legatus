@@ -349,12 +349,35 @@ func TestNoRoundWithoutTheMoneyForItsReview(t *testing.T) {
 	w := newInstall(t, fakehost.Replies{BuildUSD: 0.14, Patch: patched("shelf.model"), Reviews: reviews(found(breaks("shelf.model", "")))})
 	_, repo := w.shelf(part{name: "model"})
 	w.wrapHost()
-	term := w.begin(repo, "--max-cost", "0.30")
+	term := w.begin(repo, "--max-cost", "1.30")
 	approve(term)
 	finished(t, term, "Built: shelf.model")
 	says(t, term, "No round of fixing was started", "1 blocking finding")
 	if len(w.given("patch")) != 0 || w.commits(repo) != "shelf.model" {
 		t.Fatal(len(w.given("patch")), w.commits(repo))
+	}
+}
+
+// A limit that pays for two patches of three and the review after it patches the
+// first ones, and a limit that pays for none patches nothing and says the least that
+// works.
+func TestALowLimitPatchesFewerUnits(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{BuildUSD: 0.02, Patch: patched("shelf.a", "shelf.b", "shelf.c"),
+		Reviews: reviews(found(breaks("shelf.a", ""), breaks("shelf.b", ""), breaks("shelf.c", "")), found(breaks("shelf.c", "")))})
+	_, repo := w.shelf(part{name: "a"}, part{name: "b"}, part{name: "c"})
+	w.wrapHost()
+	// 0.08 is spent on the units and the review: 0.14 is left for patches, the
+	// review's 1 USD held back, which is two turns of 0.05 and not three.
+	term := w.begin(repo, "--max-cost", "1.22")
+	approve(term)
+	finished(t, term, "Built: shelf.a")
+	says(t, term, "Patched shelf.a", "Patched shelf.b", "Not fixed in shelf.c", "the cost limit is reached")
+	if got := len(w.given("patch")); got != 2 {
+		t.Fatal(got, "patches")
+	}
+	out, code := w.lgsIn(repo, "build", "--max-cost", "1.04").CombinedOutput()
+	if code == nil || !strings.Contains(string(out), "--max-cost that works is 1.05") {
+		t.Fatal(code, string(out))
 	}
 }
 
@@ -366,7 +389,7 @@ func TestFixingFromARecordedReview(t *testing.T) {
 		Reviews: reviews(found(breaks("shelf.model", "")), found())})
 	_, repo := w.shelf(part{name: "model"})
 	w.wrapHost()
-	term := w.begin(repo, "--max-cost", "0.30")
+	term := w.begin(repo, "--max-cost", "1.30")
 	approve(term)
 	finished(t, term, "Built: shelf.model")
 	says(t, term, "No round of fixing was started")

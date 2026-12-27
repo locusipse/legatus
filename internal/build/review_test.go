@@ -290,7 +290,7 @@ func TestWhatIsRefusedForTheLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	refusedAs(t, got, "limit")
-	if why := got["why"].(string); !strings.Contains(why, "--max-cost") || !strings.Contains(why, "3 units") {
+	if why := got["why"].(string); !strings.Contains(why, "--max-cost that works is 1.05") {
 		t.Fatal(why)
 	}
 }

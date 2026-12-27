@@ -254,15 +254,8 @@ func (x *step) plan() (any, error) {
 	limit := x.in.MaxUSD
 	cost := fmt.Sprintf("The models are estimated to cost %.2f USD, the review included, and may cost at most %.2f USD in all: "+
 		"a unit is tried 3 times at most, and one turn costs at most 1 USD. %s", estimate+review, limit, howEstimated)
-	// The units go first when holding the money back would leave less than they
-	// are estimated to cost.
-	hold := reviewHoldUSD
-	held := fmt.Sprintf("%.2f USD is held back for it.", hold)
-	if limit-hold < estimate-1e-9 {
-		hold, held = 0, "nothing is held back, so there may be no review."
-	}
 	most := min(reviewMostUSD, limit)
-	cost += fmt.Sprintf(" The review: typically %.2f USD, at most %.2f; %s", review, most, held)
+	cost += fmt.Sprintf(" The review: typically %.2f USD, at most %.2f; %.2f USD is held back for it.", review, most, reviewHoldUSD)
 	patch := estimate / float64(len(todo))
 	cost += " " + roundSaid(patch, review)
 	never, err := x.neverReady(unmerged, notAgain)
@@ -270,13 +263,14 @@ func (x *step) plan() (any, error) {
 		return nil, err
 	}
 	cost += never
-	if estimate > limit {
-		cost += " The estimate is over the limit, so the build would stop before its end: --max-cost sets the limit."
+	if left := limit - reviewHoldUSD; estimate > left+1e-9 {
+		cost += fmt.Sprintf(" The units are estimated to cost more than the %.2f USD left for them: those the money does not reach "+
+			"are built by the next lgs build.", left)
 	}
 	return Planned{
 		Summary: summary, Cost: cost + "\n\nApprove to start.", Graph: x.u.Graph, Branch: branch,
 		Repositories: repositories, Stages: x.stages(waves), Only: only,
-		Review: &planReview{Hold: hold, Most: most, Typical: review}, Bases: x.bases(),
+		Review: &planReview{Hold: reviewHoldUSD, Most: most, Typical: review}, Bases: x.bases(),
 	}, nil
 }
 
@@ -313,6 +307,9 @@ func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, bran
 		return refusal("graph-changed", "the design or a build's branch changed since its review was read: run lgs build again")
 	}
 	fix := recorded != nil && recorded.Fixable()
+	if why := tooLow(x.in.MaxUSD, "patches"); fix && why != "" {
+		return refusal("limit", why)
+	}
 	diff, specs, evals, err := x.sizes(unmerged, units)
 	if err != nil {
 		return nil, err

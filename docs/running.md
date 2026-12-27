@@ -455,10 +455,12 @@ quotes a line that is in that unit's spec. Every other finding is listed only.
 - Then the last step of a build records the results, and the branch is reviewed
   again. The last step runs the commands of every unit built before the tip,
   whatever the judge answered: it is the check of the whole, and only records.
-- A run has at most two rounds, so at most three reviews. Before a patch starts,
-  the typical cost of the review after it is held back, and a round is not
-  started when what is left does not pay for a patch and that review. A branch
-  whose last patch was not reviewed is built, not reviewed, and not ready.
+- A run has at most two rounds, so at most three reviews. 1 USD is held back
+  from the patches for the review after them, as for the first one. A low limit
+  patches fewer units in a round, and no round is started when what is left does
+  not pay for a patch besides that. A limit under 1.05 USD patches nothing, and
+  `lgs build` says so without asking. A branch whose last patch was not reviewed
+  is built, not reviewed, and not ready.
 - With nothing to build, patches go to a new branch `forma/build-<n+1>`, made
   only when there is one to commit.
 - A build stopped, or its daemon killed, in a patch or a review loses no commit,
@@ -491,10 +493,10 @@ as when the daemon is killed, is not ended.
 - A turn of the builder or the judge is given at most 40 KB of spec and 60 KB
   of files; the reviewer's limits are under [The review](#the-review). A file
   over 40 KB is not given to any of them, and not written over.
-- 1 USD of the limit is held back from the units for the review: a turn at its
-  whole limit. When what is left would be less than the units are estimated to
-  cost, nothing is held back: the units go first, the gate says so, and there
-  may be no review.
+- 1 USD of the limit is always held back from the units for the review: a turn
+  at its whole limit. A low limit builds fewer units in a run: the gate says so,
+  and the next `lgs build` builds the rest and then reviews. A limit under 1.05
+  USD builds nothing, and `lgs build` says so without asking.
 - The gate holds 16 KB. When it cannot show every command and unit, nothing is
   asked: name a smaller node. With a node, when only the commands of units
   outside it do not fit, those are not run again and are recorded as skipped.
