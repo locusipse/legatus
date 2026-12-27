@@ -30,6 +30,14 @@ var replies = fakehost.Replies{
 			"detail": "The file says so.", "evidence": []any{map[string]any{"file": "model.txt", "what": "its line"}},
 			"quote": "A book is never lost.", "plan": "Keep the book in model.txt."}}},
 	},
+	Second: map[string][]fakehost.Second{
+		"The hours differ": {{Is: "code", Unit: "clock", Quote: "The hour is given from 0 to 23.", Plan: "Give 0 to 23 in clock.txt.", Undo: "cheap"}},
+		"No unit gives the day": {{Is: "conflict", Question: "Does the clock tell the day?", Options: []string{"The clock tells the day too."}, Recommend: 1,
+			Undo: "cheap", Edits: []fakehost.Edit{{Node: "clock", Manifest: map[string]any{"intent": "tells the day and the hour"}}}, Why: "The model needs it."}},
+		"What a lost book is": {{Is: "gap", Question: "When does a book count as lost?", Options: []string{"After a year."}, Recommend: 1, Undo: "costly", Why: "Nothing says so."}},
+	},
+	Answers: []fakehost.CatchUp{{Edits: []fakehost.Edit{{Node: "model", Manifest: map[string]any{"intent": "keeps books, and calls one lost after a year"}}},
+		Why: "It says what was answered."}},
 	Repair: map[string][]fakehost.Repair{
 		"create_order": {{Items: []string{"place_order"}, Why: "It creates an order from a cart."}},
 		"send_fax":     {{Why: "Nothing sends a fax."}},
@@ -62,7 +70,7 @@ func TestEvals(t *testing.T) {
 	if centurion == "" {
 		t.Skip("set LGS_E2E_CENTURION to a built Centurion")
 	}
-	for _, name := range []string{"repair-propose", "catch-up-draft", "onboard-propose", "build-unit", "review"} {
+	for _, name := range []string{"repair-propose", "catch-up-draft", "onboard-propose", "build-unit", "review", "build-draft"} {
 		t.Run(name, func(t *testing.T) {
 			tmp := t.TempDir()
 			args := []string{"--daemon", "never", "--database", filepath.Join(tmp, "unused.db"), "eval", "--out", filepath.Join(tmp, "out")}

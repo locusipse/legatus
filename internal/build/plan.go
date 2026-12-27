@@ -377,7 +377,7 @@ func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, bran
 		case fix:
 			last = "The recorded review is not made again: its findings are patched first."
 		case recorded != nil:
-			last = "No reviewer and no model is called: the verdict follows from the recorded findings and the new results."
+			last = "No reviewer and no model is called: the verdict follows from the recorded findings, what was decided of them in Forma and the new results."
 		}
 		return strings.Join(append(all, "", last), "\n")
 	}
@@ -394,7 +394,7 @@ func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, bran
 	for _, u := range again {
 		only = append(only, u.Unit)
 	}
-	typical, most := reviewEstimate(diff, specs, evals), min(reviewMostUSD, x.in.MaxUSD)
+	typical, most := reviewEstimate(diff, specs, evals, len(units)), min(reviewMostUSD, x.in.MaxUSD)
 	never, err := x.neverReady(unmerged, notAgain)
 	if err != nil {
 		return nil, err
@@ -402,7 +402,7 @@ func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, bran
 	n := max(1, len(units))
 	patch := patchEstimate(specs/n, maxListing, diff/n, true)
 	cost := fmt.Sprintf("The review: typically %.2f USD, at most %.2f. "+
-		"Typical is its difference, specs and evals read once, at 3 USD a million tokens read and 15 a million written. %s",
+		"Typical is its difference, specs and evals read once and a second look at one finding, at 3 USD a million tokens read and 15 a million written. %s",
 		typical, most, roundSaid(patch, typical))
 	switch {
 	case fix:
@@ -564,7 +564,7 @@ func (x *step) estimate(todo []*Unit, unmerged []Span, standing []*Unit) (units,
 			evals += evalSize(e)
 		}
 	}
-	return math.Ceil(usd*100) / 100, reviewEstimate(diff, specsStanding, evals), nil
+	return math.Ceil(usd*100) / 100, reviewEstimate(diff, specsStanding, evals, len(todo)+len(standing)), nil
 }
 
 // files is the bytes of the names of a repository's files at a commit, and of

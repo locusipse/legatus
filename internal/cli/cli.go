@@ -129,7 +129,10 @@ func (a *app) tree() etcli.Cmd {
 					"When every unit is built, a reviewer that wrote none of it reads the branch as a whole\n" +
 					"and reports findings; with nothing to build and no review, the run checks the evals and reviews.\n" +
 					"A unit whose code breaks a line of its spec is patched and the branch reviewed again, at most\n" +
-					"two times, inside the cost limit. The one question covers this too.\n\n" +
+					"two times, inside the cost limit. The one question covers this too.\n" +
+					"What the design has to say is asked in Forma, and the run ends waiting for you. After you\n" +
+					"answered, run it again: a model first drafts the change of the design that follows, which\n" +
+					"you accept before the build is planned.\n\n" +
 					"One argument alone is a project when forma knows a project by it, and else a node of\n" +
 					"the current directory's project. Run it again to come back to a build under way.",
 				Flags: []etcli.Flag{

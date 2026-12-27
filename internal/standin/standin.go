@@ -84,6 +84,15 @@ func Builder(args []string, in io.Reader, out io.Writer) error {
 		return Result(out, map[string]any{"read": none, "verdicts": none}, 0)
 	case "review":
 		return Result(out, map[string]any{"read": none, "findings": none}, 0)
+	case "check", "question":
+		is := "gap"
+		if x.Task == "check" {
+			is = "conflict"
+		}
+		return Result(out, map[string]any{"read": none, "is": is, "unit": "", "quote": "", "plan": "", "question": "What is meant?",
+			"options": []string{"Say so."}, "recommend": 1, "undo": "cheap", "edits": none, "why": ""}, 0)
+	case "answers":
+		return Result(out, map[string]any{"edits": none, "why": ""}, 0)
 	case "patch":
 		return Result(out, map[string]any{"read": none, "write": none, "delete": none, "wrong": ""}, 0)
 	case "gives":
@@ -106,8 +115,10 @@ func Step(plan string, args []string, in io.Reader, out io.Writer) error {
 		Unit  string `json:"unit"`
 		Judge bool   `json:"judge"`
 		Patch bool   `json:"patch"`
-		// Of the review: how often the branch was reviewed, this one included.
-		Round int `json:"round"`
+		// Of the review: how often the branch was reviewed, this one included. Of
+		// the answers: how often they were asked for.
+		Round    int               `json:"round"`
+		Findings []json.RawMessage `json:"findings"`
 	}
 	if err := json.Unmarshal(data, &x); err != nil {
 		return err
@@ -153,6 +164,22 @@ func Step(plan string, args []string, in io.Reader, out io.Writer) error {
 			"tips": map[string]any{"rehearsal": commit}, "turns": 1}
 	case "review-look":
 		answer = map[string]any{"task": `{"task":"review"}`}
+	case "review-sort":
+		// One finding between units and one about the design are looked at again.
+		found := func(title string) any {
+			return map[string]any{"units": none, "blocking": true, "title": title, "detail": "", "evidence": none, "quote": "", "plan": ""}
+		}
+		look := func(i int, task string) any { return map[string]any{"index": i, "task": task, "read": none} }
+		answer = map[string]any{"findings": []any{found("check"), found("question")}, "looks_left": 0, "turns": 1,
+			"looks": []any{look(0, "check"), look(1, "question")}}
+	case "review-check":
+		var f struct {
+			Title string `json:"title"`
+		}
+		if len(x.Findings) != 1 || json.Unmarshal(x.Findings[0], &f) != nil {
+			return errors.New("a second look is at one finding")
+		}
+		answer = map[string]any{"task": `{"task":"` + f.Title + `"}`}
 	case "review-settle":
 		// The first review of the rehearsal finds something, so that a patch, what
 		// requires it and the review after are gone through.
@@ -164,6 +191,19 @@ func Step(plan string, args []string, in io.Reader, out io.Writer) error {
 		}
 		answer = map[string]any{"findings": none, "not_shown": none, "lines": none, "ready": true, "why": "",
 			"units": none, "fix": fix, "evals_open": false}
+	case "build-steer":
+		answer = map[string]any{"why": "", "folder": "", "waiting": []any{map[string]any{"name": "stand-in", "kind": "question",
+			"units": none, "says": "", "how": none}}}
+	case "build-answers":
+		// Answered questions are there once, and followed after that.
+		answer = map[string]any{"questions": 0}
+		if x.Round == 1 {
+			answer = map[string]any{"questions": 1, "digest": "stand-in", "task": map[string]any{"questions": none, "nodes": none}}
+		}
+	case "build-draft":
+		answer = map[string]any{"ok": true, "refused": "", "stale": false, "summary": "stand-in"}
+	case "build-follow":
+		answer = map[string]any{"applied": true, "why": "", "note": ""}
 	case "build-gives":
 		answer = map[string]any{"task": `{"task":"gives"}`, "left_out": false}
 	case "build-say":

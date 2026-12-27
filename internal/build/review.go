@@ -21,6 +21,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/locusipse/legatus/internal/links"
 	"github.com/locusipse/legatus/internal/price"
 	"github.com/locusipse/legatus/internal/tool"
 )
@@ -43,9 +44,12 @@ const (
 	maxLinkTarget = 4096
 	// reviewMostUSD is the most one review can cost: its run is given no more.
 	// Four turns at their full size are estimated at 1.60.
-	reviewMostUSD = 2.0
-	// reviewHoldUSD is held back from the units' budgets for one review: a
-	// turn's whole limit, which is about three turns at their full size.
+	// The second looks at its findings have checkMostUSD of it: four, of one
+	// turn at its full size each, are estimated at 0.72.
+	reviewMostUSD = 2.0 + checkMostUSD
+	// reviewHoldUSD is held back from the units' budgets for one review. It pays
+	// for one turn of the reviewer at its full size, estimated at 0.40, and for
+	// three second looks at theirs, 0.18 each.
 	reviewHoldUSD = 1.0
 
 	maxFindings  = 40
@@ -209,6 +213,7 @@ type reviewing struct {
 	units []*Unit // committed on the branches, in the order of the plan
 	gone  []goneUnit
 	open  []openFinding
+	asked []links.Asked // about those units, before
 }
 
 // A goneUnit is a unit the design no longer has, whose build is on a branch.
@@ -509,6 +514,7 @@ type reviewTask struct {
 	UnitsGone    []goneUnit           `json:"units_gone"`
 	Opened       []openedFile         `json:"opened"`
 	Open         []openFinding        `json:"open_findings,omitempty"`
+	Decisions    []decided            `json:"decisions,omitempty"`
 }
 
 // The rooms of a task, in bytes: what does not fit in one is left out and named.
@@ -664,7 +670,7 @@ func (r *reviewing) view(read []ref, last bool) (task string, notShown []string,
 	}
 	for shift := 0; shift <= 20; shift++ {
 		t, unseen, err := r.at(read, roomsAt(shift))
-		t.Open = r.open
+		t.Open, t.Decisions = r.open, r.decisions()
 		if err != nil {
 			return "", nil, err
 		}
@@ -816,6 +822,17 @@ type Finding struct {
 	Kind     string     `json:"kind,omitempty"`
 	Note     string     `json:"note,omitempty"`
 	Left     string     `json:"left,omitempty"` // why a patch of it was not made, when one was tried
+	// Repeats is the name of what was asked before that the reviewer says it is.
+	Repeats string `json:"repeats,omitempty"`
+	// Of one that a person decides: how it stands when it was asked before, what
+	// the person said when it was turned down, the name it is asked by, the
+	// commits it was found at, what is asked, and the units when it names none.
+	Standing string   `json:"standing,omitempty"`
+	Said     string   `json:"said,omitempty"`
+	Asked    string   `json:"asked,omitempty"`
+	At       string   `json:"at,omitempty"`
+	Draft    *Draft   `json:"draft,omitempty"`
+	About    []string `json:"about,omitempty"`
 }
 
 // same reports whether two findings are one: the same title of the same units.
@@ -938,7 +955,7 @@ func judged(f Finding, specs map[string]string) Finding {
 	}
 	out := Finding{Units: units, Blocking: f.Blocking, Title: line(f.Title, maxTitle), Detail: line(f.Detail, maxFound),
 		Evidence: []Evidence{}, Quote: line(f.Quote, maxFound),
-		Plan: line(f.Plan, maxFound), Kind: KindDesign}
+		Plan: line(f.Plan, maxFound), Kind: KindDesign, Repeats: line(f.Repeats, tool.MaxName)}
 	for i, e := range f.Evidence {
 		if i < maxEvidence {
 			out.Evidence = append(out.Evidence, Evidence{line(e.File, maxEvidenced), line(e.What, maxEvidenced)})
@@ -971,6 +988,7 @@ type verdict struct {
 type evidence struct {
 	notShown, failing, unknown, unjudged, notRun []string
 	broken                                       []string // units not known to work with a patched unit they require
+	open, unfollowed                             []string // what Forma holds and no finding here is
 	gone                                         []goneUnit
 }
 
@@ -994,6 +1012,12 @@ func reviewSaid(findings []Finding, listed int, e evidence) verdict {
 	if len(e.broken) > 0 {
 		reasons = append(reasons, "a unit that requires a patched one was not checked, or does not pass, with it ("+strings.Join(capped(e.broken), ", ")+")")
 	}
+	if len(e.open) > 0 {
+		reasons = append(reasons, "what was asked in Forma is not decided ("+strings.Join(capped(e.open), ", ")+")")
+	}
+	if len(e.unfollowed) > 0 {
+		reasons = append(reasons, "the change that follows from an answer in Forma is not made ("+strings.Join(capped(e.unfollowed), ", ")+")")
+	}
 	if len(e.notShown) > 0 {
 		reasons = append(reasons, "part of the branch was not shown to the reviewer (named at the end)")
 	}
@@ -1008,12 +1032,18 @@ func reviewSaid(findings []Finding, listed int, e evidence) verdict {
 		v.Why = "no blocking finding in what it was shown, but " + strings.Join(reasons, "; ")
 		v.Lines = []string{"Review: no blocking finding in what it was shown, but the branch is not ready to merge: " + strings.Join(reasons, "; ") + "."}
 	}
-	for i, f := range findings[:listed] {
-		if i == 0 && f.Blocking {
-			v.Lines = append(v.Lines, "Blocking:")
+	head := ""
+	for _, f := range findings[:listed] {
+		now := "Other findings:"
+		switch {
+		case f.Blocking:
+			now = "Blocking:"
+		case f.Standing == standsDown:
+			now = "Turned down before, so they block nothing:"
 		}
-		if i == blocking {
-			v.Lines = append(v.Lines, "Other findings:")
+		if now != head {
+			head = now
+			v.Lines = append(v.Lines, head)
 		}
 		of := strings.Join(f.Units, ", ")
 		var what string
@@ -1040,6 +1070,14 @@ func reviewSaid(findings []Finding, listed int, e evidence) verdict {
 		}
 		if f.Note != "" {
 			v.Lines = append(v.Lines, "  Note: "+f.Note+".")
+		}
+		switch {
+		case f.Standing == standsDown:
+			v.Lines = append(v.Lines, "  In Forma: "+f.Asked+": "+f.Said)
+		case f.Standing == standsDecided:
+			v.Lines = append(v.Lines, "  Decided in Forma, and the change is not made: "+f.Asked)
+		case designed(f) && f.Asked != "":
+			v.Lines = append(v.Lines, "  For you to decide in Forma: "+f.Asked)
 		}
 	}
 	if over := len(findings) - listed; over > 0 {
@@ -1109,7 +1147,7 @@ func (x *step) review(spans []Span) (*reviewing, *stepRefusal, error) {
 	if r.gone, err = r.removed(); err != nil {
 		return nil, nil, err
 	}
-	return r, nil, nil
+	return r, nil, r.askedOf(x.t)
 }
 
 // reviewScope says what a review reads: the branch of the build, or where there
@@ -1168,16 +1206,18 @@ func (x *step) reviewSettle() (any, error) {
 			notShown = append(notShown, name)
 		}
 	}
-	specs := map[string]string{}
-	for _, u := range r.units {
-		specs[u.Unit] = u.Spec
+	specs := r.specs()
+	for _, a := range x.in.Looks {
+		if a.Index >= 0 && a.Index < len(x.in.Findings) {
+			x.in.Findings[a.Index] = x.in.Findings[a.Index].lookedAt(a, specs)
+		}
 	}
 	// A finding that was not fixed stays as it was decided, whatever this review
 	// says of it.
 	findings := slices.Clone(x.in.Carried)
 	for _, f := range x.in.Findings {
 		// What an earlier review decided is kept as it was decided.
-		if !x.in.Decided {
+		if !x.in.Decided && !x.in.Sorted {
 			f = judged(f, specs)
 		}
 		if !slices.ContainsFunc(x.in.Carried, f.same) {
@@ -1187,20 +1227,27 @@ func (x *step) reviewSettle() (any, error) {
 	if findings == nil {
 		findings = []Finding{}
 	}
-	slices.SortStableFunc(findings, func(a, b Finding) int {
+	for i, f := range findings {
+		if findings[i] = r.stands(f); findings[i].At == "" {
+			findings[i].At = r.foundAt(findings[i])
+		}
+	}
+	rank := func(f Finding) int {
 		switch {
-		case a.Blocking == b.Blocking:
+		case f.Blocking:
 			return 0
-		case a.Blocking:
-			return -1
+		case f.Standing == standsDown:
+			return 2
 		}
 		return 1
-	})
+	}
+	slices.SortStableFunc(findings, func(a, b Finding) int { return rank(a) - rank(b) })
 	said := evidence{notShown: notShown, gone: r.gone}
 	for _, b := range x.in.Broken {
 		said.broken = append(said.broken, tool.Line(b, maxEvidenced))
 	}
 	said.failing, said.unknown, said.unjudged, said.notRun = r.proven(x.in.RecordedTips)
+	said.open, said.unfollowed = r.undecided(findings)
 	units := []string{}
 	for _, u := range r.units {
 		units = append(units, u.Unit)
@@ -1247,8 +1294,8 @@ func reviewPlan(most, typical float64) *planReview {
 // evalSize is about the bytes of an eval in a task.
 func evalSize(e Eval) int { return len(e.ID) + len(cut(e.Text, maxEvalSaid)) + 60 }
 
-// reviewEstimate is the typical cost of a review: its difference, specs and
-// evals, read once.
-func reviewEstimate(diff, specs, evals int) float64 {
-	return math.Ceil(price.Turn(min(diff, reviewDiff)+min(specs, reviewSpecs)+min(evals, reviewEvals))*100) / 100
+// reviewEstimate is the typical cost of a review of units: its difference, specs
+// and evals read once, and a second look at one finding.
+func reviewEstimate(diff, specs, evals, units int) float64 {
+	return math.Ceil((price.Turn(min(diff, reviewDiff)+min(specs, reviewSpecs)+min(evals, reviewEvals))+lookEstimate(diff, specs, units))*100) / 100
 }

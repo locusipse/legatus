@@ -1,0 +1,13 @@
+{
+  "name": "second-question",
+  "expect": {
+    "is": "gap"
+  },
+  "input": {
+    "turn": {
+      "second": true,
+      "task": "{\"task\": \"question\", \"last\": true, \"finding\": {\"units\": [\"model\"], \"title\": \"What a lost book is\", \"detail\": \"No spec says when a book counts as lost.\", \"evidence\": []}, \"units\": [{\"unit\": \"model\", \"repository\": \"desk\", \"path\": \"\", \"spec\": \"# model\\n\\nkeeps when a book was lent\\n\\n## Invariants\\n\\n- A day is kept with each book.\\n\"}], \"files\": [\"desk: model.txt\"], \"opened\": [{\"repository\": \"desk\", \"path\": \"model.txt\", \"content\": \"keeps books\\n\"}]}",
+      "budget_usd": 0.5
+    }
+  }
+}

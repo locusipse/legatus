@@ -1,5 +1,5 @@
 // Package fakeforma stands in for the forma program in tests of a build. It
-// answers `units`, `green`, `results`, `project list` and `link list` from a
+// answers `units`, `green`, `results`, `query`, `project list` and `link list` from a
 // design kept in a file, and reads what is built from the commits of real
 // repositories, as forma does. It checks no design and lints nothing.
 package fakeforma
@@ -32,6 +32,7 @@ type Design struct {
 	Units        []Unit              // in the order of the plan
 	Nodes        map[string][]string // the units of a node, without what they require
 	Unowned      []string
+	Asked        []map[string]any // the records that query answers
 }
 
 // Repository is a repository of the project.
@@ -134,6 +135,14 @@ func answer(file string, args []string, out io.Writer) (int, error) {
 			return 0, fmt.Errorf("no project %q", args[4])
 		}
 		return 0, enc.Encode(map[string]any{"project": d.ID, "links": []any{}})
+	case len(args) >= 3 && args[0] == "query" && args[2] == "status":
+		return 0, enc.Encode(map[string]any{"nodes": append([]map[string]any{}, d.Asked...)})
+	case len(args) == 4 && args[0] == "query" && args[2] == "record":
+		i := slices.IndexFunc(d.Asked, func(a map[string]any) bool { return a["id"] == args[3] })
+		if i < 0 {
+			return 0, fmt.Errorf("no record %q", args[3])
+		}
+		return 0, enc.Encode(map[string]any{"records": d.Asked[i : i+1]})
 	case len(args) >= 3 && args[0] == "green":
 		missing := map[string]any{}
 		if len(d.NotGreen) > 0 {

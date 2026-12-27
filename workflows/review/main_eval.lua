@@ -1,5 +1,6 @@
 -- The eval of the reviewer's turns: a case holds what `lgs step review-look`
--- gives it, first when it has opened nothing and then on its last turn.
+-- gives it, first when it has opened nothing and then on its last turn, or what
+-- `lgs step review-check` gives the second look at a finding.
 --
 -- The checks are of structure and facts: that the reviewer asks only for files
 -- there are, that a finding names units of the task and shows evidence, that a
@@ -30,12 +31,18 @@ return {
   cases_from = {
     "cases/review-reads.json",
     "cases/review-finds.json",
+    "cases/second-code.json",
+    "cases/second-conflict.json",
+    "cases/second-question.json",
   },
   checks = {
     completed = function(_, output)
       return output.outcome == "completed", output.outcome
     end,
     reads_what_is_there = function(case, output)
+      if case.input.turn.second then
+        return #output.reply.read == 0, "it asks for more on its last turn"
+      end
       local there = {}
       for _, repository in ipairs(task_of(case).repositories) do
         for _, path in ipairs(repository.files) do
@@ -57,7 +64,37 @@ return {
       end
       return true
     end,
+    -- What the second look says it is, with a line of the unit's spec for the
+    -- code, and a question a person can answer for the design.
+    second_look_is_usable = function(case, output)
+      if not case.input.turn.second then
+        return true
+      end
+      local reply, expect = output.reply, case.expect
+      if reply.is ~= expect.is then
+        return false, "it says " .. reply.is
+      elseif expect.is == "code" then
+        return reply.unit == expect.unit and reply.quote == expect.quote and reply.plan ~= "", "the line, its unit or the plan is not there"
+      end
+      return reply.question ~= "" and #reply.options > 0 and reply.recommend >= 0 and reply.recommend <= #reply.options,
+        "nothing a person can answer"
+    end,
+    edits_name_their_nodes = function(case, output)
+      local nodes = {}
+      for _, unit in ipairs(task_of(case).units) do
+        nodes[unit.node or ""] = true
+      end
+      for _, edit in ipairs(output.reply.edits or {}) do
+        if not nodes[edit.node] then
+          return false, edit.node .. " is no node of the finding"
+        end
+      end
+      return true
+    end,
     findings_name_units_and_evidence = function(case, output)
+      if case.input.turn.second then
+        return true
+      end
       local specs = {}
       for _, unit in ipairs(task_of(case).units) do
         specs[unit.unit] = unit.spec
@@ -93,7 +130,8 @@ return {
     end,
     told_only_its_own = function(case)
       local task = task_of(case)
-      return task.task == "review" and task.failures == nil, "a reviewer's task"
+      local own = case.input.turn.second and (task.task == "check" or task.task == "question") or task.task == "review"
+      return own and task.failures == nil, "a reviewer's task"
     end,
   },
 }

@@ -5,26 +5,36 @@
 -- whole. What that finds the code to break is patched, again in child runs of
 -- legatus/build-unit, and the branch is reviewed again, at most two times. With
 -- nothing to build it checks the evals and reviews, or goes on from a recorded
--- review. Nothing is written in a repository and no model is called before the
+-- review. Nothing is written in a repository and no unit is built before the
 -- person approves. Nothing is merged, pushed or deleted.
+--
+-- What the review leaves to the person is asked in Forma at the end, and the
+-- run then ends waiting. With "drafts" set, questions that the person answered
+-- come first: a model drafts the change of the design that follows, and the
+-- person accepts it before anything is planned.
 --
 -- Input: {"project": ID, "node": a node of the design or "", "max_cost_usd": n,
 --         "env": {...}, "recorded": the recorded review of the build's branches
 --         as they are, when there is one and something is left to do,
---         "settled": the patch commits that earlier builds followed up}
+--         "settled": the patch commits that earlier builds followed up,
+--         "drafts": whether answered questions wait for their change}
 -- The result's "settled" adds those of this run: a patch whose unit what
 -- requires it was not checked for is in none, and the next run checks it.
 -- Every read, check and write is done by `lgs step`.
 local wf = require("centurion.workflow")
 
 local UNIT = "legatus/build-unit@3"
-local REVIEW = "legatus/review@2"
+local REVIEW = "legatus/review@3"
+local DRAFT = "legatus/build-draft@1"
 local LEAST_COST, MOST_COST = 0.05, 50
 local CHECK_MS = 3600000
 local AT_ONCE = 4
 -- A run has at most CHILDREN child runs; FIX_ROUNDS rounds of fixing are each
 -- followed by a review.
 local CHILDREN, FIX_ROUNDS = 64, 2
+-- The drafts of changes that follow from answers: how many a run makes, and
+-- what one may cost.
+local DRAFTS, DRAFT_USD = 3, 0.5
 
 -- An empty list must stay a list when it is written again, and one that was
 -- read is no list until it is said to be.
@@ -84,37 +94,123 @@ local function step(name, value, deadline_ms, soft)
   return wf.fail("cut_short", why)
 end
 
+local cost = 0
+-- The child runs that were started.
+local children = 0
+local function called(before)
+  return before > 0 and string.format(" %.2f USD spent.", before) or " No model was called."
+end
+
+-- The changes of the design that follow from answered questions. Answers why
+-- there is nothing to plan, or nil when every answer is followed.
+local function follow_answers()
+  local feedback, digest, outcome = {}, nil, nil
+  for number = 1, DRAFTS + 1 do
+    local read = step("answers", { node = input.node, round = number }, 900000, true)
+    if read.refused then
+      return read.why
+    elseif read.questions == 0 then
+      return nil
+    elseif number > DRAFTS then
+      return outcome or "there are more answers than one build drafts changes for"
+    end
+    if read.digest ~= digest then
+      feedback, digest = {}, read.digest
+    end
+    local budget = math.floor(math.min(DRAFT_USD, max_cost - cost) * 100 + 1e-6) / 100
+    if budget < LEAST_COST then
+      return "the cost limit is reached"
+    end
+    local task = read.task
+    task.task, task.nodes, task.feedback = "answers", json.array(task.nodes), json.array(feedback)
+    children = children + 1
+    local group = "draft-" .. number
+    workflow.children(group, {
+      workflow = DRAFT, items = { { key = "d", input = json.encode({ task = json.encode(task), max_budget_usd = budget }) } },
+      concurrency = 1, on_failure = "collect_all", grants = { "turn.call" },
+    })
+    local status, body = workflow.child_result(group, "d")
+    if status ~= "completed" then
+      cost = cost + budget
+      return "the run of the draft ended " .. status
+    end
+    local made = json.decode(body)
+    cost = cost + made.cost_usd
+    if made.why_not then
+      return "no change was drafted: " .. made.why_not
+    end
+    local draft = { digest = read.digest, edits = json.array(made.edits), why = made.why }
+    local checked = step("draft", { node = input.node, draft = draft }, 900000, true)
+    if checked.ok == nil then
+      return checked.why
+    elseif checked.stale then
+      return checked.refused
+    elseif not checked.ok then
+      outcome = "the drafted change could not be used: " .. checked.refused
+      feedback[#feedback + 1] = { edits = json.array(made.edits), reason = checked.refused }
+    else
+      local approved, answer = wf.gate("change-" .. number, checked.summary)
+      if approved then
+        local applied = step("follow", { node = input.node, draft = draft }, 900000, true)
+        if applied.applied == nil then
+          return "the change was cut short (" .. applied.why .. "): run lgs build again, which puts back what is half made"
+        elseif not applied.applied then
+          return applied.why
+        end
+        outcome = nil
+      else
+        outcome = "you did not accept the change"
+        if answer.reason == nil or answer.reason == "" then
+          return outcome
+        end
+        feedback[#feedback + 1] = { edits = json.array(made.edits), reason = answer.reason }
+      end
+    end
+  end
+end
+
+if input.drafts then
+  wf.phase("Answers")
+  local why = follow_answers()
+  if why ~= nil then
+    return wf.finish({
+      project = input.project, state = "not_started", cost_usd = cost,
+      summary = "Nothing was built: the change of the design that follows from what you decided is not made: " .. why ..
+        ". The next lgs build drafts it again." .. called(cost),
+    })
+  end
+end
+
 local kept = input.recorded
 if kept then
   kept = { graph = kept.graph, tips = kept.tips, findings = listed_findings(kept.findings), evals_open = kept.evals_open }
 end
-local plan, planned = step("plan", { node = input.node, max_cost_usd = max_cost, recorded = kept,
+local plan, planned = step("plan", { node = input.node, max_cost_usd = math.floor((max_cost - cost) * 100 + 1e-6) / 100, recorded = kept,
   settled = json.array(input.settled or {}) }, 900000)
 if plan.refused then
   return wf.fail(plan.refused, plan.why)
 end
 if plan.nothing then
-  return wf.finish({ state = "nothing", summary = plan.summary .. " No model was called.", cost_usd = 0 })
+  return wf.finish({ state = "nothing", summary = plan.summary .. called(cost), cost_usd = cost })
 end
 
 local tried = step("rehearse", { max_cost_usd = max_cost, plan = planned }, 900000)
 if not tried.ok then
-  return wf.fail("rehearsal_failed", "The rehearsal failed: " .. tried.why .. ". Nothing was written and no model was called.")
+  return wf.fail("rehearsal_failed", "The rehearsal failed: " .. tried.why .. ". Nothing was built." .. called(cost))
 end
 
 local approved, answer = wf.gate("begin", plan.summary .. "\n\n" .. tried.said .. "\n\n" .. plan.cost)
 if not approved then
   local why = answer.reason ~= nil and answer.reason ~= "" and (": " .. answer.reason) or ""
   return wf.finish({
-    state = "not_started", summary = "Nothing was changed: you did not approve" .. why .. ". No model was called.", cost_usd = 0,
+    state = "not_started", summary = "Nothing was " .. (cost > 0 and "built" or "changed") .. ": you did not approve" .. why .. "." .. called(cost),
+    cost_usd = cost,
   })
 end
 
-local cost, stopped, no_money = 0, nil, false
+local stopped, no_money = nil, false
 local built, failed, blocked, notes, failures = {}, {}, {}, {}, {}
 local done, unpaid = {}, {}
--- The child runs that were started.
-local children = 0
 
 -- Every eval of a unit that is not committed, as a result: what it did, or a
 -- skip.
@@ -780,6 +876,25 @@ elseif #still_open > 0 then
   review.findings = listed_findings(still_open)
 end
 
+-- What the findings leave to the person is asked now, after the last commit of
+-- the run: an open question makes its units not ready to build.
+local waiting, folder = json.array({}), nil
+if #review.findings > 0 or latest ~= nil then
+  local steered = step("steer", { graph = plan.graph, findings = review.findings,
+    units = json.array(latest and latest.units or {}) }, 900000, true)
+  if steered.refused then
+    notes[#notes + 1] = "What the review leaves to you was not asked in Forma, and lgs build asks it: " .. steered.why
+  else
+    waiting, folder = json.array(steered.waiting), steered.folder
+    for _, each in ipairs(waiting) do
+      each.units, each.how = json.array(each.units), json.array(each.how)
+    end
+    if steered.why ~= "" then
+      notes[#notes + 1] = "Not all that the review leaves to you was asked in Forma, and lgs build asks it: " .. steered.why
+    end
+  end
+end
+
 local lines = { "Build is done." }
 if plan.review_only then
   if fixes then
@@ -796,6 +911,10 @@ elseif not review.reviewed and #failed == 0 and #blocked == 0 then
 end
 local function say(line)
   lines[#lines + 1] = line
+end
+if #waiting > 0 then
+  say("Waiting for you: " .. (#waiting == 1 and "1 decision" or #waiting .. " decisions") ..
+    " in Forma, listed at the end. The branch is not ready to merge.")
 end
 local names, committed = {}, {}
 for _, b in ipairs(built) do
@@ -885,6 +1004,18 @@ end
 if not recorded.refused then
   say(string.format("Evals: %d pass, %d fail, %d skipped.", recorded.pass, recorded.fail, recorded.skip))
 end
+if #waiting > 0 then
+  say("For you to decide in Forma:")
+  for _, each in ipairs(waiting) do
+    say("  " .. each.says)
+    say("    " .. (each.kind == "proposal" and "A proposed change" or "A question") .. " about " .. table.concat(each.units, ", ") .. ": " .. each.name)
+    for i, how in ipairs(each.how) do
+      say((i == 1 and "    To decide: " or "    or: ") .. how)
+    end
+  end
+  say("See each with its options in Forma's queue: run 'lgs forma' on " .. folder .. ". Commit what you answered there; after you accept a change, " ..
+    "run 'lgs forma spec' and commit the specs too. Then run lgs build again.")
+end
 say(string.format("Cost: %.2f USD of at most %.2f.", cost, max_cost))
 say("Nothing is merged, pushed or deleted.")
 
@@ -898,7 +1029,7 @@ table.sort(followed_up)
 
 return wf.finish({
   project = input.project, settled = json.array(followed_up),
-  state = no_money and "stopped_at_cost" or "done", summary = table.concat(lines, "\n"), branch = branch,
+  state = #waiting > 0 and "waiting" or no_money and "stopped_at_cost" or "done", waiting = waiting, summary = table.concat(lines, "\n"), branch = branch,
   built = json.array(built), failed = json.array(failed), blocked = json.array(blocked), notes = json.array(notes),
   review = review, rounds = json.array(rounds),
   cost_usd = cost, max_cost_usd = max_cost,

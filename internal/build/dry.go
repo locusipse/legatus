@@ -37,6 +37,8 @@ var rehearsalLasts = 10 * time.Minute
 const (
 	Workflow     = "legatus/build"
 	unitWorkflow = "legatus/build-unit"
+	// draftWorkflow drafts the change that follows from answers.
+	draftWorkflow = "legatus/build-draft"
 )
 
 // Rehearsed is what build-rehearse answers.
@@ -228,11 +230,11 @@ func (j job) run(ctx context.Context, units int) error {
 	if err := os.WriteFile(d.path("c", "config.toml"), []byte(config), 0o600); err != nil {
 		return err
 	}
-	if _, said, err := d.centurion(j.Centurion, "workflow", "install", Workflow, unitWorkflow, ReviewWorkflow); err != nil {
+	if _, said, err := d.centurion(j.Centurion, "workflow", "install", Workflow, unitWorkflow, ReviewWorkflow, draftWorkflow); err != nil {
 		return step(loading, said, err)
 	}
 
-	input, err := json.Marshal(map[string]any{"project": "rehearsal", "node": "", "max_cost_usd": j.MaxUSD,
+	input, err := json.Marshal(map[string]any{"project": "rehearsal", "node": "", "max_cost_usd": j.MaxUSD, "drafts": true,
 		"env": map[string]string{"LEGATUS_HOME": dir}})
 	if err != nil {
 		return err
@@ -267,8 +269,9 @@ func (j job) run(ctx context.Context, units int) error {
 	if err != nil {
 		return step("starting the build", said, err)
 	}
-	if r.Status == "waiting_user" {
-		// The build's own gate, of this database alone.
+	// The gate of the change that an answer needs, and the build's own. They are
+	// of this database alone.
+	for gates := 0; r.Status == "waiting_user" && gates < 2; gates++ {
 		if _, said, err := d.centurion(j.Centurion, "gate", "approve", r.ID, "--local"); err != nil {
 			return step("passing the build's approval", said, err)
 		}
@@ -286,7 +289,8 @@ func (j job) run(ctx context.Context, units int) error {
 		return fmt.Errorf("the unit %s: %s", tool.Quoted(res.Failed[0].Unit), res.Failed[0].Why)
 	case res.State == "stopped_at_cost":
 		return fmt.Errorf("the limit of %.2f USD is too small for these units: --max-cost sets it, up to %.0f", j.MaxUSD, MostUSD)
-	case res.State != "done" || len(res.Built) != units:
+	// The stand-in for the review leaves something to the person.
+	case res.State != "waiting" || len(res.Built) != units:
 		return fmt.Errorf("running the build: it reached %d of %d units (%s)", len(res.Built), units, res.State)
 	case !res.Review.Reviewed:
 		return fmt.Errorf("running the review: %s", res.Review.Why)
@@ -312,7 +316,7 @@ func (j job) standIn(d rehearsal) error {
 		return err
 	}
 	for _, name := range []string{"workflows.json", "build/bundle.json", "build/main.lua", "build-unit/bundle.json", "build-unit/main.lua",
-		"review/bundle.json", "review/main.lua"} {
+		"review/bundle.json", "review/main.lua", "build-draft/bundle.json", "build-draft/main.lua"} {
 		data, err := os.ReadFile(filepath.Join(j.Workflows, name))
 		if err != nil {
 			return err

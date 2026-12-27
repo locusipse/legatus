@@ -37,6 +37,7 @@ var needBuild = []run.Need{
 	{Tool: "forma", Args: []string{"units", "-h"}},
 	{Tool: "forma", Args: []string{"green", "-h"}},
 	{Tool: "forma", Args: []string{"results", "-h"}},
+	{Tool: "forma", Args: []string{"ask", "-h"}},
 	{Tool: "centurion", Args: []string{"delivery", "start", "--help"}},
 }
 
@@ -156,9 +157,21 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	case !answer.Committed:
 		return fmt.Errorf("the design has changes that are not committed: commit or restore them in %s, then run lgs build again", p.Folder)
 	}
+	asked, err := t.Asked(ctx, answer)
+	if err != nil {
+		return err
+	}
+	// An answer whose change is not made comes first: what is built follows it.
+	drafts := t.Unfollowed(answer, node, asked)
+	if drafts > 0 {
+		req.Limit = fmt.Sprintf("the models cost at most %.2f USD in all; %s; planning and the rehearsal call none, and nothing is built before you approve",
+			max, build.DraftCost(drafts, max))
+	}
 	var recorded *review
 	var settled []string
-	if done, all := answer.Current(); all {
+	if drafts > 0 {
+		// What is built and reviewed is so for the design as it was.
+	} else if done, all := answer.Current(); all {
 		unmerged, err := answer.Unmerged(ctx)
 		if err != nil {
 			return err
@@ -200,9 +213,10 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 			if err != nil {
 				return err
 			}
-			// Something is left to do: fixing, checking the evals again, or what
+			// Something is left to do: fixing, checking the evals again, asking what
+			// was not asked, saying the verdict without what was turned down, or what
 			// requires a patched unit.
-			if reviewed.Graph == answer.Graph && (reviewed.Fixable() || reviewed.EvalsOpen || len(unsettled) > 0) {
+			if reviewed.Graph == answer.Graph && (reviewed.Fixable() || reviewed.EvalsOpen || reviewed.Steers(asked) || len(unsettled) > 0) {
 				recorded = reviewed
 				break
 			}
@@ -241,7 +255,7 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 			return err
 		}
 	}
-	input := map[string]any{"project": p.ID, "node": node, "max_cost_usd": max, "env": env, "settled": settled}
+	input := map[string]any{"project": p.ID, "node": node, "max_cost_usd": max, "env": env, "settled": settled, "drafts": drafts > 0}
 	if recorded != nil {
 		recorded.Lines = nil // the run says its own
 		input["recorded"] = recorded
