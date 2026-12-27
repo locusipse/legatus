@@ -472,7 +472,7 @@ func TestABuildIsReviewed(t *testing.T) {
 		{Read: []map[string]string{{"repository": "desk", "path": "shelf.model.txt"}, {"repository": "desk", "path": "../outside"}}},
 		{Findings: []map[string]any{
 			finding("Untidy", false, "", "shelf.model"),
-			finding("No file", true, "`test -f shelf.model.txt` succeeds", "shelf.model"),
+			finding("No file", false, "`test -f shelf.model.txt` succeeds", "shelf.model"),
 			finding("Apart", true, "", "shelf.model", "shelf.search"),
 		}},
 	}})
@@ -482,7 +482,7 @@ func TestABuildIsReviewed(t *testing.T) {
 	says(t, term, "The review: typically", "at most 2.00; 1.00 USD is held back for it")
 	approve(term)
 	finished(t, term, "Built: shelf.model")
-	said := []string{"Review: the branch is not ready to merge: 2 blocking findings.", "No file (the code of shelf.model breaks its spec)",
+	said := []string{"Review: the branch is not ready to merge: 1 blocking finding.", "No file (the code of shelf.model breaks its spec)",
 		"Apart (between units: shelf.model, shelf.search)", "Other findings:", "Untidy (about the design: shelf.model)"}
 	says(t, term, said...)
 	if at := flat(term.Text()); strings.Index(at, "Untidy") < strings.Index(at, "Apart") {
@@ -490,6 +490,10 @@ func TestABuildIsReviewed(t *testing.T) {
 	}
 	if w.reviews() != 2 {
 		t.Fatal(w.reviews(), "turns of the reviewer")
+	}
+	// Nothing between units, or about the design, reaches a builder.
+	if got := w.commits(repo); got != "shelf.search shelf.model" {
+		t.Fatal(got)
 	}
 	refs, turns := w.refsOf(repo), w.turns()
 	out := w.run(repo, w.lgs, "build")
@@ -611,6 +615,11 @@ func (w *world) result(repo string) (out struct {
 		Why      string   `json:"why"`
 		NotShown []string `json:"not_shown"`
 	} `json:"review"`
+	Rounds []struct {
+		Fixed     []struct{ Unit, Commit string } `json:"fixed"`
+		NotFixed  []struct{ Unit, Why string }    `json:"not_fixed"`
+		Requiring []struct{ Unit, Did string }    `json:"requiring"`
+	} `json:"rounds"`
 }) {
 	w.t.Helper()
 	var runs []struct {
@@ -653,8 +662,40 @@ func TestAFailingEvalKeepsABranchFromBeingReady(t *testing.T) {
 	if got := w.result(repo).Review; !got.Reviewed || got.Ready || !strings.Contains(got.Why, "an eval does not pass") {
 		t.Fatalf("%+v", got)
 	}
+	// Asking again checks the evals again, after its question, and pays nothing.
 	turns := w.turns()
-	if out := w.run(repo, w.lgs, "build"); !strings.Contains(out, "their branch was reviewed") || !strings.Contains(out, "an eval does not pass on the final code") || w.turns() != turns {
+	term = w.begin(repo)
+	says(t, term, "Check the evals of desk again", "test ! -e shelf.search.txt", "No model is called, and nothing is paid.")
+	approve(term)
+	finished(t, term, "The recorded review stands.")
+	says(t, term, "an eval does not pass on the final code")
+	if w.turns() != turns {
+		t.Error("asking again called a model")
+	}
+}
+
+// A verdict that an eval failed for the machine's sake does not stick: the
+// evals are checked again with no reviewer, and the verdict follows.
+func TestAnEvalThatFailedForTheMachine(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	_, repo := w.shelf(
+		part{name: "model", command: "test ! -e shelf.search.txt -o -e " + w.root + "/tool"},
+		part{name: "search", requires: "model"})
+	w.wrapReview()
+	term := w.begin(repo)
+	approve(term)
+	finished(t, term, "Built: shelf.model")
+	says(t, term, "an eval does not pass on the final code")
+	w.write("tool", "")
+	turns := w.turns()
+	term = w.begin(repo)
+	approve(term)
+	finished(t, term, "The recorded review stands.")
+	says(t, term, "Review: no blocking finding.", "0 fail")
+	if got := w.result(repo).Review; !got.Ready || w.turns() != turns {
+		t.Fatalf("%+v", got)
+	}
+	if out := w.run(repo, w.lgs, "build"); !strings.Contains(out, "their branch was reviewed") || !strings.Contains(out, "Review: no blocking finding.") {
 		t.Error(out)
 	}
 }
