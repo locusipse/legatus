@@ -110,7 +110,8 @@ What a build reads was built and tested against Forma
 |---|---|
 | `forma units [--node N] [--at NAME=COMMIT]... [--spec UNIT]... <project>` writes nothing and prints one JSON object, `"forma":"units"`, `"version":1`: `project`, `graph`, `committed`, `repositories` (`name`, `path`, `head`, `base`, `from`, `left`, `last`, and `problem` on one that cannot be built from), `units` in the order of the plan (`unit`, `id`, `key`, `repository`, `path`, `language`, `waits`, `covers`, `evals` and `shared` with `method` and `commands`, `spec` for each unit asked, `built` with `state` `built`, `changed`, `undone`, `never`, or `unknown` for a unit in a repository that cannot be read or is not there), `selected`, `unowned`, `results`; or `refused` and `why` with exit 1, as for an `--at` commit that cannot be read | everything about the design, and what is built at a commit |
 | `forma green --json <folder> [node]`: `green`, `graph`, `missing` (`errors`, `gaps`, `records`, `specs`); exit 1 with the answer when not green | whether anything may start |
-| `head`, `base`, `from` of a repository and `built.commit` of a unit, with git's `merge-base` | what a review reads: from where the build's branch left `head` to its tip, and the units committed in that |
+| `head`, `base`, `from`, `last` of a repository and `built.commit` of a unit, with git's `merge-base` and `rev-list` | what a review reads: from where the build's branch left `head` to its tip, and the units committed in that; whether a recorded review read what is checked out; the units, by the `Forma-Unit` trailer of the branch's commits, that the design no longer has |
+| `results` of `forma units`, with the graph it is of | the evals that fail on the final code, and what the reviewer is told of each |
 | `forma results <folder> <file>` | loading what was found; the builder writes the whole file, with what it keeps of the loaded one, as runner `lgs build` |
 | `-h` of the three succeeds | refusing an older Forma |
 
@@ -204,7 +205,7 @@ on the daemon's socket `<database>.sock`, with the scope `local`
 | `run.start_bundle` with `bundle`, `input`, `request_key` and `budget` (the members of the delivery profile); the same key and input give the same run | starting |
 | `daemon.hold` keeps the daemon up while its connection is open | following |
 | `centurion.run.get` (`centurion.run.v1`) and `run.follow` of each run in it, with sequences without gaps | following |
-| `run.list` with `status` `completed` and `bundle.list`; a run's `result` | whether a build's branch was reviewed: a completed `legatus/review` run of the project whose `reviewed` is true and whose `tips` are the branches' tips. `lgs` keeps no record of its own, so a run Centurion no longer holds counts for nothing |
+| `run.list` with `status` `completed` and `bundle.list`, which lists every installed version that is not retired, each with its own `definition_id`; a run's `result` | whether a build's branch was reviewed: a completed `legatus/review` run of the project whose `reviewed` is true and whose `tips` are the branches' tips, or, for what is checked out, are in it and hold every built unit. `lgs` keeps no record of its own, so a run Centurion no longer holds counts for nothing |
 | `turns` with `run_id` and `started_at_ms`; `centurion.run.get` of a turn's run gives its latest `step.key` and its own `turns` | naming the unit each model of a build works on |
 | `result.result` is what the workflow finished with; a failure's `error.message` says why | the run screen |
 | `centurion.gate.answer`; a repeated `request_key` is replayed; `already_answered` and `run_ended` | answering |

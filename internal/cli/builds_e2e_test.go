@@ -532,7 +532,7 @@ func TestAReviewThatDoesNotComplete(t *testing.T) {
 			term := w.begin(repo)
 			approve(term)
 			finished(t, term, "Built, not reviewed.")
-			says(t, term, "Built: shelf.model", "Not reviewed: ", "The branch is not ready to merge.", "Run lgs build again to review it.")
+			says(t, term, "Built: shelf.model", "Not reviewed: ", "The branch is not ready to merge.", "Run lgs build again to review it, without checking out its branch first.")
 			if strings.Contains(flat(term.Text()), "no blocking finding") {
 				t.Error(term.Text())
 			}
@@ -597,5 +597,147 @@ func TestAReviewThatIsCutShort(t *testing.T) {
 			}
 			w.noWorktrees(repo)
 		})
+	}
+}
+
+// result is the result of the latest build's run, as Centurion keeps it.
+func (w *world) result(repo string) (out struct {
+	Review struct {
+		Reviewed bool     `json:"reviewed"`
+		Ready    bool     `json:"ready"`
+		Why      string   `json:"why"`
+		NotShown []string `json:"not_shown"`
+	} `json:"review"`
+}) {
+	w.t.Helper()
+	var runs []struct {
+		ID     string `json:"id"`
+		Root   string `json:"root_run_id"`
+		Result struct {
+			Result json.RawMessage `json:"result"`
+		} `json:"result"`
+		Created time.Time `json:"created_at"`
+	}
+	listed := w.run(repo, w.lgs, "centurion", "--database", filepath.Join(w.root, ".legatus", "centurion", "data", "centurion.db"), "--json", "run", "list", "--all")
+	if err := json.Unmarshal([]byte(listed), &runs); err != nil {
+		w.t.Fatal(err, listed)
+	}
+	var latest time.Time
+	for _, r := range runs {
+		if r.Root == r.ID && strings.Contains(string(r.Result.Result), `"review"`) && r.Created.After(latest) {
+			latest = r.Created
+			if err := json.Unmarshal(r.Result.Result, &out); err != nil {
+				w.t.Fatal(err)
+			}
+		}
+	}
+	if latest.IsZero() {
+		w.t.Fatal("no result of a build in", listed)
+	}
+	return out
+}
+
+// A branch whose final code fails an eval is reviewed and not ready, and asking
+// again says the same without paying again.
+func TestAFailingEvalKeepsABranchFromBeingReady(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	_, repo := w.shelf(part{name: "model", command: "test ! -e shelf.search.txt"}, part{name: "search", requires: "model"})
+	w.wrapReview()
+	term := w.begin(repo)
+	approve(term)
+	finished(t, term, "Built: shelf.model")
+	says(t, term, "no blocking finding in what it was shown, but the branch is not ready to merge: an eval does not pass on the final code")
+	if got := w.result(repo).Review; !got.Reviewed || got.Ready || !strings.Contains(got.Why, "an eval does not pass") {
+		t.Fatalf("%+v", got)
+	}
+	turns := w.turns()
+	if out := w.run(repo, w.lgs, "build"); !strings.Contains(out, "their branch was reviewed") || !strings.Contains(out, "an eval does not pass on the final code") || w.turns() != turns {
+		t.Error(out)
+	}
+}
+
+// Findings given by a last turn that asked for more are kept, and the branch is
+// not ready for what that turn never saw.
+func TestTheFindingsOfALastTurnThatAsksForMore(t *testing.T) {
+	var turns []fakehost.Review
+	var read []map[string]string
+	for _, path := range []string{"a", "b", "c", "d"} {
+		read = append(read, map[string]string{"repository": "desk", "path": path})
+		turns = append(turns, fakehost.Review{Read: read, Findings: []map[string]any{{"units": []string{"shelf.model"}, "blocking": false,
+			"title": "Said at the end", "detail": "d", "evidence": []any{}, "quote": ""}}})
+	}
+	w := newInstall(t, fakehost.Replies{Review: turns})
+	_, repo := w.shelf(part{name: "model"})
+	term := w.begin(repo)
+	approve(term)
+	finished(t, term, "Built: shelf.model")
+	says(t, term, "Said at the end", "The review was not shown: desk: d")
+	if got := w.result(repo).Review; !got.Reviewed || got.Ready {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// The units are given the limit less what is held back for the review.
+func TestTheUnitsLeaveTheReviewItsMoney(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	_, repo := w.shelf(part{name: "model"})
+	term := w.begin(repo, "--max-cost", "1.3")
+	approve(term)
+	finished(t, term, "Built: shelf.model")
+	budgets, err := fakehost.Budgets(w.root)
+	if err != nil || len(budgets) < 2 || budgets[0] != "0.3" {
+		t.Fatal(budgets, err)
+	}
+}
+
+// A review is not started with less than it typically costs.
+func TestAReviewIsNotStartedWithTooLittle(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{BuildUSD: 0.14})
+	_, repo := w.shelf(part{name: "model"})
+	w.wrapReview()
+	term := w.begin(repo, "--max-cost", "0.2")
+	approve(term)
+	finished(t, term, "Built, not reviewed.")
+	says(t, term, "Not reviewed: the cost limit is reached")
+	// The question of the review alone warns, and its run calls no model.
+	term = w.begin(repo, "--max-cost", "0.05")
+	says(t, term, "at most 0.05", "over the limit, so there would be no review")
+	approve(term)
+	finished(t, term, "Built, not reviewed.")
+	says(t, term, "Not reviewed: the cost limit is reached")
+	if w.reviews() != 0 {
+		t.Fatal(w.reviews(), "turns of the reviewer")
+	}
+}
+
+// A review stays recorded when a later lgs brings a newer version of its
+// bundle: installing one retires none.
+func TestAReviewOfAnOlderBundleStillCounts(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	_, repo := w.shelf(part{name: "model"})
+	term := w.begin(repo)
+	approve(term)
+	finished(t, term, "Built: shelf.model")
+	var manifest string
+	err := filepath.WalkDir(filepath.Join(w.root, ".legatus"), func(path string, _ os.DirEntry, err error) error {
+		if strings.HasSuffix(path, filepath.Join("workflows", "review", "bundle.json")) {
+			manifest = path
+		}
+		return err
+	})
+	data, rerr := os.ReadFile(manifest)
+	if err != nil || rerr != nil {
+		t.Fatal(manifest, err, rerr)
+	}
+	newer := strings.Replace(string(data), `"version": 1,`, `"version": 2,`, 1)
+	if newer == string(data) {
+		t.Fatal(string(data))
+	}
+	if err := os.WriteFile(manifest, []byte(newer), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w.run(repo, w.lgs, "centurion", "workflow", "install", "legatus/review")
+	if out := w.run(repo, w.lgs, "build"); !strings.Contains(out, "their branch was reviewed") {
+		t.Error(out)
 	}
 }

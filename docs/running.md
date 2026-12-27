@@ -355,27 +355,47 @@ what a finding is:
 
 | A finding that | counts as |
 |---|---|
-| names one unit and quotes a line that is in that unit's spec, with any white space | the code breaks its spec |
-| names one unit, with no quote, a quote of under 12 characters or one that is not in the spec, or names a unit the review does not hold | about the design |
+| names one unit and quotes words that are in that unit's spec | the code breaks its spec |
+| names one unit, with no quote or one that does not count, or names a unit the review does not hold | about the design |
 | names more than one unit | between units; which of the two is not decided |
 
-The result lists the blocking findings first, then the others, and says that
-the branch is not ready to merge when one is blocking or when there was no
-review. Findings are only reported: nothing is changed for them.
+A quote counts when it has 12 letters and digits or more and is whole words of
+one line or paragraph of the spec, a list item or a table row by itself. White
+space may differ, and one pair of quotation marks or backticks around it is
+dropped. A heading or the ruling of a table is no quote.
 
-A review takes at most 4 turns, is given at most 100 KB of the difference and
-100 KB of specs, may open at most 100 KB over all its turns, and costs at most
-2 USD. What did not fit is named to the reviewer, which may open it, and the
-result says what it was not shown.
+The result lists the blocking findings first, then the others. The branch is
+**ready** to merge only when the review completed, no finding is blocking, no
+eval of a built unit fails on the final code, the results of the build were
+recorded, and nothing was left unseen: all that was left out of the task was
+opened in whole by the reviewer. Else the result says why. Findings are only
+reported: nothing is changed for them.
 
-There is no review when a unit failed, was blocked or was not paid for. A review
+A review takes at most 4 turns, is given at most 100 KB each of the difference,
+the specs and the evals, failed evals first, may open at most 100 KB over all
+its turns, and costs at most 2 USD. What `lgs` gives a turn is also kept under
+1 MB as it is written, by leaving more out. What did not fit is named to the
+reviewer, which may open the files and specs, and the result says what it was
+not shown; an eval left out cannot be opened. Findings that come with a last
+request for files are kept, and what was asked for counts as not shown. The
+reviewer and the result are told of units whose code is on the branch and that
+the design no longer has.
+
+There is no review when a unit failed, was blocked or was not paid for, or when
+what is left of the limit is less than the review typically costs. A review
 that does not complete, because a turn was lost twice, its answer was not valid,
 or it ran out of turns or money, leaves the branch **built, not reviewed**, and
 the next `lgs build` does only the review, after its own question. A branch
 counts as reviewed when Centurion holds a completed review run that read the
 same commit of each repository; `lgs build` then says its findings again and
 calls no model. Nothing about it is written in a commit, in Forma or in a file.
-A branch that what you have checked out already holds is not reviewed.
+The reviews of an older version of the review bundle count; those of a version
+retired by hand with `centurion bundle retire` do not.
+
+A branch that what you have checked out already holds, because it is checked out
+or merged, is not reviewed. `lgs build` then says the recorded review of that
+build, or that none is recorded and how to get one: check out the commit its
+branch started from, then run `lgs build`.
 
 ### What runs on your machine
 

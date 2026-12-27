@@ -269,13 +269,14 @@ if #failed > 0 or #blocked > 0 or #unpaid > 0 then
   review.why = "a unit failed, was blocked or was not paid for"
 else
   local budget = math.floor(math.min(plan.review.most_usd, max_cost - cost) * 100 + 1e-6) / 100
-  if budget < LEAST_COST then
+  if budget < math.max(LEAST_COST, plan.review.typical_usd) then
     review.why = "the cost limit is reached"
   else
     wf.phase("Review")
     workflow.children("review", {
       workflow = REVIEW, items = { { key = "r", input = json.encode({
         project = input.project, graph = plan.graph, branch = branch, budget_usd = budget, env = input.env,
+        unrecorded = recorded.refused and recorded.why or nil,
       }) } }, concurrency = 1, on_failure = "collect_all", grants = { "process.exec", "turn.call" },
     })
     local status, body = workflow.child_result("review", "r")
@@ -346,7 +347,7 @@ if review.reviewed then
 else
   say("Not reviewed: " .. first_line(review.why or "no reason was given") .. ". The branch is not ready to merge.")
   if not plan.review_only and #failed == 0 and #blocked == 0 and #unpaid == 0 then
-    say("Run lgs build again to review it.")
+    say("Run lgs build again to review it, without checking out its branch first.")
   end
 end
 if not recorded.refused and not plan.review_only then

@@ -28,13 +28,19 @@ import (
 // ReviewWorkflow reviews what a build committed, in one child run of it.
 const ReviewWorkflow = "legatus/review"
 
-// The limits of a review. The sizes keep the task of a turn under what a step
-// may answer, and a turn's estimated price under a third of a dollar.
+// The limits of a review. The sizes keep a turn's estimated price under half a
+// dollar; a step's answer is measured and cut to reviewOutput.
 const (
 	reviewTurns  = 4      // of the reviewer, a turn that was lost included
 	reviewDiff   = 100000 // bytes of the difference that a turn is given
 	reviewSpecs  = 100000 // bytes of the units' specs that a turn is given
 	reviewOpened = 100000 // bytes a review may open in all, over its turns
+	reviewEvals  = 100000 // bytes of the units' evals that a turn is given
+	// reviewOutput is the most a step of the review answers: under the
+	// max_output_bytes of its bundle.
+	reviewOutput = 1000000
+	// A link with a longer target leads to no path.
+	maxLinkTarget = 4096
 	// reviewMostUSD is the most one review can cost: its run is given no more.
 	// Four turns at their full size are estimated at 1.30.
 	reviewMostUSD = 2.0
@@ -48,7 +54,8 @@ const (
 	maxEvidence  = 6
 	maxEvidenced = 300
 	maxEvalSaid  = 500
-	// A shorter quote is in any spec by chance, and does not count.
+	// A quote with fewer letters and digits is in any spec by chance, and does
+	// not count.
 	minQuote = 12
 )
 
@@ -111,12 +118,62 @@ func onBranch(ctx context.Context, repositories []Repository, units []*Unit, spa
 			continue
 		}
 		at := slices.IndexFunc(repositories, func(r Repository) bool { return r.Name == u.Repository })
-		// Exit 1 is that the commit is not in what was there before the branch.
-		if _, err := tool.GitRead(ctx, repositories[at].Path, nil, "merge-base", "--is-ancestor", u.Built.Commit, spans[i].From); err != nil {
+		in, err := contained(ctx, repositories[at].Path, u.Built.Commit, spans[i].From)
+		if err != nil {
+			return nil, err
+		}
+		if !in {
 			out = append(out, u)
 		}
 	}
 	return out, nil
+}
+
+// contained says whether the commit of is in the history of in, as the objects
+// themselves say it: no replaced object is believed, and what git cannot say is
+// an error.
+func contained(ctx context.Context, repo, of, in string) (bool, error) {
+	outside, err := tool.GitRead(ctx, repo, nil, "--no-replace-objects", "rev-list", "--max-count=1", of, "^"+in)
+	if err != nil {
+		return false, fmt.Errorf("read %s: git rev-list: %w", tool.Quoted(repo), err)
+	}
+	return len(bytes.TrimSpace(outside)) == 0, nil
+}
+
+// Covers says whether a review that read these tips read all that was built and
+// is in what is checked out: every tip is in it, and the commit of every unit
+// that is built is in the tip of its repository.
+func (a Answer) Covers(ctx context.Context, tips map[string]string) (bool, error) {
+	repositories := map[string]Repository{}
+	for _, r := range a.Repositories {
+		repositories[r.Name] = r
+	}
+	for name, tip := range tips {
+		r := repositories[name]
+		if r.Path == "" || r.Head == "" || !objectName.MatchString(tip) {
+			return false, nil
+		}
+		// A recorded tip can be of a clone that is gone: it covers nothing.
+		if _, err := tool.GitRead(ctx, r.Path, nil, "--no-replace-objects", "cat-file", "-e", tip+"^{commit}"); err != nil {
+			return false, nil
+		}
+		if in, err := contained(ctx, r.Path, tip, r.Head); err != nil || !in {
+			return false, err
+		}
+	}
+	for _, u := range a.Units {
+		if !u.Built.holds() || u.Built.Commit == "" {
+			continue
+		}
+		tip := tips[u.Repository]
+		if tip == "" {
+			return false, nil
+		}
+		if in, err := contained(ctx, repositories[u.Repository].Path, u.Built.Commit, tip); err != nil || !in {
+			return false, err
+		}
+	}
+	return len(tips) > 0, nil
 }
 
 // A ref is what a reviewer asks to open: a file of a repository at its tip, or
@@ -132,6 +189,41 @@ type reviewing struct {
 	a     Answer
 	spans []Span
 	units []*Unit // committed on the branches, in the order of the plan
+	gone  []goneUnit
+}
+
+// A goneUnit is a unit the design no longer has, whose build is on a branch.
+type goneUnit struct {
+	Repository string `json:"repository"`
+	Unit       string `json:"unit"`
+}
+
+// removed finds the builds on the branches of units that the design no longer
+// has.
+func (r *reviewing) removed() ([]goneUnit, error) {
+	there := map[string]bool{}
+	for _, u := range r.a.Units {
+		there[u.ID] = true
+	}
+	out, seen := []goneUnit{}, map[string]bool{}
+	for _, s := range r.spans {
+		log, err := r.git(s.Repository, "log", "-z", "--format=%(trailers:key=Forma-Unit,valueonly,separator=%x2C)%x09%s", s.From+".."+s.Tip)
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range strings.Split(string(log), "\x00") {
+			id, subject, _ := strings.Cut(entry, "\t")
+			if id = strings.TrimSpace(id); id == "" || there[id] || seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, goneUnit{s.Repository, tool.Line(strings.TrimPrefix(subject, "Build: "), tool.MaxName)})
+		}
+	}
+	slices.SortFunc(out, func(a, b goneUnit) int {
+		return strings.Compare(a.Repository+"\x00"+a.Unit, b.Repository+"\x00"+b.Unit)
+	})
+	return out, nil
 }
 
 func (r *reviewing) dir(name string) string {
@@ -194,6 +286,9 @@ func (r *reviewing) file(s Span, name string, room int) (content, missing string
 		case mode == "":
 			return "", "it is not in the commit that is reviewed", nil
 		case mode == "120000":
+			if n, err := r.size(s.Repository, object); err != nil || n > maxLinkTarget {
+				return "", "it is, or goes through, a link whose target is no path", err
+			}
 			target, err := r.git(s.Repository, "cat-file", "blob", object)
 			if err != nil {
 				return "", "", err
@@ -268,6 +363,30 @@ type openedFile struct {
 	Missing    string `json:"missing,omitempty"`
 }
 
+// failing are the evals of built units that do not pass, by the results forma
+// holds of this design: those of the final code.
+func (r *reviewing) failing() []string {
+	out := []string{}
+	if r.a.Results == nil || r.a.Results.Graph != r.a.Graph {
+		return out
+	}
+	failed := map[string]bool{}
+	for _, x := range r.a.Results.Results {
+		failed[x.ID] = x.Status == StatusFail
+	}
+	for _, u := range r.a.Units {
+		if !u.Built.holds() {
+			continue
+		}
+		for _, e := range slices.Concat(u.Evals, u.Shared) {
+			if failed[e.ID] {
+				out, failed[e.ID] = append(out, u.Unit+": "+e.ID), false
+			}
+		}
+	}
+	return out
+}
+
 type reviewTask struct {
 	Task string `json:"task"`
 	// Last says that this turn is the last: asking for more ends the review.
@@ -275,22 +394,47 @@ type reviewTask struct {
 	Repositories []reviewedRepository `json:"repositories"`
 	Units        []reviewedUnit       `json:"units"`
 	SpecsLeftOut []string             `json:"specs_left_out"`
+	EvalsLeftOut []string             `json:"evals_left_out"`
+	EvalsMore    int                  `json:"evals_left_out_not_named,omitempty"`
+	UnitsGone    []goneUnit           `json:"units_gone"`
 	Opened       []openedFile         `json:"opened"`
 }
 
+// The rooms of a task, in bytes: what does not fit in one is left out and named.
+type rooms struct{ diff, specs, evals, opened, listing int }
+
+// roomsAt are the rooms halved shift times.
+func roomsAt(shift int) rooms {
+	return rooms{reviewDiff >> shift, reviewSpecs >> shift, reviewEvals >> shift, reviewOpened >> shift, maxListing >> shift}
+}
+
 // named adds name to a list while it has room for it.
-func named(list *[]string, more *int, size *int, name string) {
-	if *size += len(name) + 3; *size > maxListing {
+func named(list *[]string, more *int, size *int, limit int, name string) {
+	if *size += len(name) + 3; *size > limit {
 		*more++
 		return
 	}
 	*list = append(*list, name)
 }
 
+// capped is a list as far as it fits, with how many names it leaves out.
+func capped(list []string) []string {
+	out, more, size := []string{}, 0, 0
+	for _, name := range list {
+		named(&out, &more, &size, maxListing, tool.Line(name, maxEvidenced))
+	}
+	if more > 0 {
+		out = append(out, fmt.Sprintf("and %d more", more))
+	}
+	return out
+}
+
 // difference fills in what changed in a span, with room bytes of the
-// difference left, and gives every file that is left out.
-func (r *reviewing) difference(s Span, out *reviewedRepository, room *int) (left []string, err error) {
-	raw, err := r.git(s.Repository, "diff-tree", "-r", "-z", "--no-renames", s.From, s.Tip)
+// difference left and listing bytes for names, and gives every file that is
+// left out. A submodule that moved is changed, whatever the repository says to
+// ignore.
+func (r *reviewing) difference(s Span, out *reviewedRepository, room *int, listing int) (left []string, err error) {
+	raw, err := r.git(s.Repository, "diff-tree", "-r", "-z", "--no-renames", "--ignore-submodules=none", s.From, s.Tip)
 	if err != nil {
 		return nil, err
 	}
@@ -302,7 +446,7 @@ func (r *reviewing) difference(s Span, out *reviewedRepository, room *int) (left
 		if len(fields) != 5 {
 			continue
 		}
-		named(&out.Changed, &out.More, &names, name)
+		named(&out.Changed, &out.More, &names, listing, name)
 		fits := *room > 0
 		// A file far over the room is not read to find that out.
 		for j, object := range fields[2:4] {
@@ -318,7 +462,7 @@ func (r *reviewing) difference(s Span, out *reviewedRepository, room *int) (left
 		}
 		if fits {
 			patch, err := r.git(s.Repository, "diff-tree", "-r", "-p", "--text", "--no-renames", "--no-color",
-				"--no-ext-diff", "--no-textconv", s.From, s.Tip, "--", name)
+				"--ignore-submodules=none", "--no-ext-diff", "--no-textconv", s.From, s.Tip, "--", name)
 			if err != nil {
 				return nil, err
 			}
@@ -329,15 +473,15 @@ func (r *reviewing) difference(s Span, out *reviewedRepository, room *int) (left
 		}
 		if !fits {
 			left = append(left, name)
-			named(&out.LeftOut, &out.LeftMore, &leftNames, name)
+			named(&out.LeftOut, &out.LeftMore, &leftNames, listing, name)
 		}
 	}
 	out.Diff = diff.String()
 	return left, nil
 }
 
-// listing names the files at the tip of a span.
-func (r *reviewing) listing(s Span, out *reviewedRepository) error {
+// listing names the files at the tip of a span, in limit bytes.
+func (r *reviewing) listing(s Span, out *reviewedRepository, limit int) error {
 	raw, err := r.git(s.Repository, "ls-tree", "-r", "-z", "--name-only", "--full-tree", s.Tip)
 	if err != nil {
 		return err
@@ -345,7 +489,7 @@ func (r *reviewing) listing(s Span, out *reviewedRepository) error {
 	size := 0
 	for _, name := range strings.Split(string(raw), "\x00") {
 		if name != "" {
-			named(&out.Files, &out.FilesOut, &size, name)
+			named(&out.Files, &out.FilesOut, &size, limit, name)
 		}
 	}
 	return nil
@@ -382,20 +526,63 @@ func cut(s string, n int) string {
 	return strings.ToValidUTF8(s[:n], "") + " ..."
 }
 
-// view is the task of a turn that has asked for read, and what of the review's
-// subject the reviewer has not been shown.
-func (r *reviewing) view(read []ref) (reviewTask, []string, error) {
+// encoded is a step's answer as it is written.
+func encoded(v any) (string, error) {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return "", err
+	}
+	return b.String(), nil
+}
+
+// view is the task of a turn that has asked for read, and what of the review's subject the reviewer has not been shown.
+// The rooms are halved until the answer, escaped as it is written, fits.
+func (r *reviewing) view(read []ref, last bool) (task string, notShown []string, err error) {
+	var answer string // what review-look answers with the task
+	// Measured as a turn that is not the last, which is the longer: what a turn
+	// is shown does not depend on which it is.
+	write := func(t reviewTask) (err error) {
+		if task, err = encoded(t); err != nil {
+			return err
+		}
+		task = strings.TrimSpace(task)
+		answer, err = encoded(map[string]any{"task": task})
+		return err
+	}
+	for shift := 0; shift <= 20; shift++ {
+		t, unseen, err := r.at(read, roomsAt(shift))
+		if err != nil {
+			return "", nil, err
+		}
+		if err := write(t); err != nil {
+			return "", nil, err
+		}
+		if len(answer) <= reviewOutput {
+			t.Last = last
+			if err := write(t); err != nil {
+				return "", nil, err
+			}
+			return task, unseen, nil
+		}
+	}
+	return "", nil, errors.New("the branch and the design are too large to be given to a reviewer")
+}
+
+// at is the task in rooms of one size.
+func (r *reviewing) at(read []ref, in rooms) (reviewTask, []string, error) {
 	t := reviewTask{Task: "review", Repositories: []reviewedRepository{}, Units: []reviewedUnit{},
-		SpecsLeftOut: []string{}, Opened: []openedFile{}}
+		SpecsLeftOut: []string{}, EvalsLeftOut: []string{}, UnitsGone: r.gone, Opened: []openedFile{}}
 	notShown := []string{}
-	room := reviewDiff
+	room := in.diff
 	var left []ref
 	for _, s := range r.spans {
 		out := reviewedRepository{Name: s.Repository, Changed: []string{}, Files: []string{}, LeftOut: []string{}}
-		if err := r.listing(s, &out); err != nil {
+		if err := r.listing(s, &out, in.listing); err != nil {
 			return t, nil, err
 		}
-		names, err := r.difference(s, &out, &room)
+		names, err := r.difference(s, &out, &room, in.listing)
 		if err != nil {
 			return t, nil, err
 		}
@@ -404,9 +591,9 @@ func (r *reviewing) view(read []ref) (reviewTask, []string, error) {
 		}
 		t.Repositories = append(t.Repositories, out)
 	}
-	room = reviewSpecs
+	room = in.specs
 	for _, u := range r.units {
-		out := reviewedUnit{Unit: u.Unit, Repository: u.Repository, Path: u.Path, State: u.Built.State, Evals: r.results(u)}
+		out := reviewedUnit{Unit: u.Unit, Repository: u.Repository, Path: u.Path, State: u.Built.State, Evals: []reviewedEval{}}
 		if len(u.Spec) <= room {
 			out.Spec, room = u.Spec, room-len(u.Spec)
 		} else {
@@ -415,8 +602,34 @@ func (r *reviewing) view(read []ref) (reviewTask, []string, error) {
 		}
 		t.Units = append(t.Units, out)
 	}
+	// The failed evals of all units first, then the others, in one room.
+	evals, size := []string{}, 0
+	room = in.evals
+	results := make([][]reviewedEval, len(r.units))
+	for i, u := range r.units {
+		results[i] = r.results(u)
+	}
+	for _, failed := range []bool{true, false} {
+		for i := range r.units {
+			for _, e := range results[i] {
+				if (e.Status == StatusFail) != failed {
+					continue
+				}
+				b, err := json.Marshal(e)
+				if err != nil {
+					return t, nil, err
+				}
+				if len(b) < room {
+					t.Units[i].Evals, room = append(t.Units[i].Evals, e), room-len(b)-1
+					continue
+				}
+				named(&t.EvalsLeftOut, &t.EvalsMore, &size, in.listing, e.ID)
+				evals = append(evals, "the eval "+e.ID+" of "+r.units[i].Unit)
+			}
+		}
+	}
 	shown, seen := map[ref]bool{}, map[ref]bool{}
-	room = reviewOpened
+	room = in.opened
 	for _, f := range read {
 		if seen[f] {
 			continue
@@ -450,15 +663,19 @@ func (r *reviewing) view(read []ref) (reviewTask, []string, error) {
 		t.Opened = append(t.Opened, o)
 	}
 	for _, f := range left {
-		switch {
-		case shown[f]:
-		case f.Repository == "":
-			notShown = append(notShown, "the spec of "+f.Path)
-		default:
-			notShown = append(notShown, f.Repository+": "+f.Path)
+		if !shown[f] {
+			notShown = append(notShown, f.said())
 		}
 	}
-	return t, notShown, nil
+	return t, append(notShown, evals...), nil
+}
+
+// said names what a ref is of, as what was not shown.
+func (f ref) said() string {
+	if f.Repository == "" {
+		return "the spec of " + f.Path
+	}
+	return f.Repository + ": " + f.Path
 }
 
 // The kinds of a finding.
@@ -490,6 +707,94 @@ type Finding struct {
 // spaced is a text with every run of white space as one space.
 func spaced(s string) string { return strings.Join(strings.Fields(s), " ") }
 
+func wordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+
+// passages are the lines a quote can be of: each paragraph, list item and row
+// of a table of a spec, as one line. Headings, fences and the rulings of tables
+// are none.
+func passages(spec string) []string {
+	var out []string
+	var current []string
+	end := func() {
+		if len(current) > 0 {
+			out, current = append(out, spaced(strings.Join(current, " "))), nil
+		}
+	}
+	for _, line := range strings.Split(spec, "\n") {
+		t := strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(t, "#") || strings.HasPrefix(t, "```") || !strings.ContainsFunc(t, wordRune):
+			end()
+		case strings.HasPrefix(t, "|"):
+			end()
+			out = append(out, spaced(t))
+		default:
+			if listed(t) {
+				end()
+			}
+			current = append(current, t)
+		}
+	}
+	end()
+	return out
+}
+
+// listed says whether a line starts an item of a list.
+func listed(t string) bool {
+	if strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "* ") || strings.HasPrefix(t, "+ ") {
+		return true
+	}
+	rest := strings.TrimLeft(t, "0123456789")
+	return len(rest) < len(t) && (strings.HasPrefix(rest, ". ") || strings.HasPrefix(rest, ") "))
+}
+
+// wholly says whether quote is in passage with no word of it cut at an end.
+func wholly(passage, quote string) bool {
+	first, _ := utf8.DecodeRuneInString(quote)
+	last, _ := utf8.DecodeLastRuneInString(quote)
+	for from := 0; ; from++ {
+		i := strings.Index(passage[from:], quote)
+		if i < 0 {
+			return false
+		}
+		from += i
+		before, _ := utf8.DecodeLastRuneInString(passage[:from])
+		after, _ := utf8.DecodeRuneInString(passage[from+len(quote):])
+		if !(wordRune(first) && wordRune(before)) && !(wordRune(last) && wordRune(after)) {
+			return true
+		}
+	}
+}
+
+// quoted says whether a quote is long enough to count, and whether it is words
+// of one passage of the spec, as it is or without the marks around it.
+func quoted(spec, quote string) (long, found bool) {
+	forms := []string{spaced(quote)}
+	for _, marks := range [][2]string{{`"`, `"`}, {"'", "'"}, {"`", "`"}, {"“", "”"}, {"‘", "’"}} {
+		if q := forms[0]; len(q) >= len(marks[0])+len(marks[1]) && strings.HasPrefix(q, marks[0]) && strings.HasSuffix(q, marks[1]) {
+			forms = append(forms, strings.TrimSpace(q[len(marks[0]):len(q)-len(marks[1])]))
+			break
+		}
+	}
+	in := passages(spec)
+	for _, q := range forms {
+		n := 0
+		for _, r := range q {
+			if wordRune(r) {
+				n++
+			}
+		}
+		if n < minQuote {
+			continue
+		}
+		long = true
+		if slices.ContainsFunc(in, func(p string) bool { return wholly(p, q) }) {
+			return true, true
+		}
+	}
+	return long, false
+}
+
 // judged says what a finding is, by the specs of the units of the review.
 func judged(f Finding, specs map[string]string) Finding {
 	line := func(s string, n int) string { return tool.Line(s, n) }
@@ -510,41 +815,66 @@ func judged(f Finding, specs map[string]string) Finding {
 			out.Evidence = append(out.Evidence, Evidence{line(e.File, maxEvidenced), line(e.What, maxEvidenced)})
 		}
 	}
-	quote := spaced(f.Quote)
 	switch {
 	case len(unknown) > 0:
 		out.Note = "it names " + strings.Join(unknown, ", ") + ", which this review holds no unit of"
 	case len(units) > 1:
 		out.Kind = KindBetween
-	case len(units) == 1 && utf8.RuneCountInString(quote) >= minQuote:
-		if strings.Contains(spaced(specs[units[0]]), quote) {
+	case len(units) == 1:
+		switch long, found := quoted(specs[units[0]], f.Quote); {
+		case found:
 			out.Kind = KindCode
-		} else {
+		case long:
 			out.Note = "the quoted line is not in the spec of " + units[0]
 		}
 	}
 	return out
 }
 
-// reviewLines words a review: the blocking findings first, then the others, and
-// what it was not shown.
-func reviewLines(findings []Finding, notShown []string) []string {
+// A verdict is what a review comes to.
+type verdict struct {
+	Ready bool     `json:"ready"`
+	Why   string   `json:"why"` // why it is not ready
+	Lines []string `json:"lines"`
+}
+
+// reviewSaid words a review of these findings, the blocking first, of which
+// the first listed are written out: what keeps the branch from being ready, the
+// findings, and what the review was not shown.
+func reviewSaid(findings []Finding, listed int, notShown, failing []string, gone []goneUnit, unrecorded bool) verdict {
 	blocking := 0
 	for _, f := range findings {
 		if f.Blocking {
 			blocking++
 		}
 	}
-	lines := []string{"Review: no blocking finding."}
-	if blocking > 0 {
-		lines = []string{fmt.Sprintf("Review: the branch is not ready to merge: %s.", count(blocking, "blocking finding"))}
+	var reasons []string
+	if len(failing) > 0 {
+		reasons = append(reasons, "an eval does not pass on the final code ("+strings.Join(capped(failing), ", ")+")")
 	}
-	for i, f := range findings {
+	if unrecorded {
+		reasons = append(reasons, "the results of the evals were not recorded")
+	}
+	if len(notShown) > 0 {
+		reasons = append(reasons, "part of the branch was not shown to the reviewer (named at the end)")
+	}
+	v := verdict{Ready: blocking == 0 && len(reasons) == 0}
+	switch {
+	case v.Ready:
+		v.Lines = []string{"Review: no blocking finding."}
+	case blocking > 0:
+		v.Why = strings.Join(append([]string{count(blocking, "blocking finding")}, reasons...), "; ")
+		v.Lines = []string{"Review: the branch is not ready to merge: " + v.Why + "."}
+	default:
+		v.Why = "no blocking finding in what it was shown, but " + strings.Join(reasons, "; ")
+		v.Lines = []string{"Review: no blocking finding in what it was shown, but the branch is not ready to merge: " + strings.Join(reasons, "; ") + "."}
+	}
+	for i, f := range findings[:listed] {
 		if i == 0 && f.Blocking {
-			lines = append(lines, "Blocking:")
+			v.Lines = append(v.Lines, "Blocking:")
 		}
 		if i == blocking {
-			lines = append(lines, "Other findings:")
+			v.Lines = append(v.Lines, "Other findings:")
 		}
 		of := strings.Join(f.Units, ", ")
 		var what string
@@ -559,32 +889,34 @@ func reviewLines(findings []Finding, notShown []string) []string {
 				what += ": " + of
 			}
 		}
-		lines = append(lines, fmt.Sprintf("- %s (%s)", f.Title, what))
+		v.Lines = append(v.Lines, fmt.Sprintf("- %s (%s)", f.Title, what))
 		if f.Detail != "" {
-			lines = append(lines, "  "+f.Detail)
+			v.Lines = append(v.Lines, "  "+f.Detail)
 		}
 		if f.Kind == KindCode {
-			lines = append(lines, "  The spec says: "+f.Quote)
+			v.Lines = append(v.Lines, "  The spec says: "+f.Quote)
 		}
 		for _, e := range f.Evidence {
-			lines = append(lines, "  In "+e.File+": "+e.What)
+			v.Lines = append(v.Lines, "  In "+e.File+": "+e.What)
 		}
 		if f.Note != "" {
-			lines = append(lines, "  Note: "+f.Note+".")
+			v.Lines = append(v.Lines, "  Note: "+f.Note+".")
 		}
+	}
+	if over := len(findings) - listed; over > 0 {
+		v.Lines = append(v.Lines, fmt.Sprintf("%d more findings are not listed.", over))
+	}
+	if len(gone) > 0 {
+		var names []string
+		for _, u := range gone {
+			names = append(names, u.Unit+" ("+u.Repository+")")
+		}
+		v.Lines = append(v.Lines, "The design no longer has these units, and the branch holds code built for them: "+strings.Join(capped(names), ", "))
 	}
 	if len(notShown) > 0 {
-		said, more := []string{}, 0
-		size := 0
-		for _, name := range notShown {
-			named(&said, &more, &size, tool.Line(name, maxEvidenced))
-		}
-		if more > 0 {
-			said = append(said, fmt.Sprintf("and %d more", more))
-		}
-		lines = append(lines, "The review was not shown: "+strings.Join(said, ", "))
+		v.Lines = append(v.Lines, "The review was not shown: "+strings.Join(capped(notShown), ", "))
 	}
-	return lines
+	return v
 }
 
 // review loads the design at the commits of the spans.
@@ -628,7 +960,11 @@ func (x *step) review(spans []Span) (*reviewing, *stepRefusal, error) {
 			units[i] = a.Units[slices.IndexFunc(a.Units, func(w *Unit) bool { return w.Unit == u.Unit })]
 		}
 	}
-	return &reviewing{ctx: x.ctx, a: a, spans: spans, units: units}, nil, nil
+	r := &reviewing{ctx: x.ctx, a: a, spans: spans, units: units}
+	if r.gone, err = r.removed(); err != nil {
+		return nil, nil, err
+	}
+	return r, nil, nil
 }
 
 // reviewScope says what a review reads: the branch of the build, or where there
@@ -656,18 +992,11 @@ func (x *step) reviewLook() (any, error) {
 	if err != nil || refused != nil {
 		return refused, err
 	}
-	task, _, err := r.view(x.in.Read)
+	task, _, err := r.view(x.in.Read, x.in.Last)
 	if err != nil {
 		return nil, err
 	}
-	task.Last = x.in.Last
-	var b strings.Builder
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(task); err != nil {
-		return nil, err
-	}
-	return map[string]any{"task": strings.TrimSpace(b.String())}, nil
+	return map[string]any{"task": task}, nil
 }
 
 // reviewSettle decides what the reviewer's findings are.
@@ -676,9 +1005,15 @@ func (x *step) reviewSettle() (any, error) {
 	if err != nil || refused != nil {
 		return refused, err
 	}
-	_, notShown, err := r.view(x.in.Read)
+	_, notShown, err := r.view(x.in.Read, false)
 	if err != nil {
 		return nil, err
+	}
+	// What a last turn asked for and was never given.
+	for _, f := range x.in.Unopened {
+		if name := f.said(); !slices.Contains(notShown, name) {
+			notShown = append(notShown, name)
+		}
 	}
 	specs := map[string]string{}
 	for _, u := range r.units {
@@ -697,24 +1032,35 @@ func (x *step) reviewSettle() (any, error) {
 		}
 		return 1
 	})
-	over := max(0, len(findings)-maxFindings)
-	findings = findings[:len(findings)-over]
-	lines := reviewLines(findings, notShown)
-	if over > 0 {
-		lines = append(lines, fmt.Sprintf("%d more findings are not listed.", over))
+	failing := r.failing()
+	// Fewer findings are written out while the answer is too large.
+	for listed := min(len(findings), maxFindings); ; listed-- {
+		v := reviewSaid(findings, listed, notShown, failing, r.gone, x.in.Unrecorded != "")
+		answer := map[string]any{"findings": findings[:listed], "not_shown": capped(notShown),
+			"lines": v.Lines, "ready": v.Ready, "why": v.Why}
+		text, err := encoded(answer)
+		if err != nil {
+			return nil, err
+		}
+		if len(text) <= reviewOutput || listed == 0 {
+			return answer, nil
+		}
 	}
-	ready := !slices.ContainsFunc(findings, func(f Finding) bool { return f.Blocking })
-	return map[string]any{"findings": findings, "not_shown": notShown, "lines": lines, "ready": ready}, nil
 }
 
 // planReview is what a plan says of its review.
 type planReview struct {
 	Hold float64 `json:"hold_usd"` // held back from the units
 	Most float64 `json:"most_usd"` // the most the review may cost
+	// A review is not started with less than it typically costs.
+	Typical float64 `json:"typical_usd"`
 }
 
-// reviewEstimate is the typical cost of a review: its difference and specs,
-// read once.
-func reviewEstimate(diff, specs int) float64 {
-	return math.Ceil(price.Turn(min(diff, reviewDiff)+min(specs, reviewSpecs))*100) / 100
+// evalSize is about the bytes of an eval in a task.
+func evalSize(e Eval) int { return len(e.ID) + len(cut(e.Text, maxEvalSaid)) + 60 }
+
+// reviewEstimate is the typical cost of a review: its difference, specs and
+// evals, read once.
+func reviewEstimate(diff, specs, evals int) float64 {
+	return math.Ceil(price.Turn(min(diff, reviewDiff)+min(specs, reviewSpecs)+min(evals, reviewEvals))*100) / 100
 }

@@ -47,10 +47,12 @@ type stepInput struct {
 	Only    []string  `json:"only"`
 	// Of the review: what it reads, what was asked for, whether the turn is the
 	// last, and what the reviewer found.
-	Scope    []Span    `json:"scope"`
-	Read     []ref     `json:"read"`
-	Last     bool      `json:"last"`
-	Findings []Finding `json:"findings"`
+	Scope      []Span    `json:"scope"`
+	Read       []ref     `json:"read"`
+	Last       bool      `json:"last"`
+	Findings   []Finding `json:"findings"`
+	Unopened   []ref     `json:"unopened"`   // asked for by a last turn, and not given
+	Unrecorded string    `json:"unrecorded"` // why the build's results are not in forma
 	// Of settle and commit.
 	outcomes
 }

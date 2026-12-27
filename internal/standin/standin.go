@@ -143,7 +143,7 @@ func Step(plan string, args []string, in io.Reader, out io.Writer) error {
 	case "review-look":
 		answer = map[string]any{"task": `{"task":"review"}`}
 	case "review-settle":
-		answer = map[string]any{"findings": none, "not_shown": none, "lines": none, "ready": true}
+		answer = map[string]any{"findings": none, "not_shown": none, "lines": none, "ready": true, "why": ""}
 	case "build-prepare", "build-clean":
 		answer = map[string]any{}
 	default:

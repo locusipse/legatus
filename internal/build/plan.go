@@ -207,21 +207,22 @@ func (x *step) plan() (any, error) {
 	if limit-hold < estimate-1e-9 {
 		hold, held = 0, "nothing is held back, so there may be no review."
 	}
-	cost += fmt.Sprintf(" The review: typically %.2f USD, at most %.2f; %s", review, reviewMostUSD, held)
+	most := min(reviewMostUSD, limit)
+	cost += fmt.Sprintf(" The review: typically %.2f USD, at most %.2f; %s", review, most, held)
 	if estimate > limit {
 		cost += " The estimate is over the limit, so the build would stop before its end: --max-cost sets the limit."
 	}
 	return Planned{
 		Summary: summary, Cost: cost + "\n\nApprove to start.", Graph: x.u.Graph, Branch: branch,
 		Repositories: repositories, Stages: x.stages(waves), Only: only,
-		Review: &planReview{Hold: hold, Most: reviewMostUSD},
+		Review: &planReview{Hold: hold, Most: most, Typical: review},
 	}, nil
 }
 
 // reviewOnly is the plan of a build with nothing to build, whose branch no
 // review has read.
 func (x *step) reviewOnly(built int, unmerged []Span, units []*Unit) (any, error) {
-	diff, specs, err := x.sizes(unmerged, units)
+	diff, specs, evals, err := x.sizes(unmerged, units)
 	if err != nil {
 		return nil, err
 	}
@@ -241,48 +242,53 @@ func (x *step) reviewOnly(built int, unmerged []Span, units []*Unit) (any, error
 	}
 	lines = append(lines, "", fmt.Sprintf("On those branches: %s.", cut(strings.Join(names, ", "), maxListing)), "",
 		"A reviewer that wrote none of it reads the difference and the specs. It changes nothing and runs nothing.")
-	typical := reviewEstimate(diff, specs)
-	cost := fmt.Sprintf("The review: typically %.2f USD, at most %.2f, and no more than the limit of %.2f. "+
-		"Typical is its difference and specs read once, at 3 USD a million tokens read and 15 a million written.\n\nApprove to start.",
-		typical, reviewMostUSD, x.in.MaxUSD)
+	typical, most := reviewEstimate(diff, specs, evals), min(reviewMostUSD, x.in.MaxUSD)
+	cost := fmt.Sprintf("The review: typically %.2f USD, at most %.2f. "+
+		"Typical is its difference, specs and evals read once, at 3 USD a million tokens read and 15 a million written.", typical, most)
+	if typical > x.in.MaxUSD {
+		cost += " The typical cost is over the limit, so there would be no review: --max-cost sets the limit."
+	}
 	return Planned{
-		Summary: strings.Join(lines, "\n"), Cost: cost, Graph: x.u.Graph, Repositories: repositories,
-		Review: &planReview{Most: reviewMostUSD}, ReviewOnly: true,
+		Summary: strings.Join(lines, "\n"), Cost: cost + "\n\nApprove to start.", Graph: x.u.Graph, Repositories: repositories,
+		Review: &planReview{Most: most, Typical: typical}, ReviewOnly: true,
 	}, nil
 }
 
-// sizes is the bytes of the difference and of the specs that a review of units
-// would read.
-func (x *step) sizes(unmerged []Span, units []*Unit) (diff, specs int, err error) {
+// sizes is the bytes of the difference, the specs and the evals that a review
+// of units would read.
+func (x *step) sizes(unmerged []Span, units []*Unit) (diff, specs, evals int, err error) {
 	var names []string
 	for _, u := range units {
 		names = append(names, u.Unit)
 	}
 	if len(names) == 0 {
-		return 0, 0, nil
+		return 0, 0, 0, nil
 	}
 	answer, err := x.t.Units(x.ctx, x.in.Project, "", nil, names...)
 	switch {
 	case err != nil:
-		return 0, 0, err
+		return 0, 0, 0, err
 	case answer.Refused != "":
-		return 0, 0, fmt.Errorf("the specs of the units cannot be read: %s", answer.Why)
+		return 0, 0, 0, fmt.Errorf("the specs of the units cannot be read: %s", answer.Why)
 	case answer.Graph != x.u.Graph:
-		return 0, 0, errChanged
+		return 0, 0, 0, errChanged
 	}
 	for _, u := range answer.Units {
 		if slices.Contains(names, u.Unit) {
 			specs += len(u.Spec)
+			for _, e := range u.Evals {
+				evals += evalSize(e)
+			}
 		}
 	}
 	r := &reviewing{ctx: x.ctx, a: x.u, spans: unmerged}
 	room := reviewDiff
 	for _, s := range unmerged {
-		if _, err := r.difference(s, &reviewedRepository{}, &room); err != nil {
-			return 0, 0, err
+		if _, err := r.difference(s, &reviewedRepository{}, &room, maxListing); err != nil {
+			return 0, 0, 0, err
 		}
 	}
-	return reviewDiff - room, specs, nil
+	return reviewDiff - room, specs, evals, nil
 }
 
 // base is the commit a build of a repository starts from.
@@ -353,7 +359,7 @@ func (x *step) estimate(todo []*Unit, unmerged []Span, standing []*Unit) (units,
 	for _, u := range todo {
 		names = append(names, u.Unit)
 	}
-	diff, specsStanding, err := x.sizes(unmerged, standing)
+	diff, specsStanding, evals, err := x.sizes(unmerged, standing)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -389,8 +395,11 @@ func (x *step) estimate(todo []*Unit, unmerged []Span, standing []*Unit) (units,
 		usd += float64(turns) * price.Turn(spec+min(size[0], maxListing)+min(size[1], maxOpened))
 		diff += price.WriteTokens * price.BytesPerToken
 		specsStanding += spec
+		for _, e := range u.Evals {
+			evals += evalSize(e)
+		}
 	}
-	return math.Ceil(usd*100) / 100, reviewEstimate(diff, specsStanding), nil
+	return math.Ceil(usd*100) / 100, reviewEstimate(diff, specsStanding, evals), nil
 }
 
 // files is the bytes of the names of a repository's files at a commit, and of

@@ -8,11 +8,13 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -160,12 +162,19 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 			return err
 		}
 		if len(unmerged) == 0 {
-			a.say("there is nothing to build: %d units are built and current; nothing was changed", done)
-			return nil
+			return a.checkedOut(ctx, c, p.ID, answer, done)
 		}
 		// What a build's branch holds is reviewed once: a review that was done is
 		// said again, and one that is missing is all that the run does.
-		reviewed, err := reviewOf(ctx, c, p.ID, build.Tips(unmerged))
+		tips := build.Tips(unmerged)
+		reviewed, err := reviewOf(ctx, c, p.ID, func(read map[string]string) (bool, error) {
+			for repository, tip := range tips {
+				if read[repository] != tip {
+					return false, nil
+				}
+			}
+			return true, nil
+		})
 		if err != nil {
 			return err
 		}
@@ -204,9 +213,36 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	return err
 }
 
-// reviewOf is what the latest recorded review of these tips said, or nil when
-// no review that completed read them.
-func reviewOf(ctx context.Context, c *run.Client, project string, tips map[string]string) (lines []string, err error) {
+// checkedOut says what there is to say when what is checked out, or was merged,
+// holds all that was built: no review reads anything of it, so a recorded one
+// is said again, and else how to get one.
+func (a *app) checkedOut(ctx context.Context, c *run.Client, project string, answer build.Answer, done int) error {
+	built := fmt.Sprintf("there is nothing to build: %d units are built and current", done)
+	// With no branch of a build there is nothing that says a review was missed.
+	if !slices.ContainsFunc(answer.Repositories, func(r build.Repository) bool { return r.Last > 0 }) {
+		a.say("%s; nothing was changed", built)
+		return nil
+	}
+	reviewed, err := reviewOf(ctx, c, project, func(read map[string]string) (bool, error) { return answer.Covers(ctx, read) })
+	if err != nil {
+		return err
+	}
+	if reviewed == nil {
+		a.say("%s; nothing was changed. No review of what is checked out is recorded: lgs build reviews what a build's branch holds "+
+			"and the checkout does not. To have it reviewed, check out the commit its branch started from, then run lgs build again", built)
+		return nil
+	}
+	a.say("%s; nothing was changed and no model was called. The review of what is checked out said:", built)
+	for _, line := range reviewed {
+		fmt.Fprintln(a.stdout, line)
+	}
+	return nil
+}
+
+// reviewOf is what the latest completed review of the project said whose tips
+// match, or nil when there is none.
+func reviewOf(ctx context.Context, c *run.Client, project string, match func(tips map[string]string) (bool, error)) (lines []string, err error) {
+	var failed error
 	err = c.Completed(ctx, build.ReviewWorkflow, func(result json.RawMessage) bool {
 		var r struct {
 			Project  string            `json:"project"`
@@ -217,15 +253,14 @@ func reviewOf(ctx context.Context, c *run.Client, project string, tips map[strin
 		if json.Unmarshal(result, &r) != nil || r.Project != project || !r.Reviewed {
 			return false
 		}
-		for repository, tip := range tips {
-			if r.Tips[repository] != tip {
-				return false
-			}
+		ok, err := match(r.Tips)
+		if ok {
+			lines = append([]string{}, r.Lines...)
 		}
-		lines = append([]string{}, r.Lines...)
-		return true
+		failed = err
+		return ok || err != nil
 	})
-	return lines, err
+	return lines, errors.Join(err, failed)
 }
 
 // tidy records what the commits of an ended build hold and removes its

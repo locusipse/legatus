@@ -248,6 +248,10 @@ func TestWhatAFindingCountsAs(t *testing.T) {
 		{[]string{"model"}, "", KindDesign, ""},
 		{[]string{"model"}, "  \n ", KindDesign, ""},
 		{[]string{"model"}, "A book is", KindDesign, ""},
+		{[]string{"model"}, "\"A book is never lost.\"", KindCode, ""},
+		{[]string{"model"}, "`A book is never lost.`", KindCode, ""},
+		{[]string{"model"}, "\u201cA book is never lost.\u201d", KindCode, ""},
+		{[]string{"model"}, "\"a b c d e\" . , ; : - | = * #", KindDesign, ""},
 		{[]string{"model", "search"}, "A book is never lost.", KindBetween, ""},
 		{[]string{"model", "loans"}, "A book is never lost.", KindDesign, "loans, which this review holds no unit of"},
 		{[]string{"loans"}, "A book is never lost.", KindDesign, "loans"},
@@ -259,6 +263,31 @@ func TestWhatAFindingCountsAs(t *testing.T) {
 		}
 		if slices.Contains(got.Units, "loans") {
 			t.Errorf("an unknown unit is kept: %v", got.Units)
+		}
+	}
+}
+
+// A quote is whole words of one line or paragraph of the spec, never a heading
+// or the rulings of a table.
+func TestWhatIsNoQuote(t *testing.T) {
+	spec := map[string]string{"m": "# model\n\n## Invariants of the whole model\n\n- A book is never lost.\n- Search never writes to the shelf,\n  and a loan never does.\n\n" +
+		"| name of it | what it holds |\n|------------|---------------|\n\nThe shelf keeps every book\nthat was given to it.\n\nNothing else is kept there.\n"}
+	for quote, kind := range map[string]string{
+		"## Invariants of the whole model":            KindDesign,
+		"Invariants of the whole model":               KindDesign,
+		"|------------|---------------|":              KindDesign,
+		"ook is never lost":                           KindDesign,
+		"A book is never los":                         KindDesign,
+		"lost. - Search never writes":                 KindDesign,
+		"that was given to it. Nothing else is kept":  KindDesign,
+		"- A book is never lost.":                     KindCode,
+		"A book is never lost":                        KindCode,
+		"writes to the shelf, and a loan never does.": KindCode,
+		"keeps every book that was given to it":       KindCode,
+		"| name of it | what it holds |":              KindCode,
+	} {
+		if got := judged(Finding{Units: []string{"m"}, Quote: quote}, spec); got.Kind != kind {
+			t.Errorf("%q: %s %s", quote, got.Kind, got.Note)
 		}
 	}
 }
