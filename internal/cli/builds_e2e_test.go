@@ -97,7 +97,8 @@ func (w *world) held() {
 func (w *world) begin(repo string, args ...string) *faketerm.Terminal {
 	w.t.Helper()
 	term := faketerm.Start(w.t, w.lgsIn(repo, append([]string{"build"}, args...)...))
-	term.Wait("Approve to start")
+	// The footer: a long question is read a page at a time, its end not first.
+	term.Wait("[r] reject")
 	return term
 }
 
@@ -773,7 +774,7 @@ func TestAReviewOfAnOlderBundleStillCounts(t *testing.T) {
 	if err != nil || rerr != nil {
 		t.Fatal(manifest, err, rerr)
 	}
-	newer := strings.Replace(string(data), `"version": 1,`, `"version": 2,`, 1)
+	newer := strings.Replace(string(data), `"version": 2,`, `"version": 3,`, 1)
 	if newer == string(data) {
 		t.Fatal(string(data))
 	}

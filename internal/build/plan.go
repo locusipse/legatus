@@ -118,8 +118,8 @@ func (x *step) bases() map[string]string {
 // roundSaid is what the question says of fixing, with the typical cost of one
 // round.
 func roundSaid(patch, review float64) string {
-	return fmt.Sprintf("What a review finds that blocks and breaks a line of a spec is patched, and the branch is reviewed again: "+
-		"at most %d rounds, inside the limit. A round is typically %.2f USD: a patch and its review.", fixRounds, patch+review)
+	return fmt.Sprintf("Blocking findings on a unit's code are patched and reviewed again: at most %d rounds, inside "+
+		"the limit. A round is typically %.2f USD.", fixRounds, patch+review)
 }
 
 // neverReady says why a review of this plan cannot end in ready, or "".
