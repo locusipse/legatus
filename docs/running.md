@@ -284,11 +284,13 @@ With one argument, it is a project when Forma knows a project by it, and else a
 node of the project of the current directory. To name a node that has a
 project's name, give both.
 
-Only units that are stale or were never built are built. `forma green` must
+Only units that are stale or were never built are built, and the branch is then
+[reviewed](#the-review). `forma green` must
 accept the node, or all of the design with no node: when it does not, `lgs`
 says what is open and starts nothing. An open question is decided in Forma's
 queue, which `forma` on the project shows; a missing or stale spec is written
-with `forma spec`. With nothing to build it says so and starts no run.
+with `forma spec`. With nothing to build it says so and starts no run, unless
+the build's branch has no review yet: then the run does the review alone.
 
 Asking again while a build of the project is under way joins it: it keeps the
 node and the options it was started with, and says so when others are given. To
@@ -308,9 +310,10 @@ require them, and no other.
    temporary home and database, with no model and no eval's command. A
    rehearsal that fails stops the run.
 2. One gate shows the units in order, the repositories and the new branch, the
-   commands the evals run, the rehearsal's result and the most the models may
-   cost. Until you approve, nothing is written in a repository and no model is
-   called.
+   commands the evals run, the rehearsal's result, what the models are likely to
+   cost, the typical and the most one review can cost, and the most they may
+   cost in all. Until you approve, nothing is written in a repository and no
+   model is called.
 3. Units that do not require each other are built at the same time, four at
    most. Each has a detached worktree under `work/builds/` of the Legatus home.
 4. The builder is a model with no tool. It is given the unit's spec, the names
@@ -327,12 +330,52 @@ require them, and no other.
    since the commands ran, they run again first.
 7. The commands of the units built before run again on the branch, the results
    are loaded into Forma (`forma results`), and the worktrees are removed.
+8. When every unit of the run is built, the branch is [reviewed](#the-review).
 
 The branch is `forma/build-<n>`, from your `HEAD`, or from an earlier build
 branch that holds it. Your checkout and your branches are not touched, and
 nothing is merged, pushed or deleted. Merge a build branch; do not squash it: the
 commits are the record of what was built
 ([format](contracts.md#what-a-build-reads-and-writes)).
+
+### The review
+
+A reviewer is a model of its own, which wrote none of the code and is told only
+its task. It is given the difference of the build's branches from where they
+left what you have checked out, with all units on them, not only this run's;
+those units' specs; and what their evals gave. It has no tool: it names files,
+or a unit's spec, to open, and `lgs` reads them with git from the reviewed
+commit, never from the disk. A path that is absolute, has `..`, goes through a
+link or is not in that commit is refused, and the reviewer is told. No step of
+the review writes a repository, runs a command of the project or makes a commit.
+
+It answers findings: the units each names, whether it blocks, what shows it, and
+for code that breaks a spec, the line it breaks. `lgs`, not the reviewer, says
+what a finding is:
+
+| A finding that | counts as |
+|---|---|
+| names one unit and quotes a line that is in that unit's spec, with any white space | the code breaks its spec |
+| names one unit, with no quote, a quote of under 12 characters or one that is not in the spec, or names a unit the review does not hold | about the design |
+| names more than one unit | between units; which of the two is not decided |
+
+The result lists the blocking findings first, then the others, and says that
+the branch is not ready to merge when one is blocking or when there was no
+review. Findings are only reported: nothing is changed for them.
+
+A review takes at most 4 turns, is given at most 100 KB of the difference and
+100 KB of specs, may open at most 100 KB over all its turns, and costs at most
+2 USD. What did not fit is named to the reviewer, which may open it, and the
+result says what it was not shown.
+
+There is no review when a unit failed, was blocked or was not paid for. A review
+that does not complete, because a turn was lost twice, its answer was not valid,
+or it ran out of turns or money, leaves the branch **built, not reviewed**, and
+the next `lgs build` does only the review, after its own question. A branch
+counts as reviewed when Centurion holds a completed review run that read the
+same commit of each repository; `lgs build` then says its findings again and
+calls no model. Nothing about it is written in a commit, in Forma or in a file.
+A branch that what you have checked out already holds is not reviewed.
 
 ### What runs on your machine
 
@@ -356,6 +399,9 @@ as when the daemon is killed, is not ended.
   limit.
 - A turn is given at most 40 KB of spec and 60 KB of files. A file over 40 KB
   is not given and not written over.
+- 1 USD of the limit is held back from the units for the review: a turn at its
+  whole limit. When what is left would be less than the units are estimated to cost, nothing is held
+  back: the units go first, the gate says so, and there may be no review.
 - The gate holds 16 KB. When it cannot show every command and unit, nothing is
   asked: name a smaller node. With a node, when only the commands of units
   outside it do not fit, those are not run again and are recorded as skipped.
@@ -419,7 +465,8 @@ already made is recorded in `work/applied/` and reported as made.
 
 Its turns have no tool. What the projects say is given to it as data, its
 answer is checked by code and by Forma, and only your approval changes
-anything. A summary shows text of a project on one line, and each name in
+anything. A build's reviewer can have files of the reviewed commit read to it
+([the review](#the-review)); it can change nothing. A summary shows text of a project on one line, and each name in
 quotes, so it cannot pose as part of the question. An item whose old name is
 not one plain line is shown with its ID.
 

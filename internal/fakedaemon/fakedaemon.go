@@ -295,6 +295,15 @@ func (d *Daemon) End(id, status, value string) {
 	d.end(id, status, value)
 }
 
+// Complete ends the run with value as its result, as a workflow that completes
+// without finishing gives it.
+func (d *Daemon) Complete(id, value string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.runs[id].status, d.runs[id].result = "completed", json.RawMessage(value)
+	d.event(id, "workflow.completed", "")
+}
+
 func (d *Daemon) end(id, status, value string) {
 	r := d.runs[id]
 	r.status = status
@@ -436,11 +445,11 @@ func (d *Daemon) serve(c *client) {
 		case "bundle.list":
 			reply(d.bundles())
 		case "run.list":
-			if a.Status != "live" {
+			if a.Status != "live" && a.Status != "completed" {
 				refuse("invalid", "status")
 				break
 			}
-			reply(d.list(a.Cursor, a.Limit))
+			reply(d.list(a.Status, a.Cursor, a.Limit))
 		case "run.follow":
 			r := d.runs[a.Run]
 			if r == nil {
@@ -553,14 +562,18 @@ func (d *Daemon) bundles() map[string]any {
 	return map[string]any{"bundles": out}
 }
 
-// list is what run.list answers for the runs that have not ended, those after
-// the run after, at most limit of them.
-func (d *Daemon) list(after string, limit int) map[string]any {
+// list is what run.list answers for the runs that have not ended, or those
+// that completed, the newest first: those after the run after, at most limit of
+// them.
+func (d *Daemon) list(status, after string, limit int) map[string]any {
 	live := []string{}
 	for _, id := range d.order {
-		if !ended(d.runs[id].status) {
+		if status == "live" && !ended(d.runs[id].status) || d.runs[id].status == status {
 			live = append(live, id)
 		}
+	}
+	if status != "live" {
+		slices.Reverse(live)
 	}
 	live = live[slices.Index(live, after)+1:]
 	var next any
@@ -575,7 +588,7 @@ func (d *Daemon) list(after string, limit int) map[string]any {
 			root = d.runs[root].parent
 		}
 		runs = append(runs, map[string]any{"id": id, "definition_id": "def-" + r.bundle, "root_run_id": root,
-			"status": r.status, "input": r.input, "created_at": r.created.UTC().Format(time.RFC3339Nano)})
+			"status": r.status, "input": r.input, "result": r.result, "created_at": r.created.UTC().Format(time.RFC3339Nano)})
 	}
 	return map[string]any{"runs": runs, "next": next}
 }

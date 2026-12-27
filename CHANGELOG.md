@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- When every unit is built, `lgs build` has a reviewer that wrote none of it
+  read the branch and report findings. With nothing to build and no review, it
+  does the review alone.
 - The progress of `lgs build` names the unit each model works on.
 - `lgs .` after a killed step waits for what that step left running before it
   reads, so that an approval is not taken for a plan that is stale.

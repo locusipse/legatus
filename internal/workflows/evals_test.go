@@ -21,6 +21,13 @@ func TestMain(m *testing.M) {
 var replies = fakehost.Replies{
 	// The builder of the model reads before it writes.
 	Reads: map[string][]string{"model": {"README.md"}},
+	// The reviewer opens a file, then finds a line of a spec broken.
+	Review: []fakehost.Review{
+		{Read: []map[string]string{{"repository": "desk", "path": "README.md"}}},
+		{Findings: []map[string]any{{"units": []string{"model"}, "blocking": true, "title": "A book can be lost",
+			"detail": "The file says so.", "evidence": []any{map[string]any{"file": "model.txt", "what": "its line"}},
+			"quote": "A book is never lost."}}},
+	},
 	Repair: map[string][]fakehost.Repair{
 		"create_order": {{Items: []string{"place_order"}, Why: "It creates an order from a cart."}},
 		"send_fax":     {{Why: "Nothing sends a fax."}},
@@ -53,7 +60,7 @@ func TestEvals(t *testing.T) {
 	if centurion == "" {
 		t.Skip("set LGS_E2E_CENTURION to a built Centurion")
 	}
-	for _, name := range []string{"repair-propose", "catch-up-draft", "onboard-propose", "build-unit"} {
+	for _, name := range []string{"repair-propose", "catch-up-draft", "onboard-propose", "build-unit", "review"} {
 		t.Run(name, func(t *testing.T) {
 			tmp := t.TempDir()
 			args := []string{"--daemon", "never", "--database", filepath.Join(tmp, "unused.db"), "eval", "--out", filepath.Join(tmp, "out")}

@@ -45,6 +45,12 @@ type stepInput struct {
 	// again, all when nil.
 	Results []Outcome `json:"results"`
 	Only    []string  `json:"only"`
+	// Of the review: what it reads, what was asked for, whether the turn is the
+	// last, and what the reviewer found.
+	Scope    []Span    `json:"scope"`
+	Read     []ref     `json:"read"`
+	Last     bool      `json:"last"`
+	Findings []Finding `json:"findings"`
 	// Of settle and commit.
 	outcomes
 }
@@ -65,7 +71,8 @@ func signals(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 // Step runs one step of a run: it reads a JSON object from in and writes one
-// to out. The workflows legatus/build and legatus/build-unit are the callers.
+// to out. The workflows legatus/build, legatus/build-unit and legatus/review
+// are the callers.
 func (t Tools) Step(ctx context.Context, name string, in io.Reader, out io.Writer) error {
 	data, err := io.ReadAll(io.LimitReader(in, maxStepInput))
 	if err != nil {
@@ -79,7 +86,10 @@ func (t Tools) Step(ctx context.Context, name string, in io.Reader, out io.Write
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(out).Encode(answer)
+	enc := json.NewEncoder(out)
+	// A turn's task holds code: escaped for HTML it would be several times larger.
+	enc.SetEscapeHTML(false)
+	return enc.Encode(answer)
 }
 
 // needs is what each step must be given, beside the project.
@@ -95,6 +105,9 @@ var needs = map[string][]string{
 	"build-commit":  {"unit", "graph", "branch", "base", "tree"},
 	"build-record":  {"graph", "branch"},
 	"build-clean":   {"branch"},
+	"review-scope":  {"graph"},
+	"review-look":   {"graph"},
+	"review-settle": {"graph"},
 }
 
 func (x *step) given(name string) error {
@@ -145,6 +158,12 @@ func (x *step) dispatch(name string) (any, error) {
 		}
 		x.u.Project.ID = x.in.Project
 		return x.clean()
+	case "review-scope":
+		return x.reviewScope()
+	case "review-look":
+		return x.reviewLook()
+	case "review-settle":
+		return x.reviewSettle()
 	}
 	spec := ""
 	if name == "build-look" {

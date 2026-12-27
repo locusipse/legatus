@@ -110,6 +110,7 @@ What a build reads was built and tested against Forma
 |---|---|
 | `forma units [--node N] [--at NAME=COMMIT]... [--spec UNIT]... <project>` writes nothing and prints one JSON object, `"forma":"units"`, `"version":1`: `project`, `graph`, `committed`, `repositories` (`name`, `path`, `head`, `base`, `from`, `left`, `last`, and `problem` on one that cannot be built from), `units` in the order of the plan (`unit`, `id`, `key`, `repository`, `path`, `language`, `waits`, `covers`, `evals` and `shared` with `method` and `commands`, `spec` for each unit asked, `built` with `state` `built`, `changed`, `undone`, `never`, or `unknown` for a unit in a repository that cannot be read or is not there), `selected`, `unowned`, `results`; or `refused` and `why` with exit 1, as for an `--at` commit that cannot be read | everything about the design, and what is built at a commit |
 | `forma green --json <folder> [node]`: `green`, `graph`, `missing` (`errors`, `gaps`, `records`, `specs`); exit 1 with the answer when not green | whether anything may start |
+| `head`, `base`, `from` of a repository and `built.commit` of a unit, with git's `merge-base` | what a review reads: from where the build's branch left `head` to its tip, and the units committed in that |
 | `forma results <folder> <file>` | loading what was found; the builder writes the whole file, with what it keeps of the loaded one, as runner `lgs build` |
 | `-h` of the three succeeds | refusing an older Forma |
 
@@ -203,6 +204,7 @@ on the daemon's socket `<database>.sock`, with the scope `local`
 | `run.start_bundle` with `bundle`, `input`, `request_key` and `budget` (the members of the delivery profile); the same key and input give the same run | starting |
 | `daemon.hold` keeps the daemon up while its connection is open | following |
 | `centurion.run.get` (`centurion.run.v1`) and `run.follow` of each run in it, with sequences without gaps | following |
+| `run.list` with `status` `completed` and `bundle.list`; a run's `result` | whether a build's branch was reviewed: a completed `legatus/review` run of the project whose `reviewed` is true and whose `tips` are the branches' tips. `lgs` keeps no record of its own, so a run Centurion no longer holds counts for nothing |
 | `turns` with `run_id` and `started_at_ms`; `centurion.run.get` of a turn's run gives its latest `step.key` and its own `turns` | naming the unit each model of a build works on |
 | `result.result` is what the workflow finished with; a failure's `error.message` says why | the run screen |
 | `centurion.gate.answer`; a repeated `request_key` is replayed; `already_answered` and `run_ended` | answering |
@@ -213,6 +215,7 @@ on the daemon's socket `<database>.sock`, with the scope `local`
 | `centurion.turn@1` over `turn.call` with `response_schema` and `max_budget_usd`; `workflow.children` with narrowed `grants`; `wf.gate`, whose answer has the reason | the model turns and approvals |
 | A run starts at most 64 child runs | putting a large build's units in fewer of them |
 | `centurion --daemon never --database D delivery start <name> --input J --key K --local --wait --json` runs in its own process up to a gate or the end; `gate approve <run> --local`; `workflow install` | a build's rehearsal |
+| `workflow.children` of `legatus/review@1`; a bundle's version rises with every change to its files: `legatus/build` is at 3, `legatus/build-unit` at 2, `legatus/review` at 1 | the review of a build |
 | `centurion eval` replays `testdata/<entry>_eval/recordings.jsonl` beside a bundle; a function of an eval's `checks` returns true or false | the evals of the model steps |
 | An agent host is the program `CENTURION_CLAUDE` or `CENTURION_CODEX` names, else `claude` or `codex` on the daemon's `PATH` | checking before a start |
 

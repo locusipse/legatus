@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/locusipse/legatus/internal/build"
 	"github.com/locusipse/legatus/internal/fakedaemon"
@@ -46,7 +47,7 @@ func newBuilds(t *testing.T) *builds {
 	fakeforma.Script(t, l.root+"/bin", b.design)
 	l.write("bin/centurion", `#!/bin/sh
 case "$1 $2" in
-"workflow list") echo '{"format":"centurion.workflows.v1","folders":[],"workflows":[{"name":"legatus/build","entry":"lgs-legatus","problems":[]},{"name":"legatus/build-unit","entry":"lgs-legatus","problems":[]}]}' ;;
+"workflow list") echo '{"format":"centurion.workflows.v1","folders":[],"workflows":[{"name":"legatus/build","entry":"lgs-legatus","problems":[]},{"name":"legatus/build-unit","entry":"lgs-legatus","problems":[]},{"name":"legatus/review","entry":"lgs-legatus","problems":[]}]}' ;;
 "workflow install"|"delivery start") ;;
 *) exit 2 ;;
 esac
@@ -115,7 +116,10 @@ func TestWhatStopsABuildEarly(t *testing.T) {
 		t.Error(code, out)
 	}
 	b.committed("model", "forma/build-1")
-	if code, out := b.run(b.code, "build", "model", "app"); code != ExitOK || !strings.Contains(out, "there is nothing to build: 1 units are built and current") {
+	// Built, reviewed: said again, and nothing is started.
+	b.reviewed("run-old", "forma/build-1", "Review: no blocking finding.")
+	if code, out := b.run(b.code, "build", "model", "app"); code != ExitOK || !strings.Contains(out, "there is nothing to build: 1 units are built and current") ||
+		!strings.Contains(out, "Review: no blocking finding.") {
 		t.Error(code, out)
 	}
 	// What the plan would refuse is refused before a run: a limit too small, a
@@ -149,8 +153,57 @@ func TestWhatStopsABuildEarly(t *testing.T) {
 	if code, out := b.run(b.code, "build", "app"); code != 4 {
 		t.Error(code, out)
 	}
-	if n := len(b.linked.d.Runs()); n != 0 {
+	if n := len(b.linked.d.Runs()); n != 1 {
 		t.Error(n, "runs")
+	}
+}
+
+// reviewed records, as the daemon keeps it, a completed review of the branch
+// as it is now.
+func (b *builds) reviewed(id, branch string, lines ...string) {
+	b.t.Helper()
+	tip, err := exec.Command("git", "-C", b.code, "rev-parse", branch).Output()
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	result, err := json.Marshal(map[string]any{"project": "PRJ-app", "reviewed": true,
+		"tips": map[string]string{"desk": strings.TrimSpace(string(tip))}, "lines": lines})
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	b.linked.d.Make(id, "", "legatus/review", `{}`, time.Now())
+	b.linked.d.Complete(id, string(result))
+}
+
+// With nothing to build, a branch that no completed review read is reviewed: a
+// run is started for it, and a review of other tips does not count.
+func TestABranchThatWasNotReviewedStartsARun(t *testing.T) {
+	for name, arrange := range map[string]func(*builds){
+		"no record": func(*builds) {},
+		"other tips": func(b *builds) {
+			b.committed("model", "forma/build-1")
+			b.reviewed("run-old", "forma/build-1")
+			b.committed("search", "forma/build-2")
+		},
+		"a review that did not complete": func(b *builds) {
+			b.committed("model", "forma/build-1")
+			b.linked.d.Make("run-old", "", "legatus/review", `{}`, time.Now())
+			b.linked.d.Complete("run-old", `{"project":"PRJ-app","reviewed":false}`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBuilds(t)
+			arrange(b)
+			if name == "no record" {
+				b.committed("model", "forma/build-1")
+			}
+			started := len(b.linked.d.Runs())
+			b.linked.d.Script(func(id string) { b.linked.d.End(id, "completed", `{"summary":"Reviewed."}`) }, nil)
+			code, out := b.run(b.code, "build", "model", "app")
+			if code != ExitOK || !strings.Contains(out, "Reviewed.") || len(b.linked.d.Runs()) != started+1 {
+				t.Fatal(code, out, b.linked.d.Runs())
+			}
+		})
 	}
 }
 

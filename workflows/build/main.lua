@@ -1,8 +1,10 @@
 -- Builds the units of a project's design that are not built: it plans them,
 -- rehearses the run against stand-ins, asks a person once, builds each unit in
--- a child run of legatus/build-unit, and gives forma the results. Nothing is
--- written in a repository and no model is called before the person approves.
--- Nothing is merged, pushed or deleted.
+-- a child run of legatus/build-unit, gives forma the results, and when every
+-- unit is built has a child run of legatus/review read what was built as a
+-- whole. With nothing to build it does the review alone. Nothing is written in
+-- a repository and no model is called before the person approves. Nothing is
+-- merged, pushed or deleted.
 --
 -- Input: {"project": ID, "node": a node of the design or "", "max_cost_usd": n,
 --         "env": {...}}
@@ -10,6 +12,7 @@
 local wf = require("centurion.workflow")
 
 local UNIT = "legatus/build-unit@2"
+local REVIEW = "legatus/review@1"
 local LEAST_COST, MOST_COST = 0.05, 50
 local CHECK_MS = 3600000
 local AT_ONCE = 4
@@ -102,7 +105,10 @@ local function fail(u, why, results)
   left(u, results, "not built: " .. why)
 end
 
-for number, stage in ipairs(plan.stages) do
+-- Money for one review is not for the units.
+local hold = plan.review.hold_usd
+
+for number, stage in ipairs(plan.stages or {}) do
   wf.phase("Stage " .. number)
   -- What of each batch can be built: a unit waits for those it requires, which
   -- are built by now or are before it in its batch.
@@ -132,7 +138,7 @@ for number, stage in ipairs(plan.stages) do
     end
   end
 
-  if ready > 0 and math.floor((max_cost - cost) / ready * 100) / 100 < LEAST_COST then
+  if ready > 0 and math.floor((max_cost - hold - cost) / ready * 100) / 100 < LEAST_COST then
     no_money = true
     for _, units in ipairs(batches) do
       for _, u in ipairs(units) do
@@ -141,7 +147,7 @@ for number, stage in ipairs(plan.stages) do
       end
     end
   elseif ready > 0 then
-    local items, budgets, spendable = {}, {}, max_cost - cost
+    local items, budgets, spendable = {}, {}, max_cost - hold - cost
     for at, units in ipairs(batches) do
       local list = {}
       for i, u in ipairs(units) do
@@ -204,9 +210,13 @@ for number, stage in ipairs(plan.stages) do
 end
 
 wf.phase("End")
-local recorded = step("record", {
-  graph = plan.graph, branch = plan.branch, results = json.array(failures), only = json.array(plan.only),
-}, CHECK_MS, true)
+local branch = plan.branch or ""
+local recorded = {}
+if not plan.review_only then
+  recorded = step("record", {
+    graph = plan.graph, branch = branch, results = json.array(failures), only = json.array(plan.only),
+  }, CHECK_MS, true)
+end
 if recorded.refused then
   notes[#notes + 1] = "The results were not recorded: " .. recorded.why
   if #failed > 0 then
@@ -228,7 +238,10 @@ failed = still
 for _, line in ipairs(recorded.broken or {}) do
   notes[#notes + 1] = line
 end
-local cleaned = step("clean", { graph = plan.graph, branch = plan.branch }, 900000, true)
+local cleaned = {}
+if not plan.review_only then
+  cleaned = step("clean", { graph = plan.graph, branch = branch }, 900000, true)
+end
 if cleaned.refused then
   notes[#notes + 1] = "The build's worktrees are still there, and lgs build removes them: " .. cleaned.why
 end
@@ -249,9 +262,46 @@ elseif #built == 0 and #failed > 0 and not no_money then
   return wf.fail("nothing_built", string.format("no unit passed: %s: %s; %.2f USD spent", failed[1].unit, first_line(failed[1].why), cost))
 end
 
+-- The review of the branch, when every unit of the plan is built.
+local review = { reviewed = false, ready = false, findings = json.array({}), not_shown = json.array({}), tips = {} }
+local review_lines = {}
+if #failed > 0 or #blocked > 0 or #unpaid > 0 then
+  review.why = "a unit failed, was blocked or was not paid for"
+else
+  local budget = math.floor(math.min(plan.review.most_usd, max_cost - cost) * 100 + 1e-6) / 100
+  if budget < LEAST_COST then
+    review.why = "the cost limit is reached"
+  else
+    wf.phase("Review")
+    workflow.children("review", {
+      workflow = REVIEW, items = { { key = "r", input = json.encode({
+        project = input.project, graph = plan.graph, branch = branch, budget_usd = budget, env = input.env,
+      }) } }, concurrency = 1, on_failure = "collect_all", grants = { "process.exec", "turn.call" },
+    })
+    local status, body = workflow.child_result("review", "r")
+    if status ~= "completed" then
+      cost = cost + budget
+      review.why = "its run ended " .. status
+    else
+      local result = json.decode(body)
+      cost = cost + result.cost_usd
+      for _, line in ipairs(result.notes) do
+        notes[#notes + 1] = line
+      end
+      review.reviewed, review.ready, review.why = result.reviewed, result.ready, result.why
+      review.findings, review.not_shown = json.array(result.findings), json.array(result.not_shown)
+      review.tips, review_lines = result.tips, result.lines
+    end
+  end
+end
+
 local lines = { "Build is done." }
-if no_money then
+if plan.review_only then
+  lines[1] = review.reviewed and "Reviewed what was built. Nothing was built now." or "Built, not reviewed. Nothing was built now."
+elseif no_money then
   lines[1] = "Build stopped at its cost limit: run lgs build again to build what is left."
+elseif not review.reviewed and #failed == 0 and #blocked == 0 then
+  lines[1] = "Built, not reviewed."
 end
 local function say(line)
   lines[#lines + 1] = line
@@ -262,7 +312,9 @@ for _, b in ipairs(built) do
   committed[b.repository] = true
 end
 if #names == 0 then
-  say("No unit was built.")
+  if not plan.review_only then
+    say("No unit was built.")
+  end
 else
   say("Built: " .. table.concat(names, ", "))
   for _, r in ipairs(plan.repositories) do
@@ -287,14 +339,25 @@ end
 for _, line in ipairs(notes) do
   say(line)
 end
-if not recorded.refused then
+if review.reviewed then
+  for _, line in ipairs(review_lines) do
+    say(line)
+  end
+else
+  say("Not reviewed: " .. first_line(review.why or "no reason was given") .. ". The branch is not ready to merge.")
+  if not plan.review_only and #failed == 0 and #blocked == 0 and #unpaid == 0 then
+    say("Run lgs build again to review it.")
+  end
+end
+if not recorded.refused and not plan.review_only then
   say(string.format("Evals: %d pass, %d fail, %d skipped.", recorded.pass, recorded.fail, recorded.skip))
 end
 say(string.format("Cost: %.2f USD of at most %.2f.", cost, max_cost))
 say("Nothing is merged, pushed or deleted.")
 
 return wf.finish({
-  state = no_money and "stopped_at_cost" or "done", summary = table.concat(lines, "\n"), branch = plan.branch,
+  state = no_money and "stopped_at_cost" or "done", summary = table.concat(lines, "\n"), branch = branch,
   built = json.array(built), failed = json.array(failed), blocked = json.array(blocked), notes = json.array(notes),
+  review = review,
   cost_usd = cost, max_cost_usd = max_cost,
 })

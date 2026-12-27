@@ -39,8 +39,20 @@ type Replies struct {
 	BuildUSD float64 `json:"build_usd"`
 	// BuildMS is how long each turn of a build takes, when it is set.
 	BuildMS int `json:"build_ms"`
+	// Review is what the reviewer answers, a turn each: the answer of a turn is
+	// the one after the files it was given. With none it finds nothing.
+	Review []Review `json:"review"`
 	// NoVerdicts makes the judge answer with none.
 	NoVerdicts bool `json:"no_verdicts"`
+}
+
+// Review is one answer of the reviewer: the files it asks for, or what it
+// found. Fails is as for a Repair.
+type Review struct {
+	Read     []map[string]string `json:"read"`
+	Findings []map[string]any    `json:"findings"`
+	Fails    string              `json:"fails,omitempty"`
+	USD      float64             `json:"usd,omitempty"`
 }
 
 // Repair is what replaces an item.
@@ -175,7 +187,7 @@ func answer(file string, in io.Reader, out io.Writer) error {
 		return fmt.Errorf("the prompt has no task")
 	}
 	var said any
-	if x.Unit != "" {
+	if x.Unit != "" || x.Task == "review" {
 		time.Sleep(time.Duration(r.BuildMS) * time.Millisecond)
 	}
 	cost := 0.001
@@ -248,6 +260,29 @@ func answer(file string, in io.Reader, out io.Writer) error {
 			}
 		}
 		said = map[string]any{"read": read, "write": write, "delete": []string{}}
+	case "review":
+		reply := Review{}
+		// A turn that is given what it asked for has had the answers before.
+		at := 0
+		for at < len(r.Review)-1 && len(r.Review[at].Read) > 0 && len(x.Opened) >= len(r.Review[at].Read) {
+			at++
+		}
+		if len(r.Review) > 0 {
+			reply = r.Review[at]
+		}
+		if reply.Read == nil {
+			reply.Read = []map[string]string{}
+		}
+		if reply.Findings == nil {
+			reply.Findings = []map[string]any{}
+		}
+		said = map[string]any{"read": reply.Read, "findings": reply.Findings}
+		switch reply.Fails {
+		case FailsDies:
+			return fmt.Errorf("it died")
+		case FailsShape:
+			said, cost = map[string]any{"read": "everything"}, reply.USD
+		}
 	case "judge":
 		verdicts := []map[string]any{}
 		status, detail := "pass", "it holds"
@@ -271,7 +306,7 @@ func answer(file string, in io.Reader, out io.Writer) error {
 	default:
 		return fmt.Errorf("unknown task %q", x.Task)
 	}
-	if r.BuildUSD > 0 && (x.Task == "build" || x.Task == "judge") {
+	if r.BuildUSD > 0 && (x.Task == "build" || x.Task == "judge" || x.Task == "review") {
 		cost = r.BuildUSD
 	}
 	return standin.Result(out, said, cost)
