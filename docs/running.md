@@ -608,15 +608,17 @@ fails without saying its cost is charged its whole limit.
 
 ## A change that is cut short
 
-An apply writes down in `work/applying/` of the Legatus home what it is about
-to change, before it changes it. A change that fails, or that is stopped, is
-put back at once. One whose process was killed, as in a reboot or a crash, or
-because it had not ended five seconds after a stop on a busy machine, is
-put back by the next apply, `lgs repair` or `lgs catch-up` of that project,
-which says so. What is not committed in the project's `graph/` then is kept in
-`git stash list`. A commit that reads like the one the change was about to
-make, but was not written down, may be yours: it is taken off with the change,
-kept under `refs/lgs/removed/` and named in the message.
+An apply writes down in `work/applying/` of the Legatus home what it is about to
+change, before it changes it. A change that fails, or that is stopped, is put
+back at once. One whose process was killed, as in a reboot or a crash, or
+because it had not ended five seconds after a stop on a busy machine, is put
+back by the next apply, `lgs repair`, `lgs catch-up` or `lgs build` of that
+project, which says so. When the change was made and only its specs were not
+written, they are written and committed then. What is not committed in the
+project's `graph/` then is kept in `git stash list`. A commit that reads like
+the one the change was about to make, but was not written down, may be yours: it
+is taken off with the change, kept under `refs/lgs/removed/` and named in the
+message.
 
 When the step that applies a change dies or runs out of time, the run fails and
 says that the change was cut short: run the command again.

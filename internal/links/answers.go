@@ -10,8 +10,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/locusipse/legatus/internal/atomicfile"
 )
 
 // maxAnswers is how many answers one draft follows; the others are the next
@@ -237,7 +242,8 @@ func (t Tools) FollowAnswers(ctx context.Context, x AnswerDraft) (Applied, error
 		if out, err = t.followAnswers(ctx, x); err != nil || !out.Applied {
 			return err
 		}
-		return t.specs(ctx, x.Project)
+		_, err = t.writeOwed(ctx, x.Project)
+		return err
 	})
 	return out, err
 }
@@ -262,6 +268,9 @@ func (t Tools) followAnswers(ctx context.Context, x AnswerDraft) (out Applied, _
 	for _, e := range edits {
 		made.Nodes = append(made.Nodes, e.Node)
 	}
+	if err := t.owe(ctx, a.Project); err != nil {
+		return Applied{Why: "nothing was changed: " + line(err.Error(), 2000)}, nil
+	}
 	err = t.transact(ctx, a.Project, x, made, func(ctx context.Context, tx *transaction) error {
 		_, _, err := t.follow(ctx, a.Project.Folder, a, x, edits, func(d drop, all []Edit, said []statement) (string, error) {
 			return "", t.apply(ctx, tx, d, whyAnswers(x), answersMessage, all, said...)
@@ -269,36 +278,82 @@ func (t Tools) followAnswers(ctx context.Context, x AnswerDraft) (out Applied, _
 		return err
 	})
 	if err != nil {
+		_ = os.Remove(t.owedFile(a.Project.ID))
 		return Applied{Why: "nothing was changed: " + line(err.Error(), 2000)}, nil
 	}
 	return Applied{Applied: true}, nil
 }
 
-// specs has forma write the specs of a project again, and commits them, unless
-// the person had changed one.
-func (t Tools) specs(ctx context.Context, ref string) error {
-	const generated = "generated"
-	p, err := t.project(ctx, ref)
+// generated is the folder of the specs in a project's.
+const generated = "generated"
+
+func unwritten(ctx context.Context, p Project) (string, error) {
+	return git(ctx, p.Folder, "status", "--porcelain", "--untracked-files=all", "--", generated)
+}
+
+// Specs that a change makes old are owed from before it until they are written,
+// so that they are written though the process dies in between.
+type owed struct {
+	// Clean says that every spec was committed, so that what differs after is
+	// forma's and not the person's.
+	Clean bool `json:"clean"`
+}
+
+// The folder is below work/, whose files are the records of runs.
+func (t Tools) owedFile(project string) string {
+	return filepath.Join(t.Home, "work", "specs", digest(project)+".json")
+}
+
+func (t Tools) owe(ctx context.Context, p Project) error {
+	before, err := unwritten(ctx, p)
 	if err != nil {
 		return err
 	}
-	changes := func() (string, error) {
-		return git(ctx, p.Folder, "status", "--porcelain", "--untracked-files=all", "--", generated)
-	}
-	before, err := changes()
+	data, err := json.Marshal(owed{Clean: before == ""})
 	if err != nil {
 		return err
+	}
+	file := t.owedFile(p.ID)
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	return atomicfile.Write(file, data, 0o600)
+}
+
+// writeOwed has forma write the specs of a project that are owed, and commits
+// them unless the person had changed one. It reports whether any was committed.
+func (t Tools) writeOwed(ctx context.Context, id string) (bool, error) {
+	file := t.owedFile(id)
+	data, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var o owed
+	if err := json.Unmarshal(data, &o); err != nil {
+		return false, fmt.Errorf("unrecognized record of specs to write, %s: %w", file, err)
+	}
+	p, err := t.project(ctx, id)
+	if err != nil {
+		return false, err
 	}
 	if _, err := t.forma(ctx, nil, "spec", p.Folder); err != nil {
-		return err
+		return false, err
 	}
-	after, err := changes()
-	if err != nil || before != "" || after == "" {
-		return err
+	after, err := unwritten(ctx, p)
+	if err != nil {
+		return false, err
 	}
-	if _, err := git(ctx, p.Folder, "add", "--all", "--", generated); err != nil {
-		return err
+	commits := o.Clean && after != ""
+	if commits {
+		if _, err := git(ctx, p.Folder, "add", "--all", "--", generated); err != nil {
+			return false, err
+		}
+		if _, err := git(ctx, p.Folder, "commit", "--quiet", "--no-verify", "-m", "Write the specs", "--", generated); err != nil {
+			return false, err
+		}
 	}
-	_, err = git(ctx, p.Folder, "commit", "--quiet", "--no-verify", "-m", "Write the specs", "--", generated)
-	return err
+	return commits, os.Remove(file)
 }

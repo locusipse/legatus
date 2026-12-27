@@ -604,6 +604,13 @@ func (x *step) selected() ([]string, *stepRefusal, error) {
 
 // draft checks a drafted change, or applies the one the person accepted.
 func (x *step) draft(apply bool) (any, error) {
+	if apply {
+		// A repeated step finds what the first left, or waits for it: a design
+		// that is half changed cannot be read.
+		if _, err := x.t.links().Recover(x.ctx, x.in.Project); err != nil {
+			return links.Applied{Why: tool.Line(err.Error(), maxText)}, nil
+		}
+	}
 	units, refused, err := x.selected()
 	if err != nil || refused != nil {
 		return refused, err
@@ -615,6 +622,15 @@ func (x *step) draft(apply bool) (any, error) {
 	}
 	return x.t.links().CheckAnswers(x.ctx, d)
 }
+
+// Recover puts back what a change to the design left half made when it was cut
+// short, and writes the specs it owes. It returns what to tell the person.
+func (t Tools) Recover(ctx context.Context, project string) (string, error) {
+	return t.links().Recover(ctx, project)
+}
+
+// RecoverAll is Recover for every project.
+func (t Tools) RecoverAll(ctx context.Context) ([]string, error) { return t.links().RecoverAll(ctx) }
 
 // Asked is what lgs asked of the project of the answer.
 func (t Tools) Asked(ctx context.Context, a Answer) ([]links.Asked, error) {

@@ -120,7 +120,17 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	}
 	p, node, err := named(ctx, t, args.Node, args.Project)
 	if err != nil {
-		return err
+		// A change that was cut short may leave a design that forma cannot read.
+		notes, failed := t.RecoverAll(ctx)
+		for _, note := range notes {
+			a.say("%s", note)
+		}
+		if len(notes) == 0 || failed != nil {
+			return errors.Join(err, failed)
+		}
+		if p, node, err = named(ctx, t, args.Node, args.Project); err != nil {
+			return err
+		}
 	}
 	// One build of a project at a time.
 	req := run.Request{
@@ -139,6 +149,12 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	}
 	// What an earlier build left when it was stopped with nobody looking.
 	a.tidy(ctx, c, t, req, p.ID)
+	switch note, err := t.Recover(ctx, p.ID); {
+	case err != nil:
+		return err
+	case note != "":
+		a.say("%s", note)
+	}
 
 	g, err := t.Green(ctx, p.Folder, node)
 	if err != nil {
