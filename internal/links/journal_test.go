@@ -219,6 +219,13 @@ func TestAStopAroundTheAccept(t *testing.T) {
 				if _, err := os.Stat(s.tools.journalFile("PRJ-app")); !errors.Is(err, fs.ErrNotExist) {
 					t.Fatal("the journal is kept:", err)
 				}
+				// forma cannot read a graph with one.
+				nodes, _ := filepath.Glob(filepath.Join(s.root, "app", graph, "*"))
+				for _, node := range nodes {
+					if held, err := os.ReadDir(node); err == nil && len(held) == 0 {
+						t.Error("an empty folder is left:", node)
+					}
+				}
 			})
 		}
 	}

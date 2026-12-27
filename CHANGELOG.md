@@ -32,6 +32,8 @@
   reads, so that an approval is not taken for a plan that is stale.
 - A stopped or killed `lgs repair` or `lgs catch-up` is put back again with a
   Forma that commits what it accepts, also one left stuck by an earlier `lgs`.
+- A stopped `lgs repair` or `lgs catch-up` leaves no empty folder in `graph/`,
+  which kept Forma from reading the project.
 - Ctrl-C in a program opened from the screen no longer closes the screen on a
   busy machine, nor answers the "Press Enter" that follows.
 - Planar's map opens projects with the install's Forma when `~/.legatus/bin` is

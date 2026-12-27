@@ -366,8 +366,10 @@ func (j journal) restore(ctx context.Context, later bool) (done restored, err er
 func (j journal) checkout(ctx context.Context, added, committed []string, all bool) error {
 	touched := []string{graph}
 	if !all {
-		touched = committed
-		for _, node := range slices.Concat(j.Nodes, added) {
+		nodes := slices.Concat(j.Nodes, added)
+		// git clean leaves the empty folder of a file it is given beside it.
+		touched = slices.DeleteFunc(slices.Clone(committed), func(f string) bool { return slices.Contains(nodes, nodeOf(f)) })
+		for _, node := range nodes {
 			touched = append(touched, graph+"/"+node)
 		}
 	}
