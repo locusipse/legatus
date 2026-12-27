@@ -8,7 +8,8 @@
   the patch changed what it gives. A patch is a commit of the unit with a
   `Forma-Finding` line. What a review found and no later one found gone, and a
   patch whose dependents are not checked, stay owed across runs, and the branch
-  is not ready.
+  is not ready. A reviewer names a finding that is gone by its ID. Merged work
+  owes nothing, unless what requires it is not merged.
   With nothing to build, `lgs build` goes on from a recorded review, checks the
   evals again without a reviewer, or checks what requires a unit whose patch was
   not followed up. A review of an earlier design is not one of this design: a
