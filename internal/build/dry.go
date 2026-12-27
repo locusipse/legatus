@@ -36,7 +36,7 @@ var rehearsalLasts = 10 * time.Minute
 // The workflows of a build.
 const (
 	Workflow     = "legatus/build"
-	unitWorkflow = "legatus/build-unit"
+	UnitWorkflow = "legatus/build-unit"
 )
 
 // Rehearsed is what build-rehearse answers.
@@ -228,7 +228,7 @@ func (j job) run(ctx context.Context, units int) error {
 	if err := os.WriteFile(d.path("c", "config.toml"), []byte(config), 0o600); err != nil {
 		return err
 	}
-	if _, said, err := d.centurion(j.Centurion, "workflow", "install", Workflow, unitWorkflow, ReviewWorkflow); err != nil {
+	if _, said, err := d.centurion(j.Centurion, "workflow", "install", Workflow, UnitWorkflow, ReviewWorkflow); err != nil {
 		return step(loading, said, err)
 	}
 

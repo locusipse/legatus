@@ -156,13 +156,15 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	case !answer.Committed:
 		return fmt.Errorf("the design has changes that are not committed: commit or restore them in %s, then run lgs build again", p.Folder)
 	}
-	var recorded *review
-	var settled []string
-	if done, all := answer.Current(); all {
-		unmerged, err := answer.Unmerged(ctx)
-		if err != nil {
-			return err
-		}
+	var recorded, prior *review
+	var settled, gave []string
+	done, all := answer.Current()
+	unmerged, err := answer.Unmerged(ctx)
+	if err != nil {
+		return err
+	}
+	switch {
+	case all:
 		if len(unmerged) == 0 {
 			return a.checkedOut(ctx, c, p.ID, answer, done)
 		}
@@ -176,43 +178,49 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		// What a build's branch holds is reviewed once: a review that was done is
 		// said again, unless something is left to do about it, and one that is
 		// missing is what the run does.
-		// A review of an earlier design is not one of this design.
-		var earlier *review
-		reviewed, err := reviewOf(ctx, c, p.ID, func(r review) (bool, error) {
-			read, err := r.read(ctx, answer, unmerged)
-			if read && r.otherDesign(answer.Graph) {
-				if earlier == nil {
-					earlier = &r
-				}
-				return false, err
-			}
-			return read, err
-		})
+		// The review that counts is the latest of this work: of the commits that
+		// are there now when it is of this design.
+		prior, err = latestReview(ctx, c, p.ID, answer, unmerged)
 		if err != nil {
 			return err
 		}
-		switch {
-		case reviewed != nil:
-			if settled, err = settledBy(ctx, c, p.ID); err != nil {
-				return err
-			}
-			unsettled, err := answer.Unsettled(ctx, unmerged, settled)
-			if err != nil {
-				return err
-			}
-			// Something is left to do: fixing, checking the evals again, or what
-			// requires a patched unit.
-			if reviewed.Graph == answer.Graph && (reviewed.Fixable() || reviewed.EvalsOpen || len(unsettled) > 0) {
-				recorded = reviewed
-				break
-			}
-			a.say("there is nothing to build: %d units are built and current, and their branch was reviewed; nothing was changed and no model was called", done)
-			for _, line := range reviewed.Lines {
-				fmt.Fprintln(a.stdout, line)
-			}
-			return nil
-		case earlier != nil:
-			a.say("the review was of an earlier design%s: the branch is not reviewed for this one", dropped(earlier.Units, answer))
+		if prior == nil {
+			break
+		}
+		read, err := prior.read(ctx, answer, unmerged)
+		if err != nil {
+			return err
+		}
+		if !read {
+			break
+		}
+		// A review of an earlier design is not one of this design.
+		if prior.otherDesign(answer.Graph) {
+			a.say("the review was of an earlier design%s: the branch is not reviewed for this one", dropped(prior.Units, answer))
+			break
+		}
+		if settled, gave, err = followedBy(ctx, c, p.ID); err != nil {
+			return err
+		}
+		owed, err := answer.Owes(ctx, &prior.Recorded, unmerged, settled, gave)
+		if err != nil {
+			return err
+		}
+		// Something is left to do: fixing, checking the evals again, or what
+		// requires a patched unit.
+		if prior.Fixable() || prior.EvalsOpen || len(owed.Patches) > 0 {
+			recorded = prior
+			break
+		}
+		a.say("there is nothing to build: %d units are built and current, and their branch was reviewed; nothing was changed and no model was called", done)
+		for _, line := range prior.Lines {
+			fmt.Fprintln(a.stdout, line)
+		}
+		return nil
+	case len(unmerged) > 0:
+		// What an earlier review left open goes into the next one.
+		if prior, err = latestReview(ctx, c, p.ID, answer, unmerged); err != nil {
+			return err
 		}
 	}
 	// What the plan would refuse is refused before a run is started.
@@ -237,11 +245,15 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		env[name] = value
 	}
 	if settled == nil {
-		if settled, err = settledBy(ctx, c, p.ID); err != nil {
+		if settled, gave, err = followedBy(ctx, c, p.ID); err != nil {
 			return err
 		}
 	}
-	input := map[string]any{"project": p.ID, "node": node, "max_cost_usd": max, "env": env, "settled": settled}
+	input := map[string]any{"project": p.ID, "node": node, "max_cost_usd": max, "env": env, "settled": settled, "gave": gave}
+	if prior != nil {
+		prior.Lines = nil
+		input["prior"] = prior
+	}
 	if recorded != nil {
 		recorded.Lines = nil // the run says its own
 		input["recorded"] = recorded
@@ -354,12 +366,32 @@ func reviewOf(ctx context.Context, c *run.Client, project string, match func(rev
 	return out, errors.Join(err, failed)
 }
 
-// settledBy are the patch commits that completed builds of the project say
-// they followed up: a unit's patch that is in none has what requires it checked
-// by the next build.
-func settledBy(ctx context.Context, c *run.Client, project string) ([]string, error) {
-	out := []string{}
-	err := c.Completed(ctx, build.Workflow, func(result json.RawMessage) bool {
+// latestReview is the latest completed review of the work on the branches: one
+// whose commits are in their history, else one whose commits were rewritten.
+func latestReview(ctx context.Context, c *run.Client, project string, answer build.Answer, unmerged []build.Span) (*review, error) {
+	var rewritten *review
+	within, err := reviewOf(ctx, c, project, func(r review) (bool, error) {
+		of, in, err := answer.Line(ctx, r.Tips, unmerged)
+		if err != nil || !of {
+			return false, err
+		}
+		if !in && rewritten == nil {
+			rewritten = &r
+		}
+		return in, nil
+	})
+	if within == nil {
+		within = rewritten
+	}
+	return within, err
+}
+
+// followedBy says what recorded runs hold of patches: the commits that
+// completed builds say they followed up, and those that the check of a unit,
+// also of a build that did not end, found to have changed what the unit gives.
+func followedBy(ctx context.Context, c *run.Client, project string) (settled, gave []string, err error) {
+	settled, gave = []string{}, []string{}
+	err = c.Completed(ctx, build.Workflow, func(result json.RawMessage) bool {
 		// A build's result is inside what its run ended with.
 		var r struct {
 			Result struct {
@@ -368,11 +400,31 @@ func settledBy(ctx context.Context, c *run.Client, project string) ([]string, er
 			} `json:"result"`
 		}
 		if json.Unmarshal(result, &r) == nil && r.Result.Project == project {
-			out = append(out, r.Result.Settled...)
+			settled = append(settled, r.Result.Settled...)
 		}
 		return false
 	})
-	return out, err
+	if err != nil {
+		return nil, nil, err
+	}
+	// A commit's name says the project: no other has it.
+	err = c.Completed(ctx, build.UnitWorkflow, func(result json.RawMessage) bool {
+		var r struct {
+			Units []struct {
+				Changed bool   `json:"changed"`
+				Commit  string `json:"commit"`
+			} `json:"units"`
+		}
+		if json.Unmarshal(result, &r) == nil {
+			for _, u := range r.Units {
+				if u.Changed && u.Commit != "" {
+					gave = append(gave, u.Commit)
+				}
+			}
+		}
+		return false
+	})
+	return settled, gave, err
 }
 
 // tidy records what the commits of an ended build hold and removes its

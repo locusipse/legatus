@@ -91,6 +91,10 @@ type Planned struct {
 	// The units that require one whose patch was not followed up, and that one,
 	// in waves: what the run does before anything is reviewed.
 	Pending [][]fixUnit `json:"pending,omitempty"`
+	// The built units that each built unit requires, and the commit of each
+	// repository that a review alone would read.
+	Waits map[string][]string `json:"waits"`
+	Tips  map[string]string   `json:"tips,omitempty"`
 	// The commit a build's branch starts from where a repository has none yet:
 	// that of every repository a fix may be committed to.
 	Bases map[string]string `json:"bases,omitempty"`
@@ -103,6 +107,8 @@ type Recorded struct {
 	Findings []Finding         `json:"findings"`
 	// Whether an eval did not pass, or was not known to, on the final code.
 	EvalsOpen bool `json:"evals_open"`
+	// The key of each unit as it was read: a unit with another has changed.
+	Keys map[string]string `json:"keys,omitempty"`
 }
 
 // Fixable reports whether the review has a finding that is patched.
@@ -141,6 +147,31 @@ func (x *step) neverReady(unmerged []Span, notAgain int) (string, error) {
 }
 
 func refusal(kind, why string) (any, error) { return Planned{Refused: kind, Why: why}, nil }
+
+// owes is what the branches owe after the review the run was given.
+func (x *step) owes(unmerged []Span) (Owed, error) {
+	prior := x.in.Prior
+	if x.in.Recorded != nil {
+		prior = x.in.Recorded
+	}
+	return x.u.Owes(x.ctx, prior, unmerged, x.in.Settled, x.in.Gave)
+}
+
+// waits is what each unit requires, of those that are built or that this run
+// builds: the ones a patch of it can have to be followed up in.
+func (x *step) waits() map[string][]string {
+	built := map[string]bool{}
+	for _, u := range x.u.Units {
+		built[u.Unit] = u.Built.holds() || slices.Contains(x.u.Selected, u.Unit)
+	}
+	out := map[string][]string{}
+	for _, u := range x.u.Units {
+		if built[u.Unit] {
+			out[u.Unit] = slices.DeleteFunc(append([]string{}, u.Waits...), func(w string) bool { return !built[w] })
+		}
+	}
+	return out
+}
 
 // plan says what a build would do.
 func (x *step) plan() (any, error) {
@@ -270,15 +301,16 @@ func (x *step) plan() (any, error) {
 		cost += fmt.Sprintf(" The units are estimated to cost more than the %.2f USD left for them: those the money does not reach "+
 			"are built by the next lgs build.", left)
 	}
-	pending, err := x.pending(unmerged)
+	owed, err := x.owes(unmerged)
 	if err != nil {
 		return nil, err
 	}
-	cost += followUp(pending)
+	pending := x.pending(owed)
+	cost += followUp(pending) + triedBefore(slices.Concat(owed.Stays, owed.Asked))
 	return Planned{
 		Summary: summary, Cost: cost + "\n\nApprove to start.", Graph: x.u.Graph, Branch: branch,
 		Repositories: repositories, Stages: x.stages(waves), Only: only,
-		Review: reviewPlan(most, review), Bases: x.bases(), Pending: pending,
+		Review: reviewPlan(most, review), Bases: x.bases(), Pending: pending, Waits: x.waits(),
 	}, nil
 }
 
@@ -315,10 +347,11 @@ func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, bran
 		return refusal("graph-changed", "the design or a build's branch changed since its review was read: run lgs build again")
 	}
 	fix := recorded != nil && recorded.Fixable()
-	pending, err := x.pending(unmerged)
+	owed, err := x.owes(unmerged)
 	if err != nil {
 		return nil, err
 	}
+	pending := x.pending(owed)
 	if why := tooLow(x.in.MaxUSD, "patches"); (fix || pending != nil) && why != "" {
 		return refusal("limit", why)
 	}
@@ -414,11 +447,16 @@ func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, bran
 	case typical > x.in.MaxUSD:
 		cost += " The typical cost is over the limit, so there would be no review: --max-cost sets the limit."
 	}
+	// A recorded review that is fixed from lists them above.
+	tried := ""
+	if !fix {
+		tried = triedBefore(slices.Concat(owed.Stays, owed.Asked))
+	}
 	planned := reviewPlan(most, typical)
 	planned.Again, planned.Fix = recorded != nil, fix
 	return Planned{
-		Summary: summary, Cost: cost + never + followUp(pending) + "\n\nApprove to start.", Graph: x.u.Graph, Branch: branch,
-		Repositories: repositories, Only: only, Review: planned, ReviewOnly: true, Bases: x.bases(), Pending: pending,
+		Summary: summary, Cost: cost + never + followUp(pending) + tried + "\n\nApprove to start.", Graph: x.u.Graph, Branch: branch,
+		Repositories: repositories, Only: only, Review: planned, ReviewOnly: true, Bases: x.bases(), Pending: pending, Waits: x.waits(), Tips: Tips(unmerged),
 	}, nil
 }
 

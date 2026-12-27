@@ -480,15 +480,23 @@ local function build(base, check)
         return refusal(settled)
       end
       results, found = {}, {}
-      local said = {}
+      local said, answered = {}, {}
+      for _, each in ipairs(verdicts) do
+        answered[each.id] = true
+      end
       for _, each in ipairs(settled.results) do
+        -- Of what is there, an eval the judge did not answer is not known: it
+        -- is no failure for the builder, and not recorded as one.
+        if attempt == 0 and by_judge[each.id] and not answered[each.id] then
+          each = { id = each.id, status = "skip" }
+        end
         if each.status ~= "pass" then
           results[#results + 1] = each
         end
         if each.status == "fail" then
           said[#said + 1] = each.id .. ": " .. (each.detail or "")
         end
-        if by_judge[each.id] then
+        if by_judge[each.id] and (attempt > 0 or answered[each.id]) then
           found[#found + 1] = { id = each.id, status = each.status, detail = each.detail, at = taken.base }
         end
       end
@@ -601,7 +609,7 @@ local function fix()
       budget = math.floor((input.budget_usd - spent) * 100) / 100
       changed[u.unit] = gives_else(u.was) or changed[u.unit] == true
       spent = spent + cost
-      units[#units + 1] = { unit = u.unit, finding = false, state = "asked", changed = changed[u.unit],
+      units[#units + 1] = { unit = u.unit, finding = false, state = "asked", changed = changed[u.unit], commit = u.was,
         of = json.array({}), judged = json.array({}) }
     end
     if out ~= nil and out.state == "stop" then

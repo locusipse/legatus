@@ -54,16 +54,21 @@ type stepInput struct {
 	Unopened []ref     `json:"unopened"` // asked for by a last turn, and not given
 	// Of settle: the findings are those of an earlier review, and units that did
 	// not pass after what they require was patched.
-	Decided bool     `json:"decided"`
-	Broken  []string `json:"broken"`
 	// Of plan: the recorded review of the branches as they are.
 	Recorded *Recorded `json:"recorded"`
 	// Of record: the judged evals of units that were checked after a patch.
 	Rejudged []rejudged `json:"rejudged"`
-	// Of review-look and review-settle: the findings that stay, unfixed.
-	Carried []Finding `json:"carried"`
-	// Of plan: the patch commits that an earlier build followed up.
+	// Of review-look and review-settle: what the review before this one kept.
+	Prior *Recorded `json:"prior"`
+	// Of review-settle: that no reviewer read anything, the titles the reviewer
+	// says are gone, and the patch commits followed up by this run or before.
+	Again    bool     `json:"again"`
+	Gone     []string `json:"gone"`
+	Followed []string `json:"followed"`
+	// Of plan: the patch commits that an earlier build followed up, and those
+	// known to have changed what their unit gives.
 	Settled []string `json:"settled"`
+	Gave    []string `json:"gave"`
 	// Of look, of a patch: whether it is one, and the files of the unit.
 	Patch bool `json:"patch"`
 	// Of prepare and commit: the unit's commit, when the work is on a unit that
