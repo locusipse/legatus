@@ -51,9 +51,9 @@ func TestABlockingFindingAboutTheDesignStays(t *testing.T) {
 	if got := w.result(repo).Review; got.Ready {
 		t.Errorf("%+v", got)
 	}
-	out := w.run(repo, w.lgs, "build")
-	if !strings.Contains(out, "The design is silent") || !strings.Contains(out, "not ready to merge") {
-		t.Error(out)
+	out, err := w.lgsIn(repo, "build").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "open question: the-design-is-silent-") {
+		t.Error(err, string(out))
 	}
 }
 
