@@ -52,6 +52,19 @@ type stepInput struct {
 	Last     bool      `json:"last"`
 	Findings []Finding `json:"findings"`
 	Unopened []ref     `json:"unopened"` // asked for by a last turn, and not given
+	// Of settle: the findings are those of an earlier review, and units that did
+	// not pass after what they require was patched.
+	Decided bool     `json:"decided"`
+	Broken  []string `json:"broken"`
+	// Of plan: the recorded review of the branches as they are.
+	Recorded *Recorded `json:"recorded"`
+	// Of record: the judged evals of units that were checked after a patch.
+	Rejudged []rejudged `json:"rejudged"`
+	// Of look, of a patch: whether it is one, and the files of the unit.
+	Patch bool `json:"patch"`
+	// Of prepare and commit: the unit's commit, when the work is on a unit that
+	// is built.
+	Was string `json:"was"`
 	// The commits whose results the last step of the build recorded.
 	RecordedTips map[string]string `json:"recorded_tips"`
 	// Of settle and commit.
@@ -108,6 +121,8 @@ var needs = map[string][]string{
 	"build-commit":  {"unit", "graph", "branch", "base", "tree"},
 	"build-record":  {"graph", "branch"},
 	"build-clean":   {"branch"},
+	"build-gives":   {"unit", "graph", "base"},
+	"build-say":     nil,
 	"review-scope":  {"graph"},
 	"review-look":   {"graph"},
 	"review-settle": {"graph"},
@@ -146,12 +161,15 @@ func (x *step) dispatch(name string) (any, error) {
 	switch {
 	case x.in.Branch != "" && !buildBranch.MatchString(x.in.Branch):
 		return nil, fmt.Errorf("a build's branch is %s<number>, not %q", BranchPrefix, x.in.Branch)
-	case x.in.Base != "" && !objectName.MatchString(x.in.Base), x.in.Tree != "" && !objectName.MatchString(x.in.Tree):
+	case x.in.Base != "" && !objectName.MatchString(x.in.Base), x.in.Tree != "" && !objectName.MatchString(x.in.Tree),
+		x.in.Was != "" && !objectName.MatchString(x.in.Was):
 		return nil, errors.New("base and tree are full object names")
 	}
 	switch name {
 	case "build-plan":
 		return x.plan()
+	case "build-say":
+		return map[string]any{"why": said(x.in.Failures)}, nil
 	case "build-rehearse":
 		return x.t.rehearse(x.ctx, x.in), nil
 	case "build-clean":
@@ -169,7 +187,7 @@ func (x *step) dispatch(name string) (any, error) {
 		return x.reviewSettle()
 	}
 	spec := ""
-	if name == "build-look" {
+	if name == "build-look" || name == "build-gives" {
 		spec = x.in.Unit
 	}
 	refused, err := x.load("", spec)
@@ -217,6 +235,8 @@ func (x *step) dispatch(name string) (any, error) {
 		return x.check(u, repo)
 	case "build-commit":
 		return x.commit(u, repo)
+	case "build-gives":
+		return x.gives(u, repo)
 	}
 	return nil, fmt.Errorf("there is no step %q", name)
 }

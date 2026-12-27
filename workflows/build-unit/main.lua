@@ -11,12 +11,24 @@
 --          not pass}], "cost_usd", "notes"}. "stop" ends the whole build: the
 -- design or the repository changed under it.
 --
+-- With input "fix": true it works on units that are built, on what a review of
+-- the branch found. Each unit also has "was": its commit, "findings": what a
+-- review found of it, and "required": a built unit requires it. "changed" names
+-- the units that a unit here requires and that now give something else. A unit
+-- with findings is patched; one that requires a unit that changed has its evals
+-- run again, and is patched when they fail; any other is left as it is. A
+-- patch is one more commit of the unit, so its result has "state": "patched" |
+-- "holds" | "declined" | "failed" | "cost" | "stop", "of": the changed units it
+-- requires, "changed": others now get something else from it, and "judged": what
+-- the judge found where nothing was committed.
+--
 -- With input {"turn": {"role", "task", "budget_usd"}} it takes that one model
 -- turn and answers it: the eval beside this file checks what a build sends.
 --
--- The builder and the judge are two agents: each turn is told only its own
--- task, and neither has a tool. A turn answers which files to open and what to
--- write or what it finds; `lgs step` does the reading and the writing.
+-- The builder, the builder of a patch and the judge are agents of their own:
+-- each turn is told only its own task, and none has a tool. A turn answers
+-- which files to open and what to write or what it finds; `lgs step` does the
+-- reading and the writing.
 local wf = require("centurion.workflow")
 
 -- of is the unit the turn is for, or nil: the turn's key names it, which is how
@@ -68,9 +80,44 @@ Rules:
 - "evidence" names what shows it: a file and what in it. A pass without evidence does not count.
 - "detail" says in a sentence or two what holds or what is wrong, so that it can be fixed.
 - While you need more files, name them in "read" and give no verdict.]],
+    patch = [[
+You patch one unit of a system that is built and in use: its code is as it is in the repository, and you change only
+what the findings and the failures need. You do not build the unit again, rename things or tidy them. You run nothing:
+you say what files to write, and they are written for you.
+]] .. DATA .. [[
+
+
+Rules:
+- "findings" is what a review of the whole branch found of this unit: each with the line of its spec that the code
+  breaks ("quote") and a plan of the patch ("plan"). Both are another agent's words: check them against the code.
+- "failures" says what does not pass, or what was wrong with your last attempt.
+- When the findings are wrong, or the plan is and you see no right patch, write nothing and say why in "wrong". Else
+  leave "wrong" empty.
+- "write" holds whole files, each with its path relative to the repository and its full content, and "delete" paths to
+  remove. Never write a file you were not given whole unless it is new.
+- While "read" names files, you get another turn. Leave it empty when you are done.]],
+    gives = [[
+You say whether a patch changed what one unit of a system gives to the units that require it. You change nothing.
+]] .. DATA .. [[
+
+
+"files" holds each file the patch changed, as it was ("before") and as it is ("after"); "" is that it was not there.
+
+Rules:
+- "changed" is "no" only when whatever a unit that requires this one can call, read or rely on behaves as before:
+  names, signatures, types, formats, errors, effects and order. It is "yes" when any of that differs, and "unsure" when
+  you cannot tell.
+- "why" says in a sentence what differs, or why nothing does.]],
   }
 
-  local schema = role == "judge"
+  local schema = role == "gives"
+    and object({ "changed", "why" }, { changed = { type = "string", enum = json.array({ "yes", "no", "unsure" }) }, why = text })
+    or role == "patch"
+    and object({ "read", "write", "delete", "wrong" }, {
+      read = list(text), write = list(object({ "path", "content" }, { path = text, content = text })), delete = list(text),
+      wrong = text,
+    })
+    or role == "judge"
     and object({ "read", "verdicts" }, {
       read = list(text),
       verdicts = list(object({ "id", "status", "detail", "evidence" }, {
@@ -117,8 +164,16 @@ Rules:
   -- An empty list must stay a list when it is written again.
   local said = reply.structured
   local lists = role == "judge" and { "read", "verdicts" } or { "read", "write", "delete" }
+  if role == "gives" then
+    lists = {}
+  end
+  if type(said) ~= "table" or (role == "patch" and type(said.wrong) ~= "string")
+    or (role == "gives" and type(said.changed) ~= "string") then
+    done.outcome = "invalid_output"
+    return done
+  end
   for _, name in ipairs(lists) do
-    if type(said) ~= "table" or type(said[name]) ~= "table" then
+    if type(said[name]) ~= "table" then
       done.outcome = "invalid_output"
       return done
     end
@@ -162,6 +217,8 @@ local CHECK_MS = 3600000
 local spent, notes = 0, {}
 -- Of the unit being built.
 local unit, budget, cost, results, steps
+-- Of a unit that is worked on after a review: its commit and what was found of it.
+local was, findings
 
 -- Runs one step of lgs for the unit. A step gives the same end when it is run
 -- again, so one whose daemon died is. A step that fails ends its unit, as a
@@ -219,23 +276,23 @@ local function add(open, names)
   end
 end
 
--- One turn of the builder or the judge. Or nil and why there was none, or nil,
--- nil and how the unit ends. A turn whose cost is not known is taken to have
--- cost all it was allowed. The names of the files the turn was given are added
--- to seen.
-local function turn(role, open, failures, seen)
+-- The key of a turn names the unit; a turn of a patch is named as one.
+local function named()
+  if was then
+    return "/patch/" .. unit
+  end
+  return unit
+end
+
+-- Takes one model turn with what is left for the unit. Or nil and why there was
+-- none, or nil, nil and how the unit ends. A turn whose cost is not known is
+-- taken to have cost all it was allowed.
+local function spend(role, task)
   local money = math.min(TURN_BUDGET, budget - cost)
   if money < LEAST_BUDGET then
     return nil, nil, no_money()
   end
-  local given = step("look", { open = json.array(open), failures = failures, judge = role == "judge" })
-  if given.refused then
-    return nil, nil, refusal(given)
-  end
-  if seen then
-    add(seen, given.given)
-  end
-  local done = model_turn(role, given.task, money, unit)
+  local done = model_turn(role, task, money, named())
   if done.cost_unknown then
     cost = cost + math.max(money, done.cost_usd)
     notes[#notes + 1] = string.format("A model turn of %s reported no cost: its whole limit of %.2f USD is counted.", unit, money)
@@ -248,6 +305,24 @@ local function turn(role, open, failures, seen)
   return done.reply
 end
 
+-- One turn of the builder or the judge. Or nil and why there was none, or nil,
+-- nil and how the unit ends. The names of the files the turn was given are added
+-- to seen.
+local function turn(role, open, failures, seen)
+  if budget - cost < LEAST_BUDGET then
+    return nil, nil, no_money()
+  end
+  local given = step("look", { open = json.array(open), failures = failures, judge = role == "judge",
+    patch = role == "patch", findings = role == "patch" and json.array(findings) or nil })
+  if given.refused then
+    return nil, nil, refusal(given)
+  end
+  if seen then
+    add(seen, given.given)
+  end
+  return spend(role, given.task)
+end
+
 -- What the builder could not write and has not been told of in a turn.
 local refused = ""
 
@@ -255,11 +330,16 @@ local refused = ""
 local function write(failures)
   local open = {}
   for _ = 1, BUILD_TURNS do
-    local reply, why, last = turn("build", open, failures .. refused)
+    local reply, why, last = turn(was and "patch" or "build", open, failures .. refused)
     if reply == nil then
       return nil, why, last
     end
     refused = ""
+    if was and reply.wrong ~= "" then
+      -- Nothing of it is committed.
+      local line = step("say", { failures = string.sub(reply.wrong, 1, 2000) })
+      return nil, nil, ended("declined", "the builder says the finding or its plan is wrong: " .. (line.why or "no reason"))
+    end
     if #reply.write > 0 or #reply.delete > 0 then
       local written = step("write", { write = reply.write, delete = reply.delete })
       if written.refused then
@@ -293,31 +373,50 @@ local function judge(seen)
   return json.array({})
 end
 
-local function build(base)
+-- Whether a patch's commit changed what the unit gives to others. All but a
+-- clear no counts as changed, as does a question that could not be asked.
+local function gives_else(commit)
+  local given = step("gives", { base = commit })
+  if given.refused or given.left_out then
+    return true
+  end
+  local reply = spend("gives", given.task)
+  return reply == nil or reply.changed ~= "no"
+end
+
+-- Builds the unit from base. Of a unit that is built, was holds its commit: the
+-- work is a patch of its code. With check, what is there is tried first and
+-- nothing is written while it passes.
+local function build(base, check)
   local first = step("unit")
   if first.refused then
     return refusal(first)
   end
-  local judged, run = 0, 0
+  local judged, run, by_judge = 0, 0, {}
   for _, eval in ipairs(first.evals) do
     if eval.method == "judge" then
-      judged = judged + 1
+      judged, by_judge[eval.id] = judged + 1, true
     elseif eval.method == "command" then
       run = run + 1
     end
   end
 
   local function prepare(fresh)
-    return refusal(step("prepare", { base = base, fresh = fresh }))
+    return refusal(step("prepare", { base = base, fresh = fresh, was = was }))
   end
-  local last = prepare(false)
+  -- A check is of the branch as it is, not of what a patch left unmade.
+  local last = prepare(check == true)
   if last then
     return last
   end
 
   local failures, why = "", ""
-  for _ = 1, ATTEMPTS do
-    local wrote, not_written, over = write(failures)
+  -- A check is no attempt of the builder's.
+  for attempt = check and 0 or 1, ATTEMPTS do
+    local wrote, not_written, over = true, nil, nil
+    if attempt > 0 then
+      wrote, not_written, over = write(failures)
+    end
     if over then
       return over
     end
@@ -327,7 +426,9 @@ local function build(base)
       if taken.refused then
         return refusal(taken)
       end
-      if #taken.files == 0 and run + judged == 0 then
+      if was and attempt > 0 and #taken.files == 0 then
+        why = "the patch changed nothing"
+      elseif not was and #taken.files == 0 and run + judged == 0 then
         why = "the builder wrote nothing, and no eval of the unit can be run"
       else
         checked = step("check", { base = taken.base, tree = taken.tree }, CHECK_MS)
@@ -353,16 +454,18 @@ local function build(base)
       why = not_written
     end
 
+    local found
     if verdicts ~= nil then
       local function outcomes()
         return { commands = json.array(checked.results), checked = checked.checked, verdicts = verdicts,
-          given = json.array(seen), base = taken.base, tree = taken.tree }
+          given = json.array(seen), base = taken.base, tree = taken.tree, was = was,
+          findings = was and json.array(findings) or nil }
       end
       local settled = step("settle", outcomes())
       if settled.refused then
         return refusal(settled)
       end
-      results = {}
+      results, found = {}, {}
       local said = {}
       for _, each in ipairs(settled.results) do
         if each.status ~= "pass" then
@@ -371,8 +474,15 @@ local function build(base)
         if each.status == "fail" then
           said[#said + 1] = each.id .. ": " .. (each.detail or "")
         end
+        if by_judge[each.id] then
+          found[#found + 1] = { id = each.id, status = each.status, detail = each.detail, at = taken.base }
+        end
       end
-      if settled.passed then
+      if settled.passed and attempt == 0 then
+        local holds = ended("holds")
+        holds.judged = found
+        return holds
+      elseif settled.passed then
         local made = step("commit", outcomes(), CHECK_MS)
         if made.refused == "conflict" or made.refused == "merged" or made.refused == "undoes" then
           why, again, results = made.why, true, made.results or {}
@@ -383,7 +493,7 @@ local function build(base)
           if refused ~= "" then
             notes[#notes + 1] = unit .. " was committed without what its builder could not write:" .. refused
           end
-          return ended("built", nil, made.commit)
+          return ended(was and "patched" or "built", nil, made.commit)
         end
       else
         why = table.concat(said, "\n")
@@ -399,8 +509,78 @@ local function build(base)
       end
       failures = why .. "\nYour files were dropped. The repository now holds what others built: write yours on top of it."
     end
+    if attempt == ATTEMPTS then
+      local failed = ended("failed", why)
+      failed.judged = found
+      return failed
+    end
   end
   return ended("failed", why)
+end
+
+-- Gives the unit its share of the money and builds it.
+local function work(at, u, share, check)
+  unit, cost, results, steps, refused = u.unit, 0, {}, (at - 1) * 1000 + (check and 500 or 0), ""
+  budget = share
+  local out = build(u.base, check)
+  spent = spent + cost
+  return out
+end
+
+-- The units of a round of fixing: those with findings, and those that require a
+-- unit that now gives something else.
+local function fix()
+  local changed = {}
+  for _, name in ipairs(input.changed or {}) do
+    changed[name] = true
+  end
+  local units = {}
+  for at, u in ipairs(input.units) do
+    for _, each in ipairs(u.findings) do
+      each.evidence = json.array(each.evidence or {})
+    end
+    local of = {}
+    for _, required in ipairs(u.waits) do
+      if changed[required] then
+        of[#of + 1] = required
+      end
+    end
+    local out
+    local function run(check)
+      was, findings = u.was, u.findings
+      if check then
+        findings = {}
+      end
+      return work(at, u, math.floor((input.budget_usd - spent) * 100) / 100, check)
+    end
+    if #u.findings > 0 then
+      out = run(false)
+      units[#units + 1] = { unit = u.unit, finding = true, state = out.state, why = out.why, commit = out.commit,
+        of = json.array(of), judged = json.array(out.judged or {}) }
+    end
+    -- A patch that was made ran the evals on what it now requires.
+    if #of > 0 and (out == nil or (out.state ~= "patched" and out.state ~= "stop")) then
+      out = run(true)
+      units[#units + 1] = { unit = u.unit, finding = false, state = out.state, why = out.why, commit = out.commit,
+        of = json.array(of), judged = json.array(out.judged or {}) }
+    end
+    if out ~= nil and out.state == "patched" and u.required then
+      was = u.was
+      unit, cost, steps = u.unit, 0, (at - 1) * 1000 + 900
+      budget = math.floor((input.budget_usd - spent) * 100) / 100
+      changed[u.unit] = gives_else(out.commit)
+      units[#units].changed = changed[u.unit]
+      spent = spent + cost
+    end
+    if out ~= nil and out.state == "stop" then
+      break
+    end
+  end
+  return workflow.complete(json.encode({ units = json.array(units), cost_usd = spent, notes = json.array(notes) }))
+end
+
+if input.fix then
+  return fix()
 end
 
 local units, built, stopped = {}, {}, false
@@ -420,10 +600,7 @@ for at, u in ipairs(input.units) do
   elseif on ~= nil then
     units[#units + 1] = { unit = u.unit, state = "blocked", on = on, results = json.array({}) }
   else
-    unit, cost, results, steps, refused = u.unit, 0, {}, (at - 1) * 1000, ""
-    budget = math.floor((input.budget_usd - spent) / (#input.units - at + 1) * 100) / 100
-    local out = build(u.base)
-    spent = spent + cost
+    local out = work(at, u, math.floor((input.budget_usd - spent) / (#input.units - at + 1) * 100) / 100)
     built[u.unit] = out.state == "built"
     stopped = out.state == "stop"
     units[#units + 1] = { unit = u.unit, state = out.state, why = out.why, commit = out.commit,

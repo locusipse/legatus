@@ -69,7 +69,8 @@ func (t Tools) rehearse(ctx context.Context, in stepInput) Rehearsed {
 	// The rehearsal is of the way through the run: its review is not left out
 	// for a limit that is below what a real one typically costs.
 	if j.Plan.Review != nil {
-		j.Plan.Review.Typical = 0
+		// Nor is what a recorded review would spare: the rehearsal has none.
+		j.Plan.Review.Typical, j.Plan.Review.Again, j.Plan.Review.Fix = 0, false, false
 	}
 	if j.Dir, err = os.MkdirTemp("", "lgs-rehearsal-"); err != nil {
 		return fail(err)

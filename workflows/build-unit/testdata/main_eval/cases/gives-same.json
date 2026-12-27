@@ -1,0 +1,13 @@
+{
+  "name": "gives-same",
+  "expect": {
+    "changed": "no"
+  },
+  "input": {
+    "turn": {
+      "role": "gives",
+      "task": "{\"task\":\"gives\",\"unit\":\"model\",\"spec\":\"# search\\n\\n## Intent\\n\\nIt is search.\\n\\n## Invariants\\n\\n- Search never writes.\\n\\n## Exposes\\n\\n### `find`\\n\\nFinds a book by its title.\\n\",\"required_by\":[\"loans\"],\"files\":[{\"path\":\"search.txt\",\"before\":\"find takes a title\\n\",\"after\":\"find a book, faster\\n\"}]}",
+      "budget_usd": 1
+    }
+  }
+}

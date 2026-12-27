@@ -10,6 +10,9 @@ import (
 // unit can have it: a unit's name can be a file's.
 const ReviewName = "/review"
 
+// PatchName starts what the key of a turn that fixes names: "/patch/<unit>".
+const PatchName = "/patch/"
+
 // Working names the unit a model turn of a build is for, by the step key of
 // its run, "turn-<n>:<unit>" (workflows/build-unit), or "the review" for a
 // reviewer's (workflows/review); "" for any other key.
@@ -20,6 +23,9 @@ func Working(key string) string {
 	}
 	if unit == ReviewName {
 		return "the review"
+	}
+	if patched, ok := strings.CutPrefix(unit, PatchName); ok {
+		return "patching " + tool.Line(patched, tool.MaxName)
 	}
 	return tool.Line(unit, tool.MaxName)
 }

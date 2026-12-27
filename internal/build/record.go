@@ -146,6 +146,9 @@ func (x *step) recorded(failures []Outcome, ran map[string]rerun) (map[string]an
 					why, _, _ := strings.Cut(o.Detail, "\n")
 					broken = append(broken, fmt.Sprintf("On the final code an eval of %s does not pass: %s: %s", u.Unit, result.ID, why))
 				}
+			case evals[i].Method == ByJudge && x.checked(result.ID, tip) != nil:
+				now := x.checked(result.ID, tip)
+				result.Status, result.Detail = now.Status, now.Detail
 			case result.Status != StatusPass:
 			case r.Amended && evals[i].Method == ByJudge:
 				result.Status, result.Detail = StatusSkip, "its commit was changed after the build"
@@ -233,6 +236,25 @@ func (x *step) recorded(failures []Outcome, ran map[string]rerun) (map[string]an
 	}
 	return map[string]any{"loaded": len(results.Results), "pass": counts[StatusPass],
 		"fail": counts[StatusFail], "skip": counts[StatusSkip], "built": built, "commits": commits, "broken": broken, "tips": tips}, nil
+}
+
+// A rejudged is what a judge found of an eval of a unit that was checked after
+// a unit it requires was patched, on the commit At.
+type rejudged struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	Detail string `json:"detail"`
+	At     string `json:"at"`
+}
+
+// checked is what was last found of an eval by a judge on the commit at, or nil.
+func (x *step) checked(id, at string) *rejudged {
+	for i := len(x.in.Rejudged) - 1; i >= 0; i-- {
+		if r := &x.in.Rejudged[i]; r.ID == id && r.At == at && (r.Status == StatusPass || r.Status == StatusFail) {
+			return r
+		}
+	}
+	return nil
 }
 
 // clean removes the worktrees of the build. The branch and its commits stay.

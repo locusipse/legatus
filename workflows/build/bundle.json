@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
   "name": "build",
-  "version": 3,
+  "version": 4,
   "entry": "main.lua",
   "lua_version": "5.5",
   "engine_version": "lua-5.5-v11",
   "input_contract": {
     "schema_version": 1,
-    "additional_properties": false,
+    "additional_properties": true,
     "required": {
       "project": "string",
       "node": "string",

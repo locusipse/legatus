@@ -141,6 +141,23 @@ func contained(ctx context.Context, repo, of, in string) (bool, error) {
 	return len(bytes.TrimSpace(outside)) == 0, nil
 }
 
+// Begins says whether a review of the span read covers one of the same tip: it
+// began no later.
+func (a Answer) Begins(ctx context.Context, read, now Span) (bool, error) {
+	if read.From == now.From {
+		return true, nil
+	}
+	i := slices.IndexFunc(a.Repositories, func(r Repository) bool { return r.Name == now.Repository })
+	if i < 0 || !objectName.MatchString(read.From) {
+		return false, nil
+	}
+	// A recorded commit can be of a clone that is gone: it covers nothing.
+	if _, err := tool.GitRead(ctx, a.Repositories[i].Path, nil, "--no-replace-objects", "cat-file", "-e", read.From+"^{commit}"); err != nil {
+		return false, nil
+	}
+	return contained(ctx, a.Repositories[i].Path, read.From, now.From)
+}
+
 // Covers says whether a review that read these tips read all that was built and
 // is in what is checked out: every tip is in it, and the commit of every unit
 // that is built is in the tip of its repository.
@@ -792,6 +809,7 @@ type Finding struct {
 	Detail   string     `json:"detail"`
 	Evidence []Evidence `json:"evidence"`
 	Quote    string     `json:"quote"`
+	Plan     string     `json:"plan,omitempty"` // of the patch, as the reviewer has it
 	Kind     string     `json:"kind,omitempty"`
 	Note     string     `json:"note,omitempty"`
 }
@@ -901,7 +919,8 @@ func judged(f Finding, specs map[string]string) Finding {
 		}
 	}
 	out := Finding{Units: units, Blocking: f.Blocking, Title: line(f.Title, maxTitle), Detail: line(f.Detail, maxFound),
-		Evidence: []Evidence{}, Quote: line(f.Quote, maxFound), Kind: KindDesign}
+		Evidence: []Evidence{}, Quote: line(f.Quote, maxFound),
+		Plan: line(f.Plan, maxFound), Kind: KindDesign}
 	for i, e := range f.Evidence {
 		if i < maxEvidence {
 			out.Evidence = append(out.Evidence, Evidence{line(e.File, maxEvidenced), line(e.What, maxEvidenced)})
@@ -933,6 +952,7 @@ type verdict struct {
 // evidence is what a review comes to besides its findings.
 type evidence struct {
 	notShown, failing, unknown, unjudged, notRun []string
+	broken                                       []string // units that did not pass after what they require changed
 	gone                                         []goneUnit
 }
 
@@ -952,6 +972,9 @@ func reviewSaid(findings []Finding, listed int, e evidence) verdict {
 	}
 	if len(e.unknown) > 0 {
 		reasons = append(reasons, "it is not known whether the evals pass on the final code ("+strings.Join(capped(e.unknown), ", ")+")")
+	}
+	if len(e.broken) > 0 {
+		reasons = append(reasons, "a unit did not pass after a unit it requires was patched ("+strings.Join(capped(e.broken), ", ")+")")
 	}
 	if len(e.notShown) > 0 {
 		reasons = append(reasons, "part of the branch was not shown to the reviewer (named at the end)")
@@ -1130,7 +1153,11 @@ func (x *step) reviewSettle() (any, error) {
 	}
 	findings := []Finding{}
 	for _, f := range x.in.Findings {
-		findings = append(findings, judged(f, specs))
+		// What an earlier review decided is kept as it was decided.
+		if !x.in.Decided {
+			f = judged(f, specs)
+		}
+		findings = append(findings, f)
 	}
 	slices.SortStableFunc(findings, func(a, b Finding) int {
 		switch {
@@ -1142,12 +1169,25 @@ func (x *step) reviewSettle() (any, error) {
 		return 1
 	})
 	said := evidence{notShown: notShown, gone: r.gone}
+	for _, b := range x.in.Broken {
+		said.broken = append(said.broken, tool.Line(b, maxEvidenced))
+	}
 	said.failing, said.unknown, said.unjudged, said.notRun = r.proven(x.in.RecordedTips)
+	units := []string{}
+	for _, u := range r.units {
+		units = append(units, u.Unit)
+	}
 	// Fewer findings are written out while the answer is too large.
 	for listed := min(len(findings), maxFindings); ; listed-- {
 		v := reviewSaid(findings, listed, said)
+		fix, err := x.fixes(r, findings[:listed])
+		if err != nil {
+			return nil, err
+		}
 		answer := map[string]any{"findings": findings[:listed], "not_shown": capped(notShown),
-			"lines": v.Lines, "ready": v.Ready, "why": v.Why}
+			"lines": v.Lines, "ready": v.Ready, "why": v.Why, "units": units, "fix": fix,
+			// Whether checking the evals again could change the verdict.
+			"evals_open": len(said.failing)+len(said.unknown) > 0}
 		text, err := encoded(answer)
 		if err != nil {
 			return nil, err
@@ -1164,6 +1204,10 @@ type planReview struct {
 	Most float64 `json:"most_usd"` // the most the review may cost
 	// A review is not started with less than it typically costs.
 	Typical float64 `json:"typical_usd"`
+	// Nothing is built and a recorded review stands: it is not made again. Fix
+	// is that it has findings to patch.
+	Again bool `json:"again,omitempty"`
+	Fix   bool `json:"fix,omitempty"`
 }
 
 // evalSize is about the bytes of an eval in a task.

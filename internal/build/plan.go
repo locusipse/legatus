@@ -47,7 +47,8 @@ var (
 	}()
 )
 
-const mostChildren = 60
+// The rest of a run's child runs are for its reviews and the rounds of fixing.
+const mostChildren = 48
 
 type planRepository struct {
 	Name string `json:"name"`
@@ -87,6 +88,53 @@ type Planned struct {
 	// The review that follows; ReviewOnly is that nothing is built before it.
 	Review     *planReview `json:"review,omitempty"`
 	ReviewOnly bool        `json:"review_only,omitempty"`
+	// The commit a build's branch starts from where a repository has none yet:
+	// that of every repository a fix may be committed to.
+	Bases map[string]string `json:"bases,omitempty"`
+}
+
+// Recorded is what is kept of a review whose branches are as it read them.
+type Recorded struct {
+	Graph    string            `json:"graph"`
+	Tips     map[string]string `json:"tips"`
+	Findings []Finding         `json:"findings"`
+	// Whether an eval did not pass, or was not known to, on the final code.
+	EvalsOpen bool `json:"evals_open"`
+}
+
+// Fixable reports whether the review has a finding that is patched.
+func (r Recorded) Fixable() bool { return slices.ContainsFunc(r.Findings, fixable) }
+
+func (x *step) bases() map[string]string {
+	out := map[string]string{}
+	for _, r := range x.u.Repositories {
+		if r.Base != "" {
+			out[r.Name] = r.Base
+		}
+	}
+	return out
+}
+
+// roundSaid is what the question says of fixing, with the typical cost of one
+// round.
+func roundSaid(patch, review float64) string {
+	return fmt.Sprintf("What a review finds that blocks and breaks a line of a spec is patched, and the branch is reviewed again: "+
+		"at most %d rounds, inside the limit. A round is typically %.2f USD: a patch and its review.", fixRounds, patch+review)
+}
+
+// neverReady says why a review of this plan cannot end in ready, or "".
+func (x *step) neverReady(unmerged []Span, notAgain int) (string, error) {
+	why, err := (&reviewing{ctx: x.ctx, a: x.u, spans: unmerged}).standing()
+	if err != nil {
+		return "", err
+	}
+	if notAgain > 0 {
+		why = append(why, fmt.Sprintf("the evals of %s outside the node are not run", count(notAgain, "unit")))
+	}
+	if len(why) == 0 {
+		return "", nil
+	}
+	return " The review cannot end in ready: " + strings.Join(why, "; ") + ".", nil
 }
 
 func refusal(kind, why string) (any, error) { return Planned{Refused: kind, Why: why}, nil }
@@ -184,10 +232,12 @@ func (x *step) plan() (any, error) {
 	Order(todo)
 	waves := Waves(todo)
 	summary := x.summary(waves, again, 0, reasons, repositories, branch, done)
+	notAgain := 0
 	if len(summary) > maxPlanSummary && x.in.Node != "" {
 		// A part is shorter only when the rest is not run again.
 		part := slices.DeleteFunc(slices.Clone(again), func(u *Unit) bool { return !slices.Contains(x.u.Selected, u.Unit) })
-		summary = x.summary(waves, part, len(again)-len(part), reasons, repositories, branch, done)
+		notAgain = len(again) - len(part)
+		summary = x.summary(waves, part, notAgain, reasons, repositories, branch, done)
 		again = part
 	}
 	if len(summary) > maxPlanSummary {
@@ -213,13 +263,20 @@ func (x *step) plan() (any, error) {
 	}
 	most := min(reviewMostUSD, limit)
 	cost += fmt.Sprintf(" The review: typically %.2f USD, at most %.2f; %s", review, most, held)
+	patch := estimate / float64(len(todo))
+	cost += " " + roundSaid(patch, review)
+	never, err := x.neverReady(unmerged, notAgain)
+	if err != nil {
+		return nil, err
+	}
+	cost += never
 	if estimate > limit {
 		cost += " The estimate is over the limit, so the build would stop before its end: --max-cost sets the limit."
 	}
 	return Planned{
 		Summary: summary, Cost: cost + "\n\nApprove to start.", Graph: x.u.Graph, Branch: branch,
 		Repositories: repositories, Stages: x.stages(waves), Only: only,
-		Review: &planReview{Hold: hold, Most: most, Typical: review},
+		Review: &planReview{Hold: hold, Most: most, Typical: review}, Bases: x.bases(),
 	}, nil
 }
 
@@ -246,10 +303,16 @@ func (x *step) commands(units []*Unit) []string {
 	return out
 }
 
-// reviewOnly is the plan of a build with nothing to build, whose branch no
-// review has read: the last step of a build, on the branches as they are, then
-// the review. again are the units whose evals that step runs.
+// reviewOnly is the plan of a build with nothing to build: the last step of a
+// build, on the branches as they are, then the review, or what is left to do
+// after a recorded one: fixing what it found, or saying its verdict again with
+// the evals as they are now. again are the units whose evals that step runs.
 func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, branch string) (any, error) {
+	recorded := x.in.Recorded
+	if recorded != nil && (recorded.Graph != x.u.Graph || !maps.Equal(recorded.Tips, Tips(unmerged))) {
+		return refusal("graph-changed", "the design or a build's branch changed since its review was read: run lgs build again")
+	}
+	fix := recorded != nil && recorded.Fixable()
 	diff, specs, evals, err := x.sizes(unmerged, units)
 	if err != nil {
 		return nil, err
@@ -258,7 +321,14 @@ func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, bran
 	for _, u := range units {
 		names = append(names, u.Unit)
 	}
-	lines := []string{fmt.Sprintf("Review what is built of %s. %s", x.u.Project.Name, nothingToBuild(built)), ""}
+	first := "Review what is built of %s. %s"
+	switch {
+	case fix:
+		first = "Fix what the review of %s found. %s"
+	case recorded != nil:
+		first = "Check the evals of %s again. %s"
+	}
+	lines := []string{fmt.Sprintf(first, x.u.Project.Name, nothingToBuild(built)), ""}
 	var repositories []planRepository
 	for _, s := range unmerged {
 		for _, r := range x.u.Repositories {
@@ -268,8 +338,17 @@ func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, bran
 			}
 		}
 	}
-	lines = append(lines, "", fmt.Sprintf("On those branches: %s.", cut(strings.Join(names, ", "), maxListing)), "",
-		"First the evals are checked as at the end of a build, and their results recorded; this calls no model.")
+	lines = append(lines, "", fmt.Sprintf("On those branches: %s.", cut(strings.Join(names, ", "), maxListing)))
+	if fix {
+		lines = append(lines, "", "To be patched:")
+		for _, f := range recorded.Findings {
+			if fixable(f) {
+				lines = append(lines, fmt.Sprintf("  %s: %s", f.Units[0], tool.Quoted(f.Title)))
+			}
+		}
+		lines = append(lines, "A fix is committed to a new branch "+branch+", made only when there is one. Your checkout is not touched.")
+	}
+	lines = append(lines, "", "First the evals are checked as at the end of a build, and their results recorded; this calls no model.")
 	question := func(again []*Unit) string {
 		all := slices.Clone(lines)
 		if commands := x.commands(again); len(commands) > 0 {
@@ -277,11 +356,19 @@ func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, bran
 		} else {
 			all = append(all, "No eval names a command.")
 		}
-		return strings.Join(append(all, "", "Then a reviewer that wrote none of it reads the difference and the specs. It changes nothing and runs nothing."), "\n")
+		last := "Then a reviewer that wrote none of it reads the difference and the specs. It changes nothing and runs nothing."
+		switch {
+		case fix:
+			last = "The review that was recorded is not made again: its findings are patched, and then the branch is reviewed."
+		case recorded != nil:
+			last = "No reviewer and no model is called: the verdict follows from the recorded findings and the new results."
+		}
+		return strings.Join(append(all, "", last), "\n")
 	}
-	summary := question(again)
+	summary, notAgain := question(again), 0
 	if len(summary) > maxPlanSummary && x.in.Node != "" {
-		again = slices.DeleteFunc(slices.Clone(again), func(u *Unit) bool { return !slices.Contains(x.u.Selected, u.Unit) })
+		part := slices.DeleteFunc(slices.Clone(again), func(u *Unit) bool { return !slices.Contains(x.u.Selected, u.Unit) })
+		again, notAgain = part, len(again)-len(part)
 		summary = question(again)
 	}
 	if len(summary) > maxPlanSummary {
@@ -292,14 +379,26 @@ func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, bran
 		only = append(only, u.Unit)
 	}
 	typical, most := reviewEstimate(diff, specs, evals), min(reviewMostUSD, x.in.MaxUSD)
+	never, err := x.neverReady(unmerged, notAgain)
+	if err != nil {
+		return nil, err
+	}
+	n := max(1, len(units))
+	patch := patchEstimate(specs/n, maxListing, diff/n, true)
 	cost := fmt.Sprintf("The review: typically %.2f USD, at most %.2f. "+
-		"Typical is its difference, specs and evals read once, at 3 USD a million tokens read and 15 a million written.", typical, most)
-	if typical > x.in.MaxUSD {
+		"Typical is its difference, specs and evals read once, at 3 USD a million tokens read and 15 a million written. %s",
+		typical, most, roundSaid(patch, typical))
+	switch {
+	case fix:
+		cost = fmt.Sprintf("%s The models may cost at most %.2f USD in all.", roundSaid(patch, typical), x.in.MaxUSD)
+	case recorded != nil:
+		cost = "No model is called, and nothing is paid."
+	case typical > x.in.MaxUSD:
 		cost += " The typical cost is over the limit, so there would be no review: --max-cost sets the limit."
 	}
 	return Planned{
-		Summary: summary, Cost: cost + "\n\nApprove to start.", Graph: x.u.Graph, Branch: branch, Repositories: repositories, Only: only,
-		Review: &planReview{Most: most, Typical: typical}, ReviewOnly: true,
+		Summary: summary, Cost: cost + never + "\n\nApprove to start.", Graph: x.u.Graph, Branch: branch, Repositories: repositories, Only: only,
+		Review: &planReview{Most: most, Typical: typical, Again: recorded != nil, Fix: fix}, ReviewOnly: true, Bases: x.bases(),
 	}, nil
 }
 

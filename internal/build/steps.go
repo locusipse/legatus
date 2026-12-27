@@ -238,7 +238,14 @@ func (x *step) prepare(u *Unit, repo Repo) (any, error) {
 			return stepRefusal{"dirty", repo.Dir + " has changes that are not committed"}, nil
 		}
 	}
-	tip, err := repo.Branch(x.in.Branch, x.in.Base)
+	// A unit that is built is worked on where the build stands. Its branch is
+	// made with the commit, so that a patch that makes none leaves none.
+	var tip string
+	if x.in.Was == "" {
+		tip, err = repo.Branch(x.in.Branch, x.in.Base)
+	} else if tip, err = repo.Tip(x.in.Branch); err == nil && tip == "" {
+		tip = x.in.Base
+	}
 	if err != nil {
 		return stepRefusal{"branch", err.Error()}, nil
 	}
@@ -316,7 +323,16 @@ func (x *step) look(u *Unit, repo Repo) (any, error) {
 	if !x.in.Judge {
 		hidden = Hidden(x.all, u)
 	}
-	view, err := repo.View(w, u.Path, x.in.Open, hidden)
+	open := x.in.Open
+	if x.in.Patch {
+		own, err := x.own(u, repo, w)
+		if err != nil {
+			return nil, err
+		}
+		// What was asked for first: it is not crowded out by the rest.
+		open = slices.Concat(open, own)
+	}
+	view, err := repo.View(w, u.Path, open, hidden)
 	if err != nil {
 		return stepRefusal{"work", err.Error()}, nil
 	}
@@ -328,6 +344,7 @@ func (x *step) look(u *Unit, repo Repo) (any, error) {
 		Spec     string       `json:"spec"`
 		Evals    []judgedEval `json:"evals,omitempty"`
 		Failures string       `json:"failures,omitempty"`
+		Findings []Finding    `json:"findings,omitempty"`
 		View
 	}{Task: "build", Unit: u.Unit, Path: u.Path, Language: u.Language, Spec: spec, View: view}
 	if x.in.Judge {
@@ -337,8 +354,13 @@ func (x *step) look(u *Unit, repo Repo) (any, error) {
 				task.Evals = append(task.Evals, judgedEval{e.ID, e.Kind, e.Text, e.Given, e.When, e.Then})
 			}
 		}
-	} else if task.Failures = x.in.Failures; len(task.Failures) > maxFailures {
-		task.Failures = strings.ToValidUTF8(task.Failures[:maxFailures], "")
+	} else {
+		if task.Failures = x.in.Failures; len(task.Failures) > maxFailures {
+			task.Failures = strings.ToValidUTF8(task.Failures[:maxFailures], "")
+		}
+		if x.in.Patch {
+			task.Task, task.Findings = "patch", x.in.Findings
+		}
 	}
 	b, err := json.Marshal(task)
 	if err != nil {
@@ -567,7 +589,17 @@ func (x *step) commitOnce(u *Unit, repo Repo, in outcomes, rechecked bool) (stri
 		return "", nil, err
 	}
 	defer unlock()
-	tip, err := repo.Branch(x.in.Branch, x.in.Base)
+	var tip string
+	fresh := false
+	if x.in.Was == "" {
+		tip, err = repo.Branch(x.in.Branch, x.in.Base)
+	} else if tip, err = repo.Tip(x.in.Branch); err == nil {
+		if fresh = tip == ""; fresh {
+			tip = x.in.Base
+		} else {
+			tip, err = repo.Branch(x.in.Branch, x.in.Base)
+		}
+	}
 	if err != nil {
 		return "", stepRefusal{"branch", err.Error()}, nil
 	}
@@ -579,7 +611,8 @@ func (x *step) commitOnce(u *Unit, repo Repo, in outcomes, rechecked bool) (stri
 		return map[string]any{"unit": u.Unit, "repository": u.Repository, "branch": x.in.Branch,
 			"commit": commit, "already": already, "results": results}
 	}
-	if r := records[u.ID]; r.holds() {
+	// A patch is there when the unit has a commit after the one it patched.
+	if r := records[u.ID]; r.holds() && r.Commit != x.in.Was {
 		return "", done(r.Commit, true, r.Results), nil
 	}
 	for _, name := range u.Waits {
@@ -642,7 +675,11 @@ func (x *step) commitOnce(u *Unit, repo Repo, in outcomes, rechecked bool) (stri
 			results[i] = Result{ID: r.ID, Status: StatusSkip, Detail: "the code it was judged on changed before it was committed"}
 		}
 	}
-	commit, err := repo.CommitTree(tree, tip, Message(u, results, tree, in.Given))
+	var titles []string
+	for _, f := range x.in.Findings {
+		titles = append(titles, f.Title)
+	}
+	commit, err := repo.CommitTree(tree, tip, Message(u, results, tree, in.Given, titles))
 	if err != nil {
 		return "", nil, err
 	}
@@ -667,7 +704,11 @@ func (x *step) commitOnce(u *Unit, repo Repo, in outcomes, rechecked bool) (stri
 	if err := os.Remove(filepath.Join(folder, recordedMark)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", nil, err
 	}
-	if err := repo.Move(x.in.Branch, commit, tip); err != nil {
+	old := tip
+	if fresh {
+		old = "" // only when there is still no such branch
+	}
+	if err := repo.Move(x.in.Branch, commit, old); err != nil {
 		return "", nil, err
 	}
 	return "", done(commit, false, results), nil

@@ -1,0 +1,15 @@
+{
+  "name": "patch-writes",
+  "expect": {
+    "write": [
+      "search.txt"
+    ]
+  },
+  "input": {
+    "turn": {
+      "role": "patch",
+      "task": "{\"task\":\"patch\",\"unit\":\"search\",\"path\":\"\",\"language\":\"\",\"spec\":\"# search\\n\\n## Intent\\n\\nIt is search.\\n\\n## Invariants\\n\\n- Search never writes.\\n\\n## Exposes\\n\\n### `find`\\n\\nFinds a book by its title.\\n\",\"findings\":[{\"title\":\"Search writes\",\"detail\":\"find saves what it was asked for.\",\"quote\":\"Search never writes.\",\"plan\":\"Take the save out of search.txt.\",\"evidence\":[{\"file\":\"search.txt\",\"what\":\"its save\"}]}],\"files\":[\"README.md\",\"search.txt\"],\"files_left_out\":0,\"changed\":[],\"opened\":[{\"path\":\"search.txt\",\"content\":\"find, then save\\n\"}]}",
+      "budget_usd": 1
+    }
+  }
+}
