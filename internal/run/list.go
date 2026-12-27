@@ -123,24 +123,33 @@ func (c *Client) recorded() map[string]string {
 // unserved reads the runs with the centurion command, which names no
 // workflow: only those the Legatus home recorded are named.
 func (c *Client) unserved(ctx context.Context, d *daemon) (Listing, error) {
-	centurion, err := c.find("centurion")
+	all, err := c.unservedRuns(ctx, d)
 	if err != nil {
 		return Listing{}, err
-	}
-	out, err := c.command(ctx, centurion, "--database", d.database, "--daemon", "never", "--json", "run", "list")
-	if err != nil {
-		return Listing{}, fail(ExitFailed, "centurion run list failed: %v", err)
-	}
-	var all []engineRun
-	// No run is [], so null is no list.
-	if json.Unmarshal(out, &all) != nil || all == nil {
-		return Listing{}, fail(ExitOld, "this Centurion answers in a way lgs does not know; run 'lgs update'")
 	}
 	recorded := c.recorded()
 	return list(all, func(r engineRun) (string, bool) {
 		name, ok := recorded[r.ID]
 		return name, ok
 	}), nil
+}
+
+// unservedRuns has the centurion command read the runs, with flags of its list.
+func (c *Client) unservedRuns(ctx context.Context, d *daemon, flags ...string) ([]engineRun, error) {
+	centurion, err := c.find("centurion")
+	if err != nil {
+		return nil, err
+	}
+	out, err := c.command(ctx, centurion, append([]string{"--database", d.database, "--daemon", "never", "--json", "run", "list"}, flags...)...)
+	if err != nil {
+		return nil, fail(ExitFailed, "centurion run list failed: %v", err)
+	}
+	var all []engineRun
+	// No run is [], so null is no list.
+	if json.Unmarshal(out, &all) != nil || all == nil {
+		return nil, fail(ExitOld, "this Centurion answers in a way lgs does not know; run 'lgs update'")
+	}
+	return all, nil
 }
 
 // list makes the listing of the runs: one line for a run and all it started.
@@ -180,6 +189,37 @@ func list(all []engineRun, name func(engineRun) (string, bool)) Listing {
 		return b.Created.Compare(a.Created)
 	})
 	return l
+}
+
+// Latest gives the result of each completed run of a workflow, the newest
+// first, until found says that it was the one. It starts no daemon: with none
+// running, the runs this home recorded are read.
+func (c *Client) Latest(ctx context.Context, workflow string, found func(result json.RawMessage) bool) error {
+	d, err := c.daemon()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(d.database); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if dc, err := dial(ctx, d.socket(), d.client); err == nil {
+		dc.Close()
+		return c.Completed(ctx, workflow, found)
+	} else if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	all, err := c.unservedRuns(ctx, d, "--all")
+	if err != nil {
+		return err
+	}
+	slices.SortStableFunc(all, func(a, b engineRun) int { return b.Created.Compare(a.Created) })
+	recorded := c.recorded()
+	for _, r := range all {
+		if r.Status == "completed" && recorded[r.ID] == workflow && found(r.Result) {
+			return nil
+		}
+	}
+	return nil
 }
 
 // completedPage is how many ended runs are asked for at once: each comes with
