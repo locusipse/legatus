@@ -424,11 +424,30 @@ is something left to do:
 - With a patch that was [not followed up](#fixing), the run checks what requires
   the unit.
 
-The verdict of a recorded review is of the commits it read. When a branch has
-others by the time it is used, as after a commit made while the question waited,
-the branch is not ready, and the next `lgs build` reviews it. The reviews of an
-older version of the review bundle count; those of a version retired by hand
-with `centurion bundle retire` do not.
+The verdict of a recorded review is of the commits it read, and nothing is
+patched from it for others. When a branch has others by the time it is used, as
+after a commit made while the question waited, the branch is not ready, and the
+next `lgs build` reviews it. The reviews of an older version of the review
+bundle count; those of a version retired by hand with `centurion bundle retire`
+do not.
+
+### What a branch owes
+
+A branch owes the blocking findings that no completed review has found gone,
+and the patches whose dependents are not all checked. It owes them until they
+leave, in this run or a later one, and it is **ready** only when it owes
+nothing and the rules [above](#the-review) hold. `lgs` tells what is owed from
+the latest completed review of commits in the branch's history, the commits
+since, and the recorded runs. A finding leaves when:
+
+- a patch of it is on the branch and the next completed review does not have it;
+- the design of a unit it names has changed;
+- a person has committed since, and the next reviewer, who is given the finding
+  by name, says that it is gone. A rewritten history counts as such a commit.
+
+A patch leaves when the units that require the patched one, also through
+others, were checked and pass or were built again, or when the unit's design
+changed. Every other review keeps what is owed, whatever it says.
 
 A branch that what you have checked out already holds, because it is checked out
 or merged, is not reviewed. `lgs build` then says the recorded review of that
@@ -452,11 +471,8 @@ quotes a line that is in that unit's spec. Every other finding is listed only.
   is, and the finding is reported as not fixed.
 - A blocking finding that was not patched, because it is about the design or
   between units, the builder declined it, the patch failed or there was no money
-  or round left for it, stays in the result and stays blocking, whatever the next
-  review of the same run says. That reviewer is told of it. A finding that was
-  declined or failed is not tried again in the same run. A finding that was
-  patched is judged by the next review alone. The review's record keeps what
-  stays until the branch has new commits, which are reviewed anew.
+  or round left for it, [stays owed](#what-a-branch-owes). A finding that was
+  declined or failed is not tried again in the same run.
 - A patch is one more commit of the unit, with a line for every eval and one
   `Forma-Finding` line for each finding. Whether the finding is gone, the next
   review says.
@@ -481,11 +497,11 @@ quotes a line that is in that unit's spec. Every other finding is listed only.
 - A build stopped, or its daemon killed, in a patch or a review loses no commit,
   and `lgs build` goes on.
 - A patch is **followed up** when the units that require it were checked. A
-  patch commit of such a unit that no completed build says it followed up, as
-  after a stop, a killed daemon, the cost limit or a judge that gave no verdict
-  twice, is followed up first by the next `lgs build`: the judge says again
-  whether what the unit gives changed, and if so the evals of all units that
-  require it, also through others, run again. Until then the branch is not
+  patch of such a unit that no completed build says it followed up, as after a
+  stop, a killed daemon, the cost limit or a judge that gave no verdict twice,
+  is followed up first by the next `lgs build`: the judge says whether what the
+  unit gives changed, unless a recorded run already found that it did, and if so
+  the evals of all units that require it run again. Until then the branch is not
   ready. It is told from the commits' `Forma-Finding` lines and the recorded
   runs; a build retired from Centurion's records is asked about again.
 - A patch is not started on a branch that you have checked out.

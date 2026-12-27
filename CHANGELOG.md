@@ -6,7 +6,9 @@
   unit's spec, and reviews again, at most two rounds in a run, inside the cost
   limit. The units that require a patched one have their evals run again when
   the patch changed what it gives. A patch is a commit of the unit with a
-  `Forma-Finding` line. A blocking finding that was not patched stays blocking.
+  `Forma-Finding` line. What a review found and no later one found gone, and a
+  patch whose dependents are not checked, stay owed across runs, and the branch
+  is not ready.
   With nothing to build, `lgs build` goes on from a recorded review, checks the
   evals again without a reviewer, or checks what requires a unit whose patch was
   not followed up. A review of an earlier design is not one of this design: a
