@@ -28,6 +28,8 @@ type world struct {
 	t    *testing.T
 	root string
 	lgs  string
+	// The environment of its commands; nil is the test's own.
+	env []string
 	// The project folders and the repository of app.
 	shop, app, repo string
 	shopID          string
@@ -35,10 +37,20 @@ type world struct {
 	nodes map[string]string
 }
 
+// cmd is a command in dir with the environment of this world.
+func (w *world) cmd(dir, name string, args ...string) *exec.Cmd {
+	cmd := exec.Command(name, args...)
+	cmd.Dir, cmd.Env = dir, w.env
+	return cmd
+}
+
+// setenv sets a variable for the commands of this world. Of one that is given
+// twice the last counts.
+func (w *world) setenv(name, value string) { w.env = append(slices.Clip(w.env), name+"="+value) }
+
 func (w *world) run(dir, name string, args ...string) string {
 	w.t.Helper()
-	cmd := exec.Command(name, args...)
-	cmd.Dir = dir
+	cmd := w.cmd(dir, name, args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		w.t.Fatalf("%s %v: %v\n%s", name, args, err, out)
@@ -149,9 +161,14 @@ func (w *world) links() []string {
 	return all
 }
 
+// worlds are the installs in use.
+var worlds = make(chan struct{}, 4)
+
 // newInstall is an install of the real programs, in a home of its own, with
 // lgs built with the flags of go build given. While root/hook-forma or root/hook-centurion is there, that
 // program runs it first.
+//
+// The test then runs beside others: it sets no variable of its own process.
 func newInstall(t *testing.T, replies fakehost.Replies, flags ...string) *world {
 	t.Helper()
 	programs := map[string]string{}
@@ -160,6 +177,11 @@ func newInstall(t *testing.T, replies fakehost.Replies, flags ...string) *world 
 			t.Skip("set LGS_E2E_CENTURION, LGS_E2E_CENTURIOND, LGS_E2E_FORMA and LGS_E2E_PLANAR to built programs")
 		}
 	}
+	// Each world has its own home, daemon and folders, so these tests run side
+	// by side, and no more of them than the machine keeps up with.
+	t.Parallel()
+	worlds <- struct{}{}
+	t.Cleanup(func() { <-worlds })
 	// A socket path is short.
 	root, err := os.MkdirTemp("/tmp", "lgl")
 	if err != nil {
@@ -216,16 +238,14 @@ func newInstall(t *testing.T, replies fakehost.Replies, flags ...string) *world 
 	}
 	release := fake.Write(t, t.TempDir(), "1", platform, comps, program)
 
-	for _, v := range []string{"LEGATUS_HOME", "LEGATUS_REPO", "FORMA_HOME", "PLANAR_HOME", "CENTURION_HOME", "CENTURION_DATABASE", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL"} {
-		t.Setenv(v, "")
-		os.Unsetenv(v)
+	w.env = slices.DeleteFunc(os.Environ(), func(set string) bool {
+		name, _, _ := strings.Cut(set, "=")
+		return slices.Contains([]string{"LEGATUS_HOME", "LEGATUS_REPO", "FORMA_HOME", "PLANAR_HOME", "CENTURION_HOME", "CENTURION_DATABASE", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL"}, name)
+	})
+	for name, value := range map[string]string{"HOME": root, "PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "TERM": "xterm-256color",
+		"NO_COLOR": "1", "CENTURION_CLAUDE": fakehost.Script(t, root, replies)} {
+		w.setenv(name, value)
 	}
-	t.Setenv("HOME", root)
-	t.Setenv("PATH", "/usr/bin:/bin")
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("TERM", "xterm-256color")
-	t.Setenv("NO_COLOR", "1")
-	t.Setenv("CENTURION_CLAUDE", fakehost.Script(t, root, replies))
 	if err := os.WriteFile(filepath.Join(root, ".gitconfig"), []byte("[user]\n\tname = t\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -308,9 +328,7 @@ func (w *world) write(name, text string) {
 
 // command is a run of lgs in app's repository.
 func (w *world) command(args ...string) *exec.Cmd {
-	cmd := exec.Command(w.lgs, args...)
-	cmd.Dir = w.repo
-	return cmd
+	return w.cmd(w.repo, w.lgs, args...)
 }
 
 func (w *world) start(args ...string) *faketerm.Terminal {

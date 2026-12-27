@@ -117,9 +117,7 @@ func (w *world) projects() map[string]project {
 
 // lgsIn is a run of lgs in dir.
 func (w *world) lgsIn(dir string, args ...string) *exec.Cmd {
-	cmd := exec.Command(w.lgs, args...)
-	cmd.Dir = dir
-	return cmd
+	return w.cmd(dir, w.lgs, args...)
 }
 
 // approve reads the question on the screen to its end and approves it.
@@ -221,7 +219,7 @@ func TestHereWithTheRealPrograms(t *testing.T) {
 	w.run(admin, "git", "commit", "-q", "--allow-empty", "-m", "start")
 	replies := fakehost.Replies{Onboard: map[string][]fakehost.Onboard{"shop-admin": {{Reply: []byte(
 		`{"projects":[{"name":"shop","existing":true,"repositories":["shop-admin"],"why":"released with the shop"}],"requires":[]}`)}}}}
-	t.Setenv("CENTURION_CLAUDE", fakehost.Script(t, w.root, replies))
+	w.setenv("CENTURION_CLAUDE", fakehost.Script(t, w.root, replies))
 	// The daemon that runs has the old host.
 	w.killDaemon()
 	term = faketerm.Start(t, w.lgsIn(folder, "."))
@@ -243,7 +241,7 @@ func TestHereWithoutATerminal(t *testing.T) {
 	// The first grouping is skipped: the four are proposed at once.
 	replies := groupings()
 	replies.Onboard["billing"] = replies.Onboard["billing"][1:]
-	t.Setenv("CENTURION_CLAUDE", fakehost.Script(t, w.root, replies))
+	w.setenv("CENTURION_CLAUDE", fakehost.Script(t, w.root, replies))
 
 	start := func() (*exec.Cmd, *syncBuffer) {
 		var out syncBuffer

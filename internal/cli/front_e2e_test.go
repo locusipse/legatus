@@ -5,7 +5,6 @@ package cli
 import (
 	"fmt"
 	"io/fs"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -48,7 +47,7 @@ func TestTheScreenWithTheRealPrograms(t *testing.T) {
 
 	// Without one, centurion reads the runs and no daemon is started.
 	// A run is unfinished, so lgs stop leaves the daemon: the test stops it.
-	stop := exec.Command(filepath.Join(w.root, ".legatus", "bin", "centurion"), "serve", "stop")
+	stop := w.cmd(w.root, filepath.Join(w.root, ".legatus", "bin", "centurion"), "serve", "stop")
 	if out, err := stop.CombinedOutput(); err != nil {
 		t.Fatal(err, string(out))
 	}
@@ -72,7 +71,7 @@ func TestTheScreenWithTheRealPrograms(t *testing.T) {
 	}
 
 	// Looking through every section, with no daemon, writes nothing.
-	if out, err := exec.Command(filepath.Join(w.root, ".legatus", "bin", "centurion"), "serve", "stop").CombinedOutput(); err != nil {
+	if out, err := w.cmd(w.root, filepath.Join(w.root, ".legatus", "bin", "centurion"), "serve", "stop").CombinedOutput(); err != nil {
 		t.Fatal(err, string(out))
 	}
 	before := files(t, w.root)

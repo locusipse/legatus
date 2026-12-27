@@ -73,7 +73,7 @@ func TestBuildWithTheRealPrograms(t *testing.T) {
 	if err := os.Mkdir(tmp, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("TMPDIR", tmp)
+	w.setenv("TMPDIR", tmp)
 
 	term := faketerm.Start(t, w.lgsIn(repo, "build"))
 	term.Wait("Approve to start")
