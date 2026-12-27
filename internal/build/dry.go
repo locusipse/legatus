@@ -66,6 +66,12 @@ func (t Tools) rehearse(ctx context.Context, in stepInput) Rehearsed {
 	if err := json.Unmarshal([]byte(in.Plan), &j.Plan); err != nil {
 		return fail(err)
 	}
+	// The rehearsal is of the way through the run: the person's limit leaves
+	// out neither units nor the review.
+	j.MaxUSD = MostUSD
+	if j.Plan.Review != nil {
+		j.Plan.Review.Typical = 0
+	}
 	if j.Dir, err = os.MkdirTemp("", "lgs-rehearsal-"); err != nil {
 		return fail(err)
 	}
@@ -134,8 +140,11 @@ func RehearsalWorker(ctx context.Context, in io.Reader, out io.Writer) error {
 			units += len(batch)
 		}
 	}
-	tried := Rehearsed{OK: true, Said: fmt.Sprintf("Rehearsal: passed. The build ran against stand-ins for %d units in %d stages and reached its end. "+
+	tried := Rehearsed{OK: true, Said: fmt.Sprintf("Rehearsal: passed. The build ran against stand-ins for %d units in %d stages and their review. "+
 		"It shows that the build starts, reaches every stage and ends on this plan; not that a model will succeed, and no command of an eval ran.", units, waves)}
+	if units == 0 {
+		tried.Said = "Rehearsal: passed. The run ran against stand-ins and reached its end; no command of an eval ran."
+	}
 	if err := j.run(ctx, units); err != nil {
 		tried = Rehearsed{Why: tool.Line(err.Error(), 2*maxText)}
 	}
@@ -216,7 +225,7 @@ func (j job) run(ctx context.Context, units int) error {
 	if err := os.WriteFile(d.path("c", "config.toml"), []byte(config), 0o600); err != nil {
 		return err
 	}
-	if _, said, err := d.centurion(j.Centurion, "workflow", "install", Workflow, unitWorkflow); err != nil {
+	if _, said, err := d.centurion(j.Centurion, "workflow", "install", Workflow, unitWorkflow, ReviewWorkflow); err != nil {
 		return step(loading, said, err)
 	}
 
@@ -230,7 +239,11 @@ func (j job) run(ctx context.Context, units int) error {
 		Status string `json:"status"`
 		Result struct {
 			Result struct {
-				State  string                       `json:"state"`
+				State  string `json:"state"`
+				Review struct {
+					Reviewed bool   `json:"reviewed"`
+					Why      string `json:"why"`
+				} `json:"review"`
 				Built  []struct{ Unit string }      `json:"built"`
 				Failed []struct{ Unit, Why string } `json:"failed"`
 			} `json:"result"`
@@ -272,6 +285,8 @@ func (j job) run(ctx context.Context, units int) error {
 		return fmt.Errorf("the limit of %.2f USD is too small for these units: --max-cost sets it, up to %.0f", j.MaxUSD, MostUSD)
 	case res.State != "done" || len(res.Built) != units:
 		return fmt.Errorf("running the build: it reached %d of %d units (%s)", len(res.Built), units, res.State)
+	case !res.Review.Reviewed:
+		return fmt.Errorf("running the review: %s", res.Review.Why)
 	}
 	return nil
 }
@@ -293,7 +308,8 @@ func (j job) standIn(d rehearsal) error {
 	if err := script(d.path("claude"), j.Self, "stand-in", "claude"); err != nil {
 		return err
 	}
-	for _, name := range []string{"workflows.json", "build/bundle.json", "build/main.lua", "build-unit/bundle.json", "build-unit/main.lua"} {
+	for _, name := range []string{"workflows.json", "build/bundle.json", "build/main.lua", "build-unit/bundle.json", "build-unit/main.lua",
+		"review/bundle.json", "review/main.lua"} {
 		data, err := os.ReadFile(filepath.Join(j.Workflows, name))
 		if err != nil {
 			return err

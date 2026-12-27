@@ -1,17 +1,20 @@
 package cli
 
-// `lgs build` builds the units of a project's design that are not built. It is
-// one run, which plans, rehearses, asks the person once and builds; here it is
-// found, started or joined, and what an ended build left is tidied.
+// `lgs build` builds the units of a project's design that are not built, and has
+// the branch reviewed. It is one run, which plans, rehearses, asks the person
+// once, builds and reviews; here it is found, started or joined, and what an
+// ended build left is tidied.
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -154,8 +157,41 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		return fmt.Errorf("the design has changes that are not committed: commit or restore them in %s, then run lgs build again", p.Folder)
 	}
 	if done, all := answer.Current(); all {
-		a.say("there is nothing to build: %d units are built and current; nothing was changed", done)
-		return nil
+		unmerged, err := answer.Unmerged(ctx)
+		if err != nil {
+			return err
+		}
+		if len(unmerged) == 0 {
+			return a.checkedOut(ctx, c, p.ID, answer, done)
+		}
+		switch holds, err := answer.Holds(ctx, unmerged); {
+		case err != nil:
+			return err
+		case !holds:
+			a.say("there is nothing to build: %d units are built and current; nothing was changed. %s", done, build.NoUnit(unmerged))
+			return nil
+		}
+		// What a build's branch holds is reviewed once: a review that was done is
+		// said again, and one that is missing is all that the run does.
+		tips := build.Tips(unmerged)
+		reviewed, err := reviewOf(ctx, c, p.ID, func(read map[string]string) (bool, error) {
+			for repository, tip := range tips {
+				if read[repository] != tip {
+					return false, nil
+				}
+			}
+			return true, nil
+		})
+		if err != nil {
+			return err
+		}
+		if reviewed != nil {
+			a.say("there is nothing to build: %d units are built and current, and their branch was reviewed; nothing was changed and no model was called", done)
+			for _, line := range reviewed {
+				fmt.Fprintln(a.stdout, line)
+			}
+			return nil
+		}
 	}
 	// What the plan would refuse is refused before a run is started.
 	switch kind, why, _, err := answer.Ready(ctx, max); {
@@ -182,6 +218,56 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	err = c.Start(ctx, req)
 	a.tidy(ctx, c, t, req, p.ID)
 	return err
+}
+
+// checkedOut says what there is to say when what is checked out, or was merged,
+// holds all that was built: no review reads anything of it, so a recorded one
+// is said again, and else how to get one.
+func (a *app) checkedOut(ctx context.Context, c *run.Client, project string, answer build.Answer, done int) error {
+	built := fmt.Sprintf("there is nothing to build: %d units are built and current", done)
+	// With no branch of a build there is nothing that says a review was missed.
+	if !slices.ContainsFunc(answer.Repositories, func(r build.Repository) bool { return r.Last > 0 }) {
+		a.say("%s; nothing was changed", built)
+		return nil
+	}
+	reviewed, err := reviewOf(ctx, c, project, func(read map[string]string) (bool, error) { return answer.Covers(ctx, read) })
+	if err != nil {
+		return err
+	}
+	if reviewed == nil {
+		a.say("%s; nothing was changed. No review of what is checked out is recorded: lgs build reviews what a build's branch holds "+
+			"and the checkout does not. To have it reviewed, check out the commit its branch started from, then run lgs build again", built)
+		return nil
+	}
+	a.say("%s; nothing was changed and no model was called. The review of the build that is in your checkout said:", built)
+	for _, line := range reviewed {
+		fmt.Fprintln(a.stdout, line)
+	}
+	return nil
+}
+
+// reviewOf is what the latest completed review of the project said whose tips
+// match, or nil when there is none.
+func reviewOf(ctx context.Context, c *run.Client, project string, match func(tips map[string]string) (bool, error)) (lines []string, err error) {
+	var failed error
+	err = c.Completed(ctx, build.ReviewWorkflow, func(result json.RawMessage) bool {
+		var r struct {
+			Project  string            `json:"project"`
+			Reviewed bool              `json:"reviewed"`
+			Tips     map[string]string `json:"tips"`
+			Lines    []string          `json:"lines"`
+		}
+		if json.Unmarshal(result, &r) != nil || r.Project != project || !r.Reviewed {
+			return false
+		}
+		ok, err := match(r.Tips)
+		if ok {
+			lines = append([]string{}, r.Lines...)
+		}
+		failed = err
+		return ok || err != nil
+	})
+	return lines, errors.Join(err, failed)
 }
 
 // tidy records what the commits of an ended build hold and removes its

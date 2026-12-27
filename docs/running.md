@@ -284,17 +284,20 @@ With one argument, it is a project when Forma knows a project by it, and else a
 node of the project of the current directory. To name a node that has a
 project's name, give both.
 
-Only units that are stale or were never built are built. `forma green` must
+Only units that are stale or were never built are built, and the branch is then
+[reviewed](#the-review). `forma green` must
 accept the node, or all of the design with no node: when it does not, `lgs`
 says what is open and starts nothing. An open question is decided in Forma's
 queue, which `forma` on the project shows; a missing or stale spec is written
-with `forma spec`. With nothing to build it says so and starts no run.
+with `forma spec`. With nothing to build it says so and starts no run, unless
+the build's branch has no review yet: then the run checks the evals and does the
+review.
 
 Asking again while a build of the project is under way joins it: it keeps the
 node and the options it was started with, and says so when others are given. To
 start over, `lgs build --stop` first. Leaving the screen does not stop it, and
 `lgs follow <run>` shows a run again, also one that has ended. The progress
-names the unit that each model at work is building or judging.
+names the unit that each model at work is building or judging, or the review.
 
 No run is started for a design or a repository with changes that are not
 committed, a repository git cannot commit in, a unit that cannot be built
@@ -308,9 +311,10 @@ require them, and no other.
    temporary home and database, with no model and no eval's command. A
    rehearsal that fails stops the run.
 2. One gate shows the units in order, the repositories and the new branch, the
-   commands the evals run, the rehearsal's result and the most the models may
-   cost. Until you approve, nothing is written in a repository and no model is
-   called.
+   commands the evals run, the rehearsal's result, what the models are likely to
+   cost, the typical and the most one review can cost, and the most they may
+   cost in all. Until you approve, nothing is written in a repository and no
+   model is called.
 3. Units that do not require each other are built at the same time, four at
    most. Each has a detached worktree under `work/builds/` of the Legatus home.
 4. The builder is a model with no tool. It is given the unit's spec, the names
@@ -327,12 +331,86 @@ require them, and no other.
    since the commands ran, they run again first.
 7. The commands of the units built before run again on the branch, the results
    are loaded into Forma (`forma results`), and the worktrees are removed.
+8. When every unit of the run is built, the branch is [reviewed](#the-review).
 
 The branch is `forma/build-<n>`, from your `HEAD`, or from an earlier build
 branch that holds it. Your checkout and your branches are not touched, and
 nothing is merged, pushed or deleted. Merge a build branch; do not squash it: the
 commits are the record of what was built
 ([format](contracts.md#what-a-build-reads-and-writes)).
+
+### The review
+
+A reviewer is a model of its own, which wrote none of the code and is told only
+its task. It is given the difference of the build's branches from where they
+left what you have checked out, with all units on them, not only this run's;
+those units' specs; and what their evals gave. It has no tool: it names files,
+or a unit's spec, to open, and `lgs` reads them with git from the reviewed
+commit, never from the disk. A path that is absolute, has `..`, goes through a
+link or is not in that commit is refused, and the reviewer is told. No step of
+the review writes a repository, runs a command of the project or makes a commit.
+
+It answers findings: the units each names, whether it blocks, what shows it, and
+for code that breaks a spec, the line it breaks. `lgs`, not the reviewer, says
+what a finding is:
+
+| A finding that | counts as |
+|---|---|
+| names one unit and quotes words that are in that unit's spec | the code breaks its spec |
+| names one unit, with no quote or one that does not count, or names a unit the review does not hold | about the design |
+| names more than one unit | between units; which of the two is not decided |
+
+A quote counts when it has 12 letters and digits or more and is whole words of
+one line or paragraph of the spec, a list item or a table row by itself. White
+space may differ, and one pair of quotation marks or backticks around it is
+dropped. A heading or the ruling of a table is no quote.
+
+The result lists the blocking findings first, then the others. The branch is
+**ready** to merge only when the review completed, no finding is blocking, no
+eval of a built unit fails, every eval that is a command has a recorded pass of
+this design on the reviewed code, and nothing was left unseen: all that was left
+out of the task was opened in whole by the reviewer. Else the result says why. A
+judged eval with no pass of the code as it is, as after a later change to what
+it judged, and an eval that cannot be run are named in the result: no command
+runs them. Findings are only reported: nothing is changed for them.
+
+A repository whose checkout is on a build branch, or detached at the tip of one,
+holds that build already, which is not read, also when a newer build on top of
+it is: the result names the repository and the branch is not ready. A branch
+that only holds units the design no longer has is not reviewed, and `lgs build`
+says so.
+
+A review takes at most 4 turns, is given at most 100 KB each of the difference,
+the specs and the evals, failed evals first, may open at most 100 KB over all
+its turns, and costs at most 2 USD. What `lgs` gives a turn is also kept under
+1 MB as it is written, by leaving more out. What did not fit is named to the
+reviewer, which may open the files and specs, and the result says what it was
+not shown; an eval left out cannot be opened. Findings that come with a last
+request for files are kept, and what was asked for counts as not shown. The
+reviewer and the result are told of units whose code is on the branch and that
+the design no longer has.
+
+With nothing to build, the run first does what ends a build, so that the results
+are of the code and the design as they are: it runs the commands of the evals,
+which the question lists, and records the results. This calls no model.
+
+There is no review when a unit failed, was blocked or was not paid for, when the
+results of the evals could not be recorded, which the result says with the
+reason, or when what is left of the limit is less than the review typically
+costs. The next `lgs build` tries again. A review
+that does not complete, because a turn was lost twice, its answer was not valid,
+or it ran out of turns or money, leaves the branch **built, not reviewed**, and
+the next `lgs build` does only the review, after its own question. A branch
+counts as reviewed when Centurion holds a completed review run that read the
+same commit of each repository; `lgs build` then says its findings again and
+calls no model. Nothing about it is written in a commit, in Forma or in a file.
+The reviews of an older version of the review bundle count; those of a version
+retired by hand with `centurion bundle retire` do not.
+
+A branch that what you have checked out already holds, because it is checked out
+or merged, is not reviewed. `lgs build` then says the recorded review of that
+build, or that none is recorded and how to get one: check out the commit its
+branch started from, then run `lgs build`.
 
 ### What runs on your machine
 
@@ -350,12 +428,18 @@ as when the daemon is killed, is not ended.
 
 - A model turn costs at most 1 USD and takes at most ten minutes. A turn that
   reports no cost counts as its whole limit. The estimate at the gate is one
-  turn of the builder and, where evals need one, one of the judge for each
-  unit; the limit is what is enforced. A build that stops at it keeps what it
-  committed, names the units it left, and `lgs build` again goes on with its own
-  limit.
-- A turn is given at most 40 KB of spec and 60 KB of files. A file over 40 KB
-  is not given and not written over.
+  turn of the builder and, where evals need one, one of the judge for each unit,
+  and the review's difference, specs and evals read once; a review alone is
+  estimated as that. The limit is what is enforced. A build that stops at it
+  keeps what it committed, names the units it left, and `lgs build` again goes
+  on with its own limit.
+- A turn of the builder or the judge is given at most 40 KB of spec and 60 KB
+  of files; the reviewer's limits are under [The review](#the-review). A file
+  over 40 KB is not given to any of them, and not written over.
+- 1 USD of the limit is always held back from the units for the review: a turn
+  at its whole limit. A low limit builds fewer units in a run: the gate says so,
+  and the next `lgs build` builds the rest and then reviews. A limit under 1.05
+  USD builds nothing, and `lgs build` says so without asking.
 - The gate holds 16 KB. When it cannot show every command and unit, nothing is
   asked: name a smaller node. With a node, when only the commands of units
   outside it do not fit, those are not run again and are recorded as skipped.
@@ -417,11 +501,12 @@ already made is recorded in `work/applied/` and reported as made.
 
 ## What the model can do
 
-Its turns have no tool. What the projects say is given to it as data, its
-answer is checked by code and by Forma, and only your approval changes
-anything. A summary shows text of a project on one line, and each name in
-quotes, so it cannot pose as part of the question. An item whose old name is
-not one plain line is shown with its ID.
+Its turns have no tool. What the projects say is given to it as data, its answer
+is checked by code and by Forma, and only your approval changes anything. A
+build's reviewer can have files of the reviewed commit read to it ([the
+review](#the-review)); it can change nothing. A summary shows text of a project
+on one line, and each name in quotes, so it cannot pose as part of the question.
+An item whose old name is not one plain line is shown with its ID.
 
 ## Exit
 

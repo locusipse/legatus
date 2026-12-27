@@ -119,13 +119,15 @@ func (a *app) tree() etcli.Cmd {
 				Run:         etcli.Handle(a.catchUp),
 			},
 			{
-				Name: "build", Desc: "Build the units of a project's design that are not built",
+				Name: "build", Desc: "Build the units of a project's design that are not built, and review them",
 				LongDesc: "lgs build builds the units of the project, or of a node of its design and what it\n" +
 					"requires, that were never built or are stale. The node, or with none the whole\n" +
 					"project, must be green. It plans, rehearses against stand-ins, estimates the cost and\n" +
 					"asks once; before you approve, no repository is written to and no model is called.\n" +
 					"Each unit is built on a new branch, forma/build-<n>; nothing is merged or pushed.\n" +
-					"Eval commands run on this machine as you, with no sandbox.\n\n" +
+					"Eval commands run on this machine as you, with no sandbox.\n" +
+					"When every unit is built, a reviewer that wrote none of it reads the branch as a whole\n" +
+					"and reports findings; with nothing to build and no review, the run checks the evals and reviews.\n\n" +
 					"One argument alone is a project when forma knows a project by it, and else a node of\n" +
 					"the current directory's project. Run it again to come back to a build under way.",
 				Flags: []etcli.Flag{
@@ -183,7 +185,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version s
 			err = a.onboardStep(ctx, args[1])
 		case args[1] == build.Worker:
 			err = build.RehearsalWorker(ctx, os.Stdin, a.stdout)
-		case strings.HasPrefix(args[1], "build-"):
+		case strings.HasPrefix(args[1], "build-"), strings.HasPrefix(args[1], "review-"):
 			err = a.buildStep(ctx, args[1])
 		default:
 			err = a.step(ctx, args[1], os.Stdin)

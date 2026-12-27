@@ -300,12 +300,11 @@ func (a Answer) Ready(ctx context.Context, maxUSD float64) (kind, why string, in
 		}
 		in = append(in, r)
 	}
-	switch need := float64(todo) * LeastUSD; {
-	case need > MostUSD:
-		return "limit", fmt.Sprintf("%d units are more than one build can pay for: name a smaller node, as in 'lgs build <node>'", todo), nil, nil
-	case need > maxUSD+1e-9:
-		return "limit", fmt.Sprintf("the limit of %.2f USD is too small for %s: each needs %.2f at the least; --max-cost sets the limit, up to %.0f",
-			maxUSD, count(todo, "unit"), LeastUSD, MostUSD), nil, nil
+	// A limit need not pay for every unit: it builds what it can. With
+	// nothing to build, the review has all of it.
+	if least := reviewHoldUSD + LeastUSD; todo > 0 && maxUSD < least-1e-9 {
+		return "limit", fmt.Sprintf("the limit of %.2f USD builds nothing: %.2f USD of it is held back for the review, and a turn needs %.2f. "+
+			"The least --max-cost that works is %.2f; --max-cost sets the limit, up to %.0f", maxUSD, reviewHoldUSD, LeastUSD, least, MostUSD), nil, nil
 	}
 	return "", "", in, nil
 }

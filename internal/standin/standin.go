@@ -81,6 +81,8 @@ func Builder(args []string, in io.Reader, out io.Writer) error {
 		return Result(out, map[string]any{"read": none, "write": none, "delete": none}, 0)
 	case "judge":
 		return Result(out, map[string]any{"read": none, "verdicts": none}, 0)
+	case "review":
+		return Result(out, map[string]any{"read": none, "findings": none}, 0)
 	}
 	return fmt.Errorf("a build has no task %q", x.Task)
 }
@@ -135,6 +137,13 @@ func Step(plan string, args []string, in io.Reader, out io.Writer) error {
 		answer = map[string]any{"commit": commit, "already": false}
 	case "build-record":
 		answer = map[string]any{"pass": 0, "fail": 0, "skip": 0, "built": none, "broken": none}
+	case "review-scope":
+		answer = map[string]any{"scope": []any{map[string]any{"repository": "rehearsal", "from": commit, "tip": commit}},
+			"tips": map[string]any{"rehearsal": commit}, "turns": 1}
+	case "review-look":
+		answer = map[string]any{"task": `{"task":"review"}`}
+	case "review-settle":
+		answer = map[string]any{"findings": none, "not_shown": none, "lines": none, "ready": true, "why": ""}
 	case "build-prepare", "build-clean":
 		answer = map[string]any{}
 	default:

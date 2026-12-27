@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- When every unit is built, `lgs build` has a reviewer that wrote none of it
+  read the branch and report findings. With nothing to build and no review, it
+  checks the evals and does the review. The result says the branch is ready to
+  merge only when no finding is blocking, every eval that is a command passes on
+  the reviewed code, no eval fails and the reviewer saw all of it.
+- A cost limit always keeps 1 USD for the review. A low limit builds fewer units
+  in a run, and the next `lgs build` builds the rest; a limit under 1.05 USD
+  builds nothing.
 - The progress of `lgs build` names the unit each model works on.
 - `lgs .` after a killed step waits for what that step left running before it
   reads, so that an approval is not taken for a plan that is stale.

@@ -109,6 +109,8 @@ func (x *step) recorded(failures []Outcome, ran map[string]rerun) (map[string]an
 		return nil, err
 	}
 	built, broken, commits := []string{}, []string{}, map[string]string{}
+	// The commit of each repository whose code the results are of.
+	tips := map[string]string{}
 	for _, u := range x.all {
 		repo, refused := x.repo(u.Repository)
 		r := records[u.ID]
@@ -119,7 +121,7 @@ func (x *step) recorded(failures []Outcome, ran map[string]rerun) (map[string]an
 		if err != nil {
 			return nil, err
 		}
-		built, commits[u.Unit] = append(built, u.Unit), r.Commit
+		built, commits[u.Unit], tips[u.Repository] = append(built, u.Unit), r.Commit, tip
 		stale, err := x.changed(repo, u, records, r.Commit, tip)
 		if err != nil {
 			return nil, err
@@ -230,7 +232,7 @@ func (x *step) recorded(failures []Outcome, ran map[string]rerun) (map[string]an
 		}
 	}
 	return map[string]any{"loaded": len(results.Results), "pass": counts[StatusPass],
-		"fail": counts[StatusFail], "skip": counts[StatusSkip], "built": built, "commits": commits, "broken": broken}, nil
+		"fail": counts[StatusFail], "skip": counts[StatusSkip], "built": built, "commits": commits, "broken": broken, "tips": tips}, nil
 }
 
 // clean removes the worktrees of the build. The branch and its commits stay.
