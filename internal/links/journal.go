@@ -83,6 +83,7 @@ func (t Tools) transact(ctx context.Context, p Project, asked any, made done, ch
 	for _, x := range append(slices.Clone(made.Removed), made.Moved...) {
 		tx.j.Nodes = append(tx.j.Nodes, x.Node)
 	}
+	tx.j.Nodes = append(tx.j.Nodes, made.Nodes...)
 	before, err := files(ctx, p.Folder, "--cached", "--others")
 	if err != nil {
 		return err
@@ -189,7 +190,7 @@ func branch(ctx context.Context, p Project) string {
 // The messages of the commits a change makes, beside forma's of the proposal:
 // forma's for a link, and the two of this package.
 var ourMessage = regexp.MustCompile(`^(Link .+ to .+ of .+|Move a link record|Move [0-9]+ link records|` +
-	`Remove the broken link of .+ to .+|` + catchUpMessage + `)$`)
+	`Remove the broken link of .+ to .+|` + catchUpMessage + `|` + answersMessage + `)$`)
 
 // forma's commit of a proposal of this package, for a journal that does not
 // name it.
