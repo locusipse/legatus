@@ -46,7 +46,7 @@ If you have an install under `~/.centurion`, read
 | `lgs .` | In a repository, opens its project as `forma .` does. In a folder of repositories, makes projects of them: a model proposes, you approve ([running work](docs/running.md#projects-from-a-folder-of-repositories)) |
 | `lgs repair [project]` | Repairs links that point at nothing: a model proposes, you approve. `--all` looks at every project ([running work](docs/running.md#repairing-a-link)) |
 | `lgs catch-up [project]` | Brings a project's pinned links forward, with the fixes it needs, on one approval |
-| `lgs build [node] [project]` | Builds what of a project's design is not built: plans it, rehearses it, asks you once, commits one unit at a time to a new branch, then has a reviewer that wrote none of it read the branch, patches the units whose code breaks their spec and reviews again, at most twice. Runs the evals' commands as you, with no sandbox ([running work](docs/running.md#building-a-design)) |
+| `lgs build [node] [project]` | Builds what of a project's design is not built: plans it, rehearses it, asks you once, commits one unit at a time to a new branch, then has a reviewer that wrote none of it read the branch, patches the units whose code breaks their spec and reviews again, at most twice. What the design has to say is asked in Forma, and your answer is followed first by the next build. Runs the evals' commands as you, with no sandbox ([running work](docs/running.md#building-a-design)) |
 | `lgs follow <run>` | Shows work that was started and takes your answers; `--stop` stops it ([running work](docs/running.md)) |
 
 Exit codes: 0 done; 1 failed, a broken install,

@@ -11,7 +11,7 @@ install it says how to install, and exits 1.
 
 | Section (`Tab`) | Shows | Keys on a line |
 |---|---|---|
-| Projects | Forma's projects, with their folder and repositories; that of the current directory first, marked `here` | `o` opens it in Forma; `p` runs `lgs repair`, `u` runs `lgs catch-up`, `b` runs `lgs build`, each after a `y` |
+| Projects | Forma's projects, with their folder and repositories; that of the current directory first, marked `here`. One whose last build [left you decisions](#what-you-decide) says `<n> to decide`, or `can go on` once you decided all | `o` opens it in Forma; `p` runs `lgs repair`, `u` runs `lgs catch-up`, `b` runs `lgs build`, each after a `y` |
 | Work | The unfinished runs of Legatus's and Forma's workflows, those that wait for you first | `o` runs `lgs follow <run>` |
 | Services | What `lgs ps` lists, a running Planar Explorer with its address | |
 | Install | The release and component versions the install recorded. No network is asked | |
@@ -362,7 +362,18 @@ what a finding is:
 |---|---|
 | names one unit and quotes words that are in that unit's spec | the code breaks its spec |
 | names one unit, with no quote or one that does not count, or names a unit the review does not hold | about the design |
-| names more than one unit | between units; which of the two is not decided |
+| names more than one unit | between units; when it blocks, a second look says which of the two it is |
+
+A **second look** is a model that did not make the finding, with no tool. It is
+given the finding, the specs of its units and up to 60 KB of their files from
+the reviewed commit, and may ask once for others. It says that the code of one
+unit breaks a line of its spec, that no spec says which is right (a gap), or
+that the specs cannot both hold (a conflict). `lgs` checks the line: one that is
+not in that unit's spec makes it a gap, and so does an answer that is lost or
+cannot be used. Code is [patched](#fixing); a gap or a conflict is
+[asked](#what-you-decide). A blocking finding about the design of one unit is
+looked at too, only to word what you are asked. Four findings of a review are
+looked at; the others are asked in fixed words.
 
 A quote counts when it has 12 letters and digits or more and is whole words of
 one line or paragraph of the spec, a list item or a table row by itself. White
@@ -376,8 +387,8 @@ this design on the reviewed code, and nothing was left unseen: all that was left
 out of the task was opened in whole by the reviewer. Else the result says why. A
 judged eval with no pass of the code as it is, as after a later change to what
 it judged, and an eval that cannot be run are named in the result: no command
-runs them. Only a blocking finding about code is [patched](#fixing); the others
-are reported and nothing is changed for them.
+runs them. Only a blocking finding about code is [patched](#fixing); another
+blocking one is [yours to decide](#what-you-decide), and the rest are reported.
 
 A repository whose checkout is on a build branch, or detached at the tip of one,
 holds that build already, which is not read, also when a newer build on top of
@@ -387,7 +398,8 @@ says so.
 
 A review takes at most 4 turns, is given at most 100 KB each of the difference,
 the specs and the evals, failed evals first, may open at most 100 KB over all
-its turns, and costs at most 2 USD. What `lgs` gives a turn is also kept under
+its turns, and costs at most 3 USD, the second looks included. A second look
+costs at most 0.50 USD a turn. What `lgs` gives a turn is also kept under
 1 MB as it is written, by leaving more out. What did not fit is named to the
 reviewer, which may open the files and specs, and the result says what it was
 not shown; an eval left out cannot be opened. Findings that come with a last
@@ -421,6 +433,9 @@ is something left to do:
 - With an eval that did not pass or was not known to, the run asks once, since
   commands run, checks the evals again with no reviewer and no model, and says
   the verdict that follows from the recorded findings and the new results.
+- With a finding that is yours to decide and was not asked in Forma, or that you
+  turned down since, the run says the verdict again without it, or asks it. No
+  model is called.
 - With a patch that was [not followed up](#fixing), the run checks what requires
   the unit.
 
@@ -438,7 +453,7 @@ branch started from, then run `lgs build`.
 ### Fixing
 
 A finding is patched when it blocks and is about code: it names one unit and
-quotes a line that is in that unit's spec. Every other finding is listed only.
+quotes a line that is in that unit's spec, by the reviewer or a second look.
 
 - One patch takes all such findings of a unit, ten at most. Units are patched in
   the plan's order, those that do not require each other at the same time. A
@@ -450,8 +465,8 @@ quotes a line that is in that unit's spec. Every other finding is listed only.
 - The unit's evals and its judge check the patch as in a build, with three
   attempts. A patch that does not pass leaves the unit's earlier commit as it
   is, and the finding is reported as not fixed.
-- A blocking finding that was not patched, because it is about the design or
-  between units, the builder declined it, the patch failed or there was no money
+- A blocking finding that was not patched, because it is yours to decide,
+  the builder declined it, the patch failed or there was no money
   or round left for it, stays in the result and stays blocking, whatever the next
   review of the same run says. That reviewer is told of it. A finding that was
   declined or failed is not tried again in the same run. A finding that was
@@ -490,6 +505,50 @@ quotes a line that is in that unit's spec. Every other finding is listed only.
   runs; a build retired from Centurion's records is asked about again.
 - A patch is not started on a branch that you have checked out.
 
+### What you decide
+
+Nothing patches a blocking finding about what the design has to say. At the end
+of the run, after the rounds of fixing, `lgs` asks you in Forma:
+
+- a gap is an open question about the units, with options, a recommendation and
+  what it costs to undo;
+- a conflict that one change of the design settles is a proposed change, and
+  another is a question.
+
+A question always has the option "Leave the design as it is: the finding is
+turned down." Its text names the finding, the units and the commit it was found
+at. Each is a commit of its own in the project's folder; what you have not
+committed there stays as it is. A run that is cut short asks nothing twice.
+
+The run then ends **waiting**: it names each decision and the commands that make
+it, and the branch is not ready to merge. The command exits 0, and the result's
+`state` is `waiting`. Decide in Forma's queue, which `lgs forma` on the project
+shows, or with the commands. Forma does not commit an answer: commit it. After
+you accept a change, run `lgs forma spec` and commit the specs. Until all are
+decided the design is not green, and `lgs build` lists them; a node that they
+are not about, and that requires none of their units, still builds. The screen
+says when a project waits for you and when it can go on.
+
+Then run `lgs build` again:
+
+- **Turned down**: you chose to leave the design, or rejected the change. The
+  finding blocks nothing and is listed as turned down before. The next reviewer
+  is given your decisions about the units it reads, with your note on a rejected
+  change, and names the one a finding repeats. That counts only for the same
+  units with the specs they had when you were asked, which `lgs` tells from the
+  keys Forma gives the units. When a spec changed since, also of a unit they
+  require, the finding blocks and you are asked anew.
+- **A change accepted**: its units are stale. They are built again and the whole
+  branch is reviewed.
+- **Any other answer**: before anything is planned, a model with no tool drafts
+  the change of the design that follows. Forma checks it in a copy, as for `lgs
+  repair`, and you see it and accept it. It is then applied and committed, with a
+  decision that cites the question, and the specs are written. A reason with a
+  rejection asks for another draft. When you do not accept one, nothing is
+  built, and the next `lgs build` drafts again. After it the run plans and asks
+  its own question. Drafting takes at most three turns of 0.50 USD, inside the
+  limit; what it typically costs is printed before the run starts.
+
 ### What runs on your machine
 
 **The evals' commands run code a model wrote, as you, with your files and your
@@ -507,7 +566,8 @@ as when the daemon is killed, is not ended.
 - A model turn costs at most 1 USD and takes at most ten minutes. A turn that
   reports no cost counts as its whole limit. The estimate at the gate is one
   turn of the builder and, where evals need one, one of the judge for each unit,
-  and the review's difference, specs and evals read once; a review alone is
+  and the review's difference, specs and evals read once with a second look at one
+  finding; a review alone is
   estimated as that. A round of fixing is estimated as the average patch of a
   unit and one more review. The limit is what is enforced. A build that stops at it
   keeps what it committed, names the units it left, and `lgs build` again goes
