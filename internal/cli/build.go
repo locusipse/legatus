@@ -164,6 +164,13 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		if len(unmerged) == 0 {
 			return a.checkedOut(ctx, c, p.ID, answer, done)
 		}
+		switch holds, err := answer.Holds(ctx, unmerged); {
+		case err != nil:
+			return err
+		case !holds:
+			a.say("there is nothing to build: %d units are built and current; nothing was changed. %s", done, build.NoUnit(unmerged))
+			return nil
+		}
 		// What a build's branch holds is reviewed once: a review that was done is
 		// said again, and one that is missing is all that the run does.
 		tips := build.Tips(unmerged)
@@ -232,7 +239,7 @@ func (a *app) checkedOut(ctx context.Context, c *run.Client, project string, ans
 			"and the checkout does not. To have it reviewed, check out the commit its branch started from, then run lgs build again", built)
 		return nil
 	}
-	a.say("%s; nothing was changed and no model was called. The review of what is checked out said:", built)
+	a.say("%s; nothing was changed and no model was called. The review of the build that is in your checkout said:", built)
 	for _, line := range reviewed {
 		fmt.Fprintln(a.stdout, line)
 	}

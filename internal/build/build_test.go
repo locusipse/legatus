@@ -113,6 +113,7 @@ type bench struct {
 	tools               Tools
 	graph, branch, base string
 	only                []any // whose commands the last question lists
+	tips                any   // the commits whose results the last step recorded
 }
 
 func newBench(t *testing.T) *bench {

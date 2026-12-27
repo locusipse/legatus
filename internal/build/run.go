@@ -53,6 +53,8 @@ type stepInput struct {
 	Findings   []Finding `json:"findings"`
 	Unopened   []ref     `json:"unopened"`   // asked for by a last turn, and not given
 	Unrecorded string    `json:"unrecorded"` // why the build's results are not in forma
+	// The commits whose results the last step of the build recorded.
+	RecordedTips map[string]string `json:"recorded_tips"`
 	// Of settle and commit.
 	outcomes
 }

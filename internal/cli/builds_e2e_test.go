@@ -559,7 +559,10 @@ func TestABuildWithNoMoneyForItsReview(t *testing.T) {
 	says(t, term, "Review what is built of desk", "The review: typically")
 	approve(term)
 	finished(t, term, "Reviewed what was built.")
-	says(t, term, "Review: no blocking finding.")
+	says(t, term, "Review: no blocking finding.", "Evals: 1 pass, 0 fail")
+	if got := w.result(repo).Review; !got.Ready {
+		t.Fatalf("%+v", got)
+	}
 	if w.refsOf(repo) != refs {
 		t.Error("the review wrote a ref")
 	}
@@ -740,4 +743,34 @@ func TestAReviewOfAnOlderBundleStillCounts(t *testing.T) {
 	if out := w.run(repo, w.lgs, "build"); !strings.Contains(out, "their branch was reviewed") {
 		t.Error(out)
 	}
+}
+
+// A commit of the person's that breaks an eval is found by the next lgs build,
+// whose question lists the commands it runs before the review.
+func TestACommitAfterTheReviewThatBreaksAnEval(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	_, repo := w.shelf(part{name: "model", command: "test ! -e broken.txt"})
+	term := w.begin(repo)
+	approve(term)
+	finished(t, term, "Built: shelf.model")
+	says(t, term, "Review: no blocking finding.")
+	worktree := filepath.Join(w.root, "person")
+	w.run(repo, "git", "worktree", "add", "-q", worktree, "forma/build-1")
+	w.write("person/broken.txt", "x\n")
+	w.run(worktree, "git", "add", "broken.txt")
+	w.run(worktree, "git", "commit", "-q", "-m", "by hand")
+	w.run(repo, "git", "worktree", "remove", worktree)
+	refs := w.refsOf(repo)
+	term = w.begin(repo)
+	says(t, term, "Review what is built of desk", "test ! -e broken.txt", "run on this machine as you")
+	approve(term)
+	finished(t, term, "Reviewed what was built.")
+	says(t, term, "the branch is not ready to merge: an eval does not pass on the final code", "1 fail")
+	if got := w.result(repo).Review; !got.Reviewed || got.Ready {
+		t.Fatalf("%+v", got)
+	}
+	if w.refsOf(repo) != refs {
+		t.Error("the review wrote a ref")
+	}
+	w.noWorktrees(repo)
 }

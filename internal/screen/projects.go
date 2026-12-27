@@ -273,7 +273,7 @@ func (s *Source) project(l *lines, p links.Project, here, old bool, about string
 	id := p.ID
 	fmt.Fprintf(&d, "ID: %s\n\no opens it in Forma.\np repairs its broken links: lgs repair %s\n"+
 		"u brings its pinned links forward: lgs catch-up %s\n"+
-		"b builds what of its design is not built: lgs build %s\n\n"+
+		"b builds what of its design is not built and reviews the branch: lgs build %s\n\n"+
 		"To build one node and what it requires, type:\n  lgs build <node> %s\n", id, id, id, id, id)
 	legatus := func(key, label, command, what string) etui.Action {
 		return etui.Action{Key: key, Label: label,

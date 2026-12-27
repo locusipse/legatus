@@ -42,7 +42,7 @@ const (
 	// A link with a longer target leads to no path.
 	maxLinkTarget = 4096
 	// reviewMostUSD is the most one review can cost: its run is given no more.
-	// Four turns at their full size are estimated at 1.30.
+	// Four turns at their full size are estimated at 1.60.
 	reviewMostUSD = 2.0
 	// reviewHoldUSD is held back from the units' budgets for one review: a
 	// turn's whole limit, which is about three turns at their full size.
@@ -77,12 +77,13 @@ func Tips(spans []Span) map[string]string {
 }
 
 // spans are the repositories with work of a build that what is checked out does
-// not hold, with the tip that tip gives for each.
+// not hold, with the tip that tip gives for each: those of the design's units,
+// and those on a build's branch that the design has no unit of any more.
 func spans(ctx context.Context, repositories []Repository, units []*Unit, tip func(Repository) (string, error)) ([]Span, error) {
 	out := []Span{}
 	for _, r := range repositories {
 		if r.Path == "" || r.Problem != "" || r.Head == "" ||
-			!slices.ContainsFunc(units, func(u *Unit) bool { return u.Repository == r.Name }) {
+			r.From == "" && !slices.ContainsFunc(units, func(u *Unit) bool { return u.Repository == r.Name }) {
 			continue
 		}
 		at, err := tip(r)
@@ -363,28 +364,119 @@ type openedFile struct {
 	Missing    string `json:"missing,omitempty"`
 }
 
-// failing are the evals of built units that do not pass, by the results forma
-// holds of this design: those of the final code.
-func (r *reviewing) failing() []string {
-	out := []string{}
-	if r.a.Results == nil || r.a.Results.Graph != r.a.Graph {
-		return out
+// proven sorts the evals of the built units by what forma holds of them: those
+// that do not pass; the commands of which it is not known whether they pass on
+// the commits that are reviewed; and, since no command runs them again, the
+// judged ones with no such pass and those that cannot be run. on is the commit
+// of each repository that the recorded results are of.
+func (r *reviewing) proven(on map[string]string) (failing, unknown, unjudged, notRun []string) {
+	status := map[string]string{}
+	current := r.a.Results != nil && r.a.Results.Graph == r.a.Graph
+	if current {
+		for _, x := range r.a.Results.Results {
+			status[x.ID] = x.Status
+		}
 	}
-	failed := map[string]bool{}
-	for _, x := range r.a.Results.Results {
-		failed[x.ID] = x.Status == StatusFail
+	// The repositories that have moved since the recorded results.
+	moved := map[string]bool{}
+	for _, s := range r.spans {
+		moved[s.Repository] = on[s.Repository] != s.Tip
+	}
+	holds := map[string]bool{}
+	for _, u := range r.a.Units {
+		holds[u.Unit] = u.Built.holds()
+	}
+	seen := map[string]bool{}
+	add := func(u *Unit, e Eval, shared bool) {
+		missing := slices.ContainsFunc(e.Needs, func(name string) bool { return !holds[name] })
+		// An accept line of another unit is this one's once all it needs is there.
+		if seen[e.ID] || shared && missing {
+			return
+		}
+		seen[e.ID] = true
+		name := u.Unit + ": " + e.ID
+		switch {
+		case status[e.ID] == StatusFail:
+			failing = append(failing, name)
+		case e.Method == NotRun || missing:
+			notRun = append(notRun, name)
+		case current && !moved[u.Repository] && status[e.ID] == StatusPass:
+		case e.Method == ByJudge:
+			unjudged = append(unjudged, name)
+		default:
+			unknown = append(unknown, name)
+		}
 	}
 	for _, u := range r.a.Units {
 		if !u.Built.holds() {
 			continue
 		}
-		for _, e := range slices.Concat(u.Evals, u.Shared) {
-			if failed[e.ID] {
-				out, failed[e.ID] = append(out, u.Unit+": "+e.ID), false
-			}
+		for _, e := range u.Evals {
+			add(u, e, false)
+		}
+		for _, e := range u.Shared {
+			add(u, e, true)
 		}
 	}
-	return out
+	return failing, unknown, unjudged, notRun
+}
+
+// standing names the repositories whose checkout is a build's branch, or
+// detached at the tip of one: what that branch holds the review does not read.
+// A build's branch that another branch holds is merged, and not named.
+func (r *reviewing) standing() ([]string, error) {
+	const builds = "refs/heads/" + BranchPrefix
+	out := []string{}
+	for _, repo := range r.a.Repositories {
+		if repo.Path == "" || repo.Problem != "" || repo.Head == "" {
+			continue
+		}
+		refs := func(args ...string) ([]string, error) {
+			said, err := r.git(repo.Name, args...)
+			return strings.Fields(string(said)), err
+		}
+		of := func(ref string) bool { return strings.HasPrefix(ref, builds) }
+		on, err := refs("rev-parse", "--symbolic-full-name", "HEAD")
+		if err == nil && slices.Equal(on, []string{"HEAD"}) {
+			on, err = refs("for-each-ref", "--points-at="+repo.Head, "--format=%(refname)", "refs/heads/")
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(on, of) {
+			continue
+		}
+		holding, err := refs("for-each-ref", "--contains="+repo.Head, "--format=%(refname)", "refs/heads/")
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(holding, func(ref string) bool { return !of(ref) }) {
+			what := "it"
+			if slices.ContainsFunc(r.spans, func(s Span) bool { return s.Repository == repo.Name }) {
+				what = "what that branch holds"
+			}
+			out = append(out, repo.Name+": its build branch is checked out, so "+what+" was not read")
+		}
+	}
+	return out, nil
+}
+
+// NoUnit says of branches that no unit of the design is built on that they are
+// not reviewed.
+func NoUnit(spans []Span) string {
+	var names []string
+	for _, s := range spans {
+		names = append(names, s.Repository)
+	}
+	return "The build branch of " + strings.Join(names, ", ") +
+		" holds no unit of the design, as when the design no longer has them: it was not reviewed."
+}
+
+// Holds says whether a unit of the design is built on a span, which is what a
+// review is paid for.
+func (a Answer) Holds(ctx context.Context, spans []Span) (bool, error) {
+	units, err := onBranch(ctx, a.Repositories, a.Units, spans)
+	return len(units) > 0, err
 }
 
 type reviewTask struct {
@@ -838,10 +930,17 @@ type verdict struct {
 	Lines []string `json:"lines"`
 }
 
+// evidence is what a review comes to besides its findings.
+type evidence struct {
+	notShown, failing, unknown, unjudged, notRun []string
+	gone                                         []goneUnit
+	unrecorded                                   bool
+}
+
 // reviewSaid words a review of these findings, the blocking first, of which
 // the first listed are written out: what keeps the branch from being ready, the
 // findings, and what the review was not shown.
-func reviewSaid(findings []Finding, listed int, notShown, failing []string, gone []goneUnit, unrecorded bool) verdict {
+func reviewSaid(findings []Finding, listed int, e evidence) verdict {
 	blocking := 0
 	for _, f := range findings {
 		if f.Blocking {
@@ -849,13 +948,16 @@ func reviewSaid(findings []Finding, listed int, notShown, failing []string, gone
 		}
 	}
 	var reasons []string
-	if len(failing) > 0 {
-		reasons = append(reasons, "an eval does not pass on the final code ("+strings.Join(capped(failing), ", ")+")")
+	if len(e.failing) > 0 {
+		reasons = append(reasons, "an eval does not pass on the final code ("+strings.Join(capped(e.failing), ", ")+")")
 	}
-	if unrecorded {
+	switch {
+	case e.unrecorded:
 		reasons = append(reasons, "the results of the evals were not recorded")
+	case len(e.unknown) > 0:
+		reasons = append(reasons, "it is not known whether the evals pass on the final code ("+strings.Join(capped(e.unknown), ", ")+")")
 	}
-	if len(notShown) > 0 {
+	if len(e.notShown) > 0 {
 		reasons = append(reasons, "part of the branch was not shown to the reviewer (named at the end)")
 	}
 	v := verdict{Ready: blocking == 0 && len(reasons) == 0}
@@ -906,15 +1008,21 @@ func reviewSaid(findings []Finding, listed int, notShown, failing []string, gone
 	if over := len(findings) - listed; over > 0 {
 		v.Lines = append(v.Lines, fmt.Sprintf("%d more findings are not listed.", over))
 	}
-	if len(gone) > 0 {
+	if len(e.unjudged) > 0 {
+		v.Lines = append(v.Lines, "These evals are judged, and no judgement of the code as it is stands: "+strings.Join(capped(e.unjudged), ", "))
+	}
+	if len(e.notRun) > 0 {
+		v.Lines = append(v.Lines, "These evals cannot be run, and are not checked: "+strings.Join(capped(e.notRun), ", "))
+	}
+	if len(e.gone) > 0 {
 		var names []string
-		for _, u := range gone {
+		for _, u := range e.gone {
 			names = append(names, u.Unit+" ("+u.Repository+")")
 		}
-		v.Lines = append(v.Lines, "The design no longer has these units, and the branch holds code built for them: "+strings.Join(capped(names), ", "))
+		v.Lines = append(v.Lines, "The design no longer has these units, and the branch holds builds of them: "+strings.Join(capped(names), ", "))
 	}
-	if len(notShown) > 0 {
-		v.Lines = append(v.Lines, "The review was not shown: "+strings.Join(capped(notShown), ", "))
+	if len(e.notShown) > 0 {
+		v.Lines = append(v.Lines, "The review was not shown: "+strings.Join(capped(e.notShown), ", "))
 	}
 	return v
 }
@@ -1009,6 +1117,11 @@ func (x *step) reviewSettle() (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	standing, err := r.standing()
+	if err != nil {
+		return nil, err
+	}
+	notShown = append(standing, notShown...)
 	// What a last turn asked for and was never given.
 	for _, f := range x.in.Unopened {
 		if name := f.said(); !slices.Contains(notShown, name) {
@@ -1032,10 +1145,11 @@ func (x *step) reviewSettle() (any, error) {
 		}
 		return 1
 	})
-	failing := r.failing()
+	said := evidence{notShown: notShown, gone: r.gone, unrecorded: x.in.Unrecorded != ""}
+	said.failing, said.unknown, said.unjudged, said.notRun = r.proven(x.in.RecordedTips)
 	// Fewer findings are written out while the answer is too large.
 	for listed := min(len(findings), maxFindings); ; listed-- {
-		v := reviewSaid(findings, listed, notShown, failing, r.gone, x.in.Unrecorded != "")
+		v := reviewSaid(findings, listed, said)
 		answer := map[string]any{"findings": findings[:listed], "not_shown": capped(notShown),
 			"lines": v.Lines, "ready": v.Ready, "why": v.Why}
 		text, err := encoded(answer)

@@ -308,7 +308,8 @@ func TestTheBlockingFindingsAreSaidFirst(t *testing.T) {
 		return map[string]any{"units": []string{"model"}, "blocking": blocking, "title": title, "detail": "d",
 			"evidence": []any{map[string]any{"file": "model.txt", "what": "it"}}, "quote": ""}
 	}
-	got := b.review("settle", map[string]any{"scope": scope, "findings": []any{finding("small", false), finding("large", true)}})
+	b.record()
+	got := b.review("settle", map[string]any{"scope": scope, "recorded_tips": b.tips, "findings": []any{finding("small", false), finding("large", true)}})
 	var lines []string
 	for _, l := range got["lines"].([]any) {
 		lines = append(lines, l.(string))
@@ -319,7 +320,7 @@ func TestTheBlockingFindingsAreSaidFirst(t *testing.T) {
 		strings.Index(said, "Other findings:\n- small") < strings.Index(said, "large") || !strings.Contains(said, "In model.txt: it") {
 		t.Fatal(got["ready"], said)
 	}
-	got = b.review("settle", map[string]any{"scope": scope, "findings": []any{finding("small", false)}})
+	got = b.review("settle", map[string]any{"scope": scope, "recorded_tips": b.tips, "findings": []any{finding("small", false)}})
 	if got["ready"] != true || got["lines"].([]any)[0] != "Review: no blocking finding." {
 		t.Fatal(got)
 	}
@@ -351,7 +352,7 @@ func TestThePlanOfAReview(t *testing.T) {
 	b.reviewed(map[string]string{"model.txt": "m\n"}, nil)
 	p = b.plan("model")
 	cost = p["cost"].(string)
-	if p["review_only"] != true || p["stages"] != nil || p["branch"] != nil || !strings.Contains(cost, "The review: typically 0.") ||
+	if p["review_only"] != true || p["stages"] != nil || p["branch"] == nil || !strings.Contains(cost, "The review: typically 0.") ||
 		!strings.Contains(p["summary"].(string), "desk: forma/build-1") {
 		t.Fatal(p)
 	}

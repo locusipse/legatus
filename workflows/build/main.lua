@@ -2,7 +2,7 @@
 -- rehearses the run against stand-ins, asks a person once, builds each unit in
 -- a child run of legatus/build-unit, gives forma the results, and when every
 -- unit is built has a child run of legatus/review read what was built as a
--- whole. With nothing to build it does the review alone. Nothing is written in
+-- whole. With nothing to build it checks the evals and reviews. Nothing is written in
 -- a repository and no model is called before the person approves. Nothing is
 -- merged, pushed or deleted.
 --
@@ -211,12 +211,10 @@ end
 
 wf.phase("End")
 local branch = plan.branch or ""
-local recorded = {}
-if not plan.review_only then
-  recorded = step("record", {
-    graph = plan.graph, branch = branch, results = json.array(failures), only = json.array(plan.only),
-  }, CHECK_MS, true)
-end
+-- Also before a review alone: it reads what the evals give on the code as it is.
+local recorded = step("record", {
+  graph = plan.graph, branch = branch, results = json.array(failures), only = json.array(plan.only or {}),
+}, CHECK_MS, true)
 if recorded.refused then
   notes[#notes + 1] = "The results were not recorded: " .. recorded.why
   if #failed > 0 then
@@ -238,10 +236,7 @@ failed = still
 for _, line in ipairs(recorded.broken or {}) do
   notes[#notes + 1] = line
 end
-local cleaned = {}
-if not plan.review_only then
-  cleaned = step("clean", { graph = plan.graph, branch = branch }, 900000, true)
-end
+local cleaned = step("clean", { graph = plan.graph, branch = branch }, 900000, true)
 if cleaned.refused then
   notes[#notes + 1] = "The build's worktrees are still there, and lgs build removes them: " .. cleaned.why
 end
@@ -276,7 +271,7 @@ else
     workflow.children("review", {
       workflow = REVIEW, items = { { key = "r", input = json.encode({
         project = input.project, graph = plan.graph, branch = branch, budget_usd = budget, env = input.env,
-        unrecorded = recorded.refused and recorded.why or nil,
+        unrecorded = recorded.refused and recorded.why or nil, recorded_tips = recorded.tips,
       }) } }, concurrency = 1, on_failure = "collect_all", grants = { "process.exec", "turn.call" },
     })
     local status, body = workflow.child_result("review", "r")
@@ -350,7 +345,7 @@ else
     say("Run lgs build again to review it, without checking out its branch first.")
   end
 end
-if not recorded.refused and not plan.review_only then
+if not recorded.refused then
   say(string.format("Evals: %d pass, %d fail, %d skipped.", recorded.pass, recorded.fail, recorded.skip))
 end
 say(string.format("Cost: %.2f USD of at most %.2f.", cost, max_cost))

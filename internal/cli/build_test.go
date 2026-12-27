@@ -263,6 +263,26 @@ func TestABuildThatIsCheckedOut(t *testing.T) {
 	}
 }
 
+// A branch of units the design no longer has is said not to be reviewed, and
+// nothing is started for it.
+func TestABranchOfDroppedUnitsStartsNoRun(t *testing.T) {
+	b := newBuilds(t)
+	b.committed("model", "forma/build-1")
+	b.committed("search", "forma/build-1b")
+	for _, args := range [][]string{{"merge", "-q", "--ff-only", "forma/build-1"},
+		{"-c", "user.name=t", "-c", "user.email=t@example.invalid", "merge", "-q", "--no-edit", "forma/build-1b"}} {
+		if out, err := exec.Command("git", append([]string{"-C", b.code}, args...)...).CombinedOutput(); err != nil {
+			t.Fatal(string(out))
+		}
+	}
+	b.committed("loans", "forma/build-2")
+	code, out := b.run(b.code, "build", "app")
+	if code != ExitOK || !strings.Contains(out, "there is nothing to build: 2 units are built and current") ||
+		!strings.Contains(out, "The build branch of desk holds no unit of the design") || len(b.linked.d.Runs()) != 0 {
+		t.Fatal(code, out, b.linked.d.Runs())
+	}
+}
+
 // One argument is a project when forma knows one by it, else a node of the
 // project of the current directory. Asking again joins the run.
 func TestABuildIsStartedOnceAndJoined(t *testing.T) {

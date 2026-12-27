@@ -4,9 +4,9 @@
 
 - When every unit is built, `lgs build` has a reviewer that wrote none of it
   read the branch and report findings. With nothing to build and no review, it
-  does the review alone. The result says the branch is ready to merge only when
-  no finding is blocking, no eval fails on the final code and the reviewer saw
-  all of it.
+  checks the evals and does the review. The result says the branch is ready to
+  merge only when no finding is blocking, every eval that is a command passes on
+  the reviewed code, no eval fails and the reviewer saw all of it.
 - The progress of `lgs build` names the unit each model works on.
 - `lgs .` after a killed step waits for what that step left running before it
   reads, so that an approval is not taken for a plan that is stale.

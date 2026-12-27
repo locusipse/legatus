@@ -142,7 +142,7 @@ func RehearsalWorker(ctx context.Context, in io.Reader, out io.Writer) error {
 	tried := Rehearsed{OK: true, Said: fmt.Sprintf("Rehearsal: passed. The build ran against stand-ins for %d units in %d stages and their review. "+
 		"It shows that the build starts, reaches every stage and ends on this plan; not that a model will succeed, and no command of an eval ran.", units, waves)}
 	if units == 0 {
-		tried.Said = "Rehearsal: passed. The review ran against a stand-in and reached its end."
+		tried.Said = "Rehearsal: passed. The run ran against stand-ins and reached its end; no command of an eval ran."
 	}
 	if err := j.run(ctx, units); err != nil {
 		tried = Rehearsed{Why: tool.Line(err.Error(), 2*maxText)}

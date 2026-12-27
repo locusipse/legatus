@@ -127,7 +127,7 @@ func (a *app) tree() etcli.Cmd {
 					"Each unit is built on a new branch, forma/build-<n>; nothing is merged or pushed.\n" +
 					"Eval commands run on this machine as you, with no sandbox.\n" +
 					"When every unit is built, a reviewer that wrote none of it reads the branch as a whole\n" +
-					"and reports findings; with nothing to build and no review, the run does the review alone.\n\n" +
+					"and reports findings; with nothing to build and no review, the run checks the evals and reviews.\n\n" +
 					"One argument alone is a project when forma knows a project by it, and else a node of\n" +
 					"the current directory's project. Run it again to come back to a build under way.",
 				Flags: []etcli.Flag{

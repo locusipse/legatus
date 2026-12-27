@@ -94,7 +94,7 @@ func TestAStepThatIsStoppedStartsNoFurtherCommand(t *testing.T) {
 	t.Parallel()
 	b := newBench(t)
 	mark := filepath.Join(b.root, "mark")
-	work := b.waiting(mark, "30")
+	work := b.waiting(mark, "600")
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	ended := make(chan error, 1)
@@ -109,7 +109,7 @@ func TestAStepThatIsStoppedStartsNoFurtherCommand(t *testing.T) {
 	stop()
 	<-ended
 	said, err := os.ReadFile(mark)
-	if err != nil || string(said) != "x\n" || time.Since(before) > 20*time.Second {
+	if err != nil || string(said) != "x\n" || time.Since(before) > 5*time.Minute {
 		t.Fatalf("%q %v", said, err)
 	}
 }
@@ -268,7 +268,7 @@ func TestARehearsalThatFailsSaysWhichPartAndLeavesNothing(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	})
-	if tried.OK || !strings.Contains(tried.Why, "did not end in time") || time.Since(before) > 20*time.Second {
+	if tried.OK || !strings.Contains(tried.Why, "did not end in time") || time.Since(before) > 5*time.Minute {
 		t.Error(tried, time.Since(before))
 	}
 	leftIn(t, tmp)

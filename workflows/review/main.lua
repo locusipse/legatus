@@ -6,7 +6,8 @@
 -- Input: {"project", "graph": the graph hash of the plan, "branch": the build's
 --         new branch, or "" when nothing was built, "budget_usd": the most the
 --         review may cost, "env", "unrecorded": why the build's results are not
---         in forma, when they are not}
+--         in forma, when they are not, "recorded_tips": the commit of each
+--         repository that the recorded results are of}
 -- Result: {"project", "reviewed", "why": why it did not complete, or why the
 --          branch is not ready, "tips": by
 --          repository, the commit that was read, "findings", "not_shown",
@@ -52,8 +53,8 @@ your next turn, which remembers nothing of this one but what the task says. When
 give your findings in it.
 
 Rules:
-- While "read" is not empty, "findings" is not looked at. Give the findings in the turn whose "read" is empty; with
-  nothing to report, both are empty.
+- While "read" is not empty and there is a next turn, "findings" is not looked at: give them in the turn whose "read"
+  is empty. On the last turn give your findings, also when you would open more. With nothing to report, both are empty.
 - "units" names every unit the finding is about, by the names in the task.
 - "blocking" is true only when the branch must not be merged as it is.
 - "quote" is the line of a unit's spec that the code breaks, copied exactly, and empty when no line of a spec says
@@ -253,6 +254,7 @@ end
 
 local settled = step("settle", {
   scope = spans, read = read, findings = findings, unopened = unopened, unrecorded = input.unrecorded,
+  recorded_tips = input.recorded_tips,
 })
 if settled.refused then
   return ended({ why = settled.why })

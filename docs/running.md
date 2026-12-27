@@ -290,13 +290,14 @@ accept the node, or all of the design with no node: when it does not, `lgs`
 says what is open and starts nothing. An open question is decided in Forma's
 queue, which `forma` on the project shows; a missing or stale spec is written
 with `forma spec`. With nothing to build it says so and starts no run, unless
-the build's branch has no review yet: then the run does the review alone.
+the build's branch has no review yet: then the run checks the evals and does the
+review.
 
 Asking again while a build of the project is under way joins it: it keeps the
 node and the options it was started with, and says so when others are given. To
 start over, `lgs build --stop` first. Leaving the screen does not stop it, and
 `lgs follow <run>` shows a run again, also one that has ended. The progress
-names the unit that each model at work is building or judging.
+names the unit that each model at work is building or judging, or the review.
 
 No run is started for a design or a repository with changes that are not
 committed, a repository git cannot commit in, a unit that cannot be built
@@ -366,10 +367,17 @@ dropped. A heading or the ruling of a table is no quote.
 
 The result lists the blocking findings first, then the others. The branch is
 **ready** to merge only when the review completed, no finding is blocking, no
-eval of a built unit fails on the final code, the results of the build were
-recorded, and nothing was left unseen: all that was left out of the task was
-opened in whole by the reviewer. Else the result says why. Findings are only
-reported: nothing is changed for them.
+eval of a built unit fails, every eval that is a command has a recorded pass of
+this design on the reviewed code, and nothing was left unseen: all that was left
+out of the task was opened in whole by the reviewer. Else the result says why. A
+judged eval with no pass of the code as it is, as after a later change to what it
+judged, and an eval that cannot be run are named in the result: no command runs
+them. Findings are only reported: nothing is changed for them.
+
+A repository whose checkout is on a build branch, or detached at the tip of one,
+holds that build already, which is not read, also when a newer build on top of it
+is: the result names the repository and the branch is not ready. A branch that only holds units the design no longer has is not
+reviewed, and `lgs build` says so.
 
 A review takes at most 4 turns, is given at most 100 KB each of the difference,
 the specs and the evals, failed evals first, may open at most 100 KB over all
@@ -380,6 +388,10 @@ not shown; an eval left out cannot be opened. Findings that come with a last
 request for files are kept, and what was asked for counts as not shown. The
 reviewer and the result are told of units whose code is on the branch and that
 the design no longer has.
+
+With nothing to build, the run first does what ends a build, so that the results
+are of the code and the design as they are: it runs the commands of the evals,
+which the question lists, and records the results. This calls no model.
 
 There is no review when a unit failed, was blocked or was not paid for, or when
 what is left of the limit is less than the review typically costs. A review
@@ -414,11 +426,13 @@ as when the daemon is killed, is not ended.
 - A model turn costs at most 1 USD and takes at most ten minutes. A turn that
   reports no cost counts as its whole limit. The estimate at the gate is one
   turn of the builder and, where evals need one, one of the judge for each
-  unit; the limit is what is enforced. A build that stops at it keeps what it
+  unit, and the review's difference, specs and evals read once; a review alone
+  is estimated as that. The limit is what is enforced. A build that stops at it keeps what it
   committed, names the units it left, and `lgs build` again goes on with its own
   limit.
-- A turn is given at most 40 KB of spec and 60 KB of files. A file over 40 KB
-  is not given and not written over.
+- A turn of the builder or the judge is given at most 40 KB of spec and 60 KB
+  of files; the reviewer's limits are under [The review](#the-review). A file
+  over 40 KB is not given to any of them, and not written over.
 - 1 USD of the limit is held back from the units for the review: a turn at its
   whole limit. When what is left would be less than the units are estimated to cost, nothing is held
   back: the units go first, the gate says so, and there may be no review.

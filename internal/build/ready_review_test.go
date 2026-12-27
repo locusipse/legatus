@@ -17,7 +17,7 @@ import (
 // settle is what a review says of findings, and of what was not shown.
 func (b *bench) settle(scope []any, more map[string]any) (answer map[string]any, said string) {
 	b.t.Helper()
-	input := map[string]any{"scope": scope, "findings": []any{}}
+	input := map[string]any{"scope": scope, "findings": []any{}, "recorded_tips": b.tips}
 	for k, v := range more {
 		input[k] = v
 	}
@@ -27,6 +27,12 @@ func (b *bench) settle(scope []any, more map[string]any) (answer map[string]any,
 		lines = append(lines, l.(string))
 	}
 	return answer, strings.Join(lines, "\n")
+}
+
+// record is the last step of a build, whose commits the review is told.
+func (b *bench) record() {
+	b.t.Helper()
+	b.tips = b.step("record", "", map[string]any{"results": []any{}})["tips"]
 }
 
 // raw is the bytes that review-look answers with, and the task in them.
@@ -79,7 +85,7 @@ func TestWhatKeepsABranchFromBeingReady(t *testing.T) {
 		b.reviewed(map[string]string{"model.txt": "m\n"}, nil)
 		b.plan("")
 		b.built("search", map[string]string{"search.txt": "s\n"}, searchVerdicts)
-		b.statuses()
+		b.record()
 		got, said := b.settle(b.review("scope", nil)["scope"].([]any), nil)
 		if got["ready"] != false || !strings.HasPrefix(said, "Review: no blocking finding in what it was shown, but the branch is not ready to merge: ") ||
 			!strings.Contains(said, "an eval does not pass on the final code") || !strings.Contains(said, modelID+":invariant:1") ||
@@ -91,6 +97,7 @@ func TestWhatKeepsABranchFromBeingReady(t *testing.T) {
 		b := newBench(t)
 		large := strings.Repeat("a line of the file\n", 2000) // 38 KB
 		scope := b.reviewed(map[string]string{"model.txt": "m\n", "a.txt": large, "b.txt": large, "c.txt": large}, nil)
+		b.record()
 		got, said := b.settle(scope, nil)
 		if got["ready"] != false || !strings.Contains(said, "no blocking finding in what it was shown") || !strings.Contains(said, "desk: c.txt") ||
 			!strings.Contains(got["why"].(string), "not shown") {
@@ -340,5 +347,203 @@ func TestTheLimitsInTheQuestionOfAReview(t *testing.T) {
 	b.save()
 	if review, _ = plan(10); review["typical_usd"].(float64) <= before {
 		t.Fatal(review, before)
+	}
+}
+
+// A branch is ready only with a pass of every eval that can be run, of this
+// design and of the commits that are reviewed.
+func TestAnEvalWithNoPassKeepsABranchFromBeingReady(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	evalID := modelID + ":invariant:1"
+	scope := b.reviewed(map[string]string{"model.txt": "m\n"}, nil)
+	notKnown := func(what string) {
+		t.Helper()
+		got, said := b.settle(scope, nil)
+		if got["ready"] != false || !strings.Contains(said, "it is not known whether the evals pass on the final code") || !strings.Contains(said, evalID) {
+			t.Fatal(what, got["ready"], said)
+		}
+	}
+	notKnown("no results")
+	b.record()
+	if got, said := b.settle(scope, nil); got["ready"] != true {
+		t.Fatal(said)
+	}
+	loaded := func(graph, status string) {
+		data, err := json.Marshal(Loaded{Forma: "results", Version: 1, Graph: graph, Runner: buildRunner, Results: []Result{{ID: evalID, Status: status}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fakeforma.ResultsFile(b.file), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loaded("g0", StatusPass)
+	notKnown("an older graph")
+	loaded("g1", StatusSkip)
+	notKnown("a skip")
+	loaded("g1", StatusPass)
+	// A person's commit after the results were recorded.
+	b.onTop(func(git func(...string) string) {
+		git("update-index", "--add", "--cacheinfo", "100644,"+git("rev-parse", b.branch+":model.txt")+",more.txt")
+	})
+	scope = b.review("scope", nil)["scope"].([]any)
+	notKnown("a later commit")
+}
+
+// An eval that cannot be run is named, and does not keep a branch from being
+// ready.
+func TestAnEvalThatCannotBeRunIsNamed(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	other := modelID + ":invariant:2"
+	b.unit("model").Evals = append(b.unit("model").Evals, fakeforma.Eval{ID: other, Method: NotRun, Why: "no runner"})
+	b.save()
+	scope := b.reviewed(map[string]string{"model.txt": "m\n"}, nil)
+	b.record()
+	got, said := b.settle(scope, nil)
+	if got["ready"] != true || !strings.Contains(said, "These evals cannot be run, and are not checked: model: "+other) {
+		t.Fatal(got["ready"], said)
+	}
+}
+
+// A review of its own runs the evals first: the question lists their commands,
+// and the plan says which units the last step of a build runs again.
+func TestTheQuestionOfAReviewAloneListsTheCommands(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.unit("model").Evals[0] = command(modelID+":invariant:1", "test ! -e search.txt")
+	b.save()
+	b.reviewed(map[string]string{"model.txt": "m\n"}, nil)
+	b.plan("")
+	b.built("search", map[string]string{"search.txt": "s\n"}, searchVerdicts)
+	b.d.Units = b.d.Units[:2]
+	b.d.Nodes = map[string][]string{"model": {"model"}, "search": {"search"}}
+	b.save()
+	p := b.plan("")
+	summary := p["summary"].(string)
+	only, _ := json.Marshal(p["only"])
+	if p["review_only"] != true || !strings.Contains(summary, "  test ! -e search.txt") || !strings.Contains(summary, "run on this machine as you") ||
+		string(only) != `["model","search"]` || p["branch"] == nil {
+		t.Fatal(p)
+	}
+	b.record()
+	if got, said := b.settle(b.review("scope", nil)["scope"].([]any), nil); got["ready"] != false || !strings.Contains(said, "an eval does not pass") {
+		t.Fatal(said)
+	}
+}
+
+// A repository that stands on a build's branch holds its work, so a review does
+// not read it, and says so. One that is merged is not named.
+func TestARepositoryStandingOnItsBuildBranchIsNamed(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	two := newRepository(t, filepath.Join(b.root, "two"))
+	b.d.Repositories = append(b.d.Repositories, fakeforma.Repository{Name: "two", Path: two})
+	b.unit("search").Repository = "two"
+	b.save()
+	b.reviewed(map[string]string{"model.txt": "m\n"}, nil)
+	first := b.branch
+	b.plan("search")
+	b.base = gitIn(t, two, "rev-parse", "HEAD")
+	b.built("search", map[string]string{"search.txt": "s\n"}, searchVerdicts)
+	main := gitIn(t, b.code, "symbolic-ref", "--short", "HEAD")
+	const line = "desk: its build branch is checked out, so it was not read"
+	said := func() (bool, string) {
+		t.Helper()
+		scope := b.review("scope", nil)["scope"].([]any)
+		if len(scope) != 1 {
+			t.Fatal(scope)
+		}
+		got, said := b.settle(scope, nil)
+		return got["ready"] == true, said
+	}
+	b.record()
+	for _, to := range [][]string{{"checkout", "-q", first}, {"checkout", "-q", "--detach", first}} {
+		gitIn(t, b.code, to...)
+		if ready, text := said(); ready || !strings.Contains(text, line) {
+			t.Fatal(to, ready, text)
+		}
+	}
+	gitIn(t, b.code, "checkout", "-q", main)
+	gitIn(t, b.code, "merge", "-q", "--ff-only", first)
+	for _, to := range []string{main, first} {
+		gitIn(t, b.code, "checkout", "-q", to)
+		if _, text := said(); strings.Contains(text, line) {
+			t.Fatal(to, text)
+		}
+	}
+}
+
+// A repository on a build's branch is reviewed also when the design has none of
+// its units any more, and a branch of those alone is not.
+func TestABranchOfUnitsTheDesignDropped(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	two := newRepository(t, filepath.Join(b.root, "two"))
+	b.d.Repositories = append(b.d.Repositories, fakeforma.Repository{Name: "two", Path: two})
+	b.unit("search").Repository = "two"
+	b.save()
+	b.reviewed(map[string]string{"model.txt": "m\n"}, nil)
+	first := b.branch
+	b.plan("search")
+	b.base = gitIn(t, two, "rev-parse", "HEAD")
+	b.built("search", map[string]string{"search.txt": "s\n"}, searchVerdicts)
+	b.d.Units = b.d.Units[:1]
+	b.d.Nodes = map[string][]string{"model": {"model"}}
+	b.graph, b.d.Graph = "g2", "g2"
+	b.save()
+	scope := b.review("scope", nil)["scope"].([]any)
+	_, task := b.raw(scope)
+	gone, _ := json.Marshal(task["units_gone"])
+	if len(scope) != 2 || string(gone) != `[{"repository":"two","unit":"search"}]` {
+		t.Fatal(scope, string(gone))
+	}
+	// No eval is of the second repository, whose commit no result is of.
+	b.record()
+	if got, said := b.settle(scope, nil); got["ready"] != true {
+		t.Fatal(said)
+	}
+	// With model merged, what is left on a branch is of no unit of the design.
+	gitIn(t, b.code, "merge", "-q", "--ff-only", first)
+	p := b.plan("")
+	if p["nothing"] != true || !strings.Contains(p["summary"].(string), "The build branch of two holds no unit of the design") ||
+		!strings.Contains(p["summary"].(string), "it was not reviewed") {
+		t.Fatal(p)
+	}
+}
+
+// No command runs a judged eval, so one whose judgement is not of the code as
+// it is does not keep a branch from being ready, and is named.
+func TestAJudgementOfOtherCodeIsNamed(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.reviewed(map[string]string{"model.txt": "m\n"}, nil)
+	b.plan("search")
+	b.built("search", map[string]string{"search.txt": "s\n"}, searchVerdicts)
+	b.onTop(func(git func(...string) string) {
+		git("update-index", "--add", "--cacheinfo", "100644,"+git("rev-parse", b.branch+":model.txt")+",search.txt")
+	})
+	b.record()
+	got, said := b.settle(b.review("scope", nil)["scope"].([]any), nil)
+	if got["ready"] != true || !strings.Contains(said, "These evals are judged, and no judgement of the code as it is stands: search: "+searchID+":invariant:1") {
+		t.Fatal(got["ready"], said)
+	}
+}
+
+// A build on top of a build's branch that is checked out reviews only what it
+// added, and says that the rest was not read.
+func TestABuildOnTopOfTheCheckedOutBuildBranchIsNotAllOfIt(t *testing.T) {
+	t.Parallel()
+	b := newBench(t)
+	b.reviewed(map[string]string{"model.txt": "m\n"}, nil)
+	gitIn(t, b.code, "checkout", "-q", b.branch)
+	b.base = gitIn(t, b.code, "rev-parse", "HEAD")
+	b.plan("search")
+	b.built("search", map[string]string{"search.txt": "s\n"}, searchVerdicts)
+	b.record()
+	got, said := b.settle(b.review("scope", nil)["scope"].([]any), nil)
+	if got["ready"] != false || !strings.Contains(said, "desk: its build branch is checked out, so what that branch holds was not read") {
+		t.Fatal(got["ready"], said)
 	}
 }

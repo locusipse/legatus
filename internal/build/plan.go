@@ -173,9 +173,13 @@ func (x *step) plan() (any, error) {
 	}
 	if len(todo) == 0 {
 		if len(standing) == 0 {
-			return Planned{Nothing: true, Summary: nothingToBuild(len(done))}, nil
+			summary := nothingToBuild(len(done))
+			if len(unmerged) > 0 {
+				summary += " " + NoUnit(unmerged)
+			}
+			return Planned{Nothing: true, Summary: summary}, nil
 		}
-		return x.reviewOnly(len(done), unmerged, standing)
+		return x.reviewOnly(len(done), unmerged, standing, again, branch)
 	}
 	Order(todo)
 	waves := Waves(todo)
@@ -219,9 +223,33 @@ func (x *step) plan() (any, error) {
 	}, nil
 }
 
+// commands are those of the evals of built units that the last step of a build
+// runs again, as the question lists them.
+func (x *step) commands(units []*Unit) []string {
+	there := map[string]bool{}
+	for _, u := range x.all {
+		there[u.Unit] = u.Built.holds()
+	}
+	var out []string
+	for _, u := range units {
+		for _, e := range slices.Concat(u.Evals, u.Shared) {
+			if slices.ContainsFunc(e.Needs, func(name string) bool { return !there[name] }) {
+				continue
+			}
+			for _, argv := range e.Commands {
+				if c := "  " + shown(argv); !slices.Contains(out, c) {
+					out = append(out, c)
+				}
+			}
+		}
+	}
+	return out
+}
+
 // reviewOnly is the plan of a build with nothing to build, whose branch no
-// review has read.
-func (x *step) reviewOnly(built int, unmerged []Span, units []*Unit) (any, error) {
+// review has read: the last step of a build, on the branches as they are, then
+// the review. again are the units whose evals that step runs.
+func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, branch string) (any, error) {
 	diff, specs, evals, err := x.sizes(unmerged, units)
 	if err != nil {
 		return nil, err
@@ -241,7 +269,28 @@ func (x *step) reviewOnly(built int, unmerged []Span, units []*Unit) (any, error
 		}
 	}
 	lines = append(lines, "", fmt.Sprintf("On those branches: %s.", cut(strings.Join(names, ", "), maxListing)), "",
-		"A reviewer that wrote none of it reads the difference and the specs. It changes nothing and runs nothing.")
+		"First the evals are checked as at the end of a build, and their results recorded; this calls no model.")
+	question := func(again []*Unit) string {
+		all := slices.Clone(lines)
+		if commands := x.commands(again); len(commands) > 0 {
+			all = append(append(all, "These commands of the evals run on this machine as you, with no sandbox, on code a model wrote:"), commands...)
+		} else {
+			all = append(all, "No eval names a command.")
+		}
+		return strings.Join(append(all, "", "Then a reviewer that wrote none of it reads the difference and the specs. It changes nothing and runs nothing."), "\n")
+	}
+	summary := question(again)
+	if len(summary) > maxPlanSummary && x.in.Node != "" {
+		again = slices.DeleteFunc(slices.Clone(again), func(u *Unit) bool { return !slices.Contains(x.u.Selected, u.Unit) })
+		summary = question(again)
+	}
+	if len(summary) > maxPlanSummary {
+		return refusal("too-large", "the question cannot show every command of the evals: name a smaller node, as in 'lgs build <node>'")
+	}
+	var only []string
+	for _, u := range again {
+		only = append(only, u.Unit)
+	}
 	typical, most := reviewEstimate(diff, specs, evals), min(reviewMostUSD, x.in.MaxUSD)
 	cost := fmt.Sprintf("The review: typically %.2f USD, at most %.2f. "+
 		"Typical is its difference, specs and evals read once, at 3 USD a million tokens read and 15 a million written.", typical, most)
@@ -249,7 +298,7 @@ func (x *step) reviewOnly(built int, unmerged []Span, units []*Unit) (any, error
 		cost += " The typical cost is over the limit, so there would be no review: --max-cost sets the limit."
 	}
 	return Planned{
-		Summary: strings.Join(lines, "\n"), Cost: cost + "\n\nApprove to start.", Graph: x.u.Graph, Repositories: repositories,
+		Summary: summary, Cost: cost + "\n\nApprove to start.", Graph: x.u.Graph, Branch: branch, Repositories: repositories, Only: only,
 		Review: &planReview{Most: most, Typical: typical}, ReviewOnly: true,
 	}, nil
 }
@@ -260,9 +309,6 @@ func (x *step) sizes(unmerged []Span, units []*Unit) (diff, specs, evals int, er
 	var names []string
 	for _, u := range units {
 		names = append(names, u.Unit)
-	}
-	if len(names) == 0 {
-		return 0, 0, 0, nil
 	}
 	answer, err := x.t.Units(x.ctx, x.in.Project, "", nil, names...)
 	switch {
