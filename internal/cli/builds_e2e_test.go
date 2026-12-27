@@ -774,3 +774,33 @@ func TestACommitAfterTheReviewThatBreaksAnEval(t *testing.T) {
 	}
 	w.noWorktrees(repo)
 }
+
+// Nothing is reviewed, and nothing paid for it, while the results of the evals
+// are not recorded: the next lgs build records them and reviews.
+func TestNoReviewWhileTheResultsAreNotRecorded(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	_, repo := w.shelf(part{name: "model"})
+	w.wrapReview()
+	w.write("hook-forma", "if [ \"$1\" = results ] && [ \"$2\" != -h ] && [ -f '"+w.root+"/broken' ]; then echo 'forma broke' >&2; exit 1; fi\n")
+	w.write("broken", "")
+	// A full build, then a review alone.
+	for _, want := range []string{"Built: shelf.model", "Built, not reviewed. Nothing was built now."} {
+		term := w.begin(repo)
+		approve(term)
+		finished(t, term, want)
+		says(t, term, "The results were not recorded", "forma broke", "Not reviewed: the results of the evals were not recorded")
+		if got := w.result(repo).Review; got.Reviewed || got.Ready || w.reviews() != 0 {
+			t.Fatalf("%d turns, %+v", w.reviews(), got)
+		}
+	}
+	if err := os.Remove(filepath.Join(w.root, "broken")); err != nil {
+		t.Fatal(err)
+	}
+	term := w.begin(repo)
+	approve(term)
+	finished(t, term, "Reviewed what was built.")
+	says(t, term, "Review: no blocking finding.", "1 pass")
+	if got := w.result(repo).Review; !got.Ready || w.reviews() == 0 {
+		t.Fatalf("%d turns, %+v", w.reviews(), got)
+	}
+}

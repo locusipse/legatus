@@ -370,14 +370,15 @@ The result lists the blocking findings first, then the others. The branch is
 eval of a built unit fails, every eval that is a command has a recorded pass of
 this design on the reviewed code, and nothing was left unseen: all that was left
 out of the task was opened in whole by the reviewer. Else the result says why. A
-judged eval with no pass of the code as it is, as after a later change to what it
-judged, and an eval that cannot be run are named in the result: no command runs
-them. Findings are only reported: nothing is changed for them.
+judged eval with no pass of the code as it is, as after a later change to what
+it judged, and an eval that cannot be run are named in the result: no command
+runs them. Findings are only reported: nothing is changed for them.
 
 A repository whose checkout is on a build branch, or detached at the tip of one,
-holds that build already, which is not read, also when a newer build on top of it
-is: the result names the repository and the branch is not ready. A branch that only holds units the design no longer has is not
-reviewed, and `lgs build` says so.
+holds that build already, which is not read, also when a newer build on top of
+it is: the result names the repository and the branch is not ready. A branch
+that only holds units the design no longer has is not reviewed, and `lgs build`
+says so.
 
 A review takes at most 4 turns, is given at most 100 KB each of the difference,
 the specs and the evals, failed evals first, may open at most 100 KB over all
@@ -393,8 +394,10 @@ With nothing to build, the run first does what ends a build, so that the results
 are of the code and the design as they are: it runs the commands of the evals,
 which the question lists, and records the results. This calls no model.
 
-There is no review when a unit failed, was blocked or was not paid for, or when
-what is left of the limit is less than the review typically costs. A review
+There is no review when a unit failed, was blocked or was not paid for, when the
+results of the evals could not be recorded, which the result says with the
+reason, or when what is left of the limit is less than the review typically
+costs. The next `lgs build` tries again. A review
 that does not complete, because a turn was lost twice, its answer was not valid,
 or it ran out of turns or money, leaves the branch **built, not reviewed**, and
 the next `lgs build` does only the review, after its own question. A branch
@@ -425,17 +428,18 @@ as when the daemon is killed, is not ended.
 
 - A model turn costs at most 1 USD and takes at most ten minutes. A turn that
   reports no cost counts as its whole limit. The estimate at the gate is one
-  turn of the builder and, where evals need one, one of the judge for each
-  unit, and the review's difference, specs and evals read once; a review alone
-  is estimated as that. The limit is what is enforced. A build that stops at it keeps what it
-  committed, names the units it left, and `lgs build` again goes on with its own
-  limit.
+  turn of the builder and, where evals need one, one of the judge for each unit,
+  and the review's difference, specs and evals read once; a review alone is
+  estimated as that. The limit is what is enforced. A build that stops at it
+  keeps what it committed, names the units it left, and `lgs build` again goes
+  on with its own limit.
 - A turn of the builder or the judge is given at most 40 KB of spec and 60 KB
   of files; the reviewer's limits are under [The review](#the-review). A file
   over 40 KB is not given to any of them, and not written over.
 - 1 USD of the limit is held back from the units for the review: a turn at its
-  whole limit. When what is left would be less than the units are estimated to cost, nothing is held
-  back: the units go first, the gate says so, and there may be no review.
+  whole limit. When what is left would be less than the units are estimated to
+  cost, nothing is held back: the units go first, the gate says so, and there
+  may be no review.
 - The gate holds 16 KB. When it cannot show every command and unit, nothing is
   asked: name a smaller node. With a node, when only the commands of units
   outside it do not fit, those are not run again and are recorded as skipped.
@@ -497,12 +501,12 @@ already made is recorded in `work/applied/` and reported as made.
 
 ## What the model can do
 
-Its turns have no tool. What the projects say is given to it as data, its
-answer is checked by code and by Forma, and only your approval changes
-anything. A build's reviewer can have files of the reviewed commit read to it
-([the review](#the-review)); it can change nothing. A summary shows text of a project on one line, and each name in
-quotes, so it cannot pose as part of the question. An item whose old name is
-not one plain line is shown with its ID.
+Its turns have no tool. What the projects say is given to it as data, its answer
+is checked by code and by Forma, and only your approval changes anything. A
+build's reviewer can have files of the reviewed commit read to it ([the
+review](#the-review)); it can change nothing. A summary shows text of a project
+on one line, and each name in quotes, so it cannot pose as part of the question.
+An item whose old name is not one plain line is shown with its ID.
 
 ## Exit
 

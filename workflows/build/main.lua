@@ -262,6 +262,10 @@ local review = { reviewed = false, ready = false, findings = json.array({}), not
 local review_lines = {}
 if #failed > 0 or #blocked > 0 or #unpaid > 0 then
   review.why = "a unit failed, was blocked or was not paid for"
+elseif recorded.refused then
+  -- A review is kept and not paid for again, so none is started on results
+  -- that are not there: the next build records them and reviews.
+  review.why = "the results of the evals were not recorded"
 else
   local budget = math.floor(math.min(plan.review.most_usd, max_cost - cost) * 100 + 1e-6) / 100
   if budget < math.max(LEAST_COST, plan.review.typical_usd) then
@@ -271,7 +275,7 @@ else
     workflow.children("review", {
       workflow = REVIEW, items = { { key = "r", input = json.encode({
         project = input.project, graph = plan.graph, branch = branch, budget_usd = budget, env = input.env,
-        unrecorded = recorded.refused and recorded.why or nil, recorded_tips = recorded.tips,
+        recorded_tips = recorded.tips,
       }) } }, concurrency = 1, on_failure = "collect_all", grants = { "process.exec", "turn.call" },
     })
     local status, body = workflow.child_result("review", "r")

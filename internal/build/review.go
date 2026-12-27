@@ -934,7 +934,6 @@ type verdict struct {
 type evidence struct {
 	notShown, failing, unknown, unjudged, notRun []string
 	gone                                         []goneUnit
-	unrecorded                                   bool
 }
 
 // reviewSaid words a review of these findings, the blocking first, of which
@@ -951,10 +950,7 @@ func reviewSaid(findings []Finding, listed int, e evidence) verdict {
 	if len(e.failing) > 0 {
 		reasons = append(reasons, "an eval does not pass on the final code ("+strings.Join(capped(e.failing), ", ")+")")
 	}
-	switch {
-	case e.unrecorded:
-		reasons = append(reasons, "the results of the evals were not recorded")
-	case len(e.unknown) > 0:
+	if len(e.unknown) > 0 {
 		reasons = append(reasons, "it is not known whether the evals pass on the final code ("+strings.Join(capped(e.unknown), ", ")+")")
 	}
 	if len(e.notShown) > 0 {
@@ -1145,7 +1141,7 @@ func (x *step) reviewSettle() (any, error) {
 		}
 		return 1
 	})
-	said := evidence{notShown: notShown, gone: r.gone, unrecorded: x.in.Unrecorded != ""}
+	said := evidence{notShown: notShown, gone: r.gone}
 	said.failing, said.unknown, said.unjudged, said.notRun = r.proven(x.in.RecordedTips)
 	// Fewer findings are written out while the answer is too large.
 	for listed := min(len(findings), maxFindings); ; listed-- {

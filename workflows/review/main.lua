@@ -5,9 +5,8 @@
 --
 -- Input: {"project", "graph": the graph hash of the plan, "branch": the build's
 --         new branch, or "" when nothing was built, "budget_usd": the most the
---         review may cost, "env", "unrecorded": why the build's results are not
---         in forma, when they are not, "recorded_tips": the commit of each
---         repository that the recorded results are of}
+--         review may cost, "env", "recorded_tips": the commit of each repository
+--         that the recorded results are of}
 -- Result: {"project", "reviewed", "why": why it did not complete, or why the
 --          branch is not ready, "tips": by
 --          repository, the commit that was read, "findings", "not_shown",
@@ -253,7 +252,7 @@ if findings == nil then
 end
 
 local settled = step("settle", {
-  scope = spans, read = read, findings = findings, unopened = unopened, unrecorded = input.unrecorded,
+  scope = spans, read = read, findings = findings, unopened = unopened,
   recorded_tips = input.recorded_tips,
 })
 if settled.refused then

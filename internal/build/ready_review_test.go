@@ -112,10 +112,6 @@ func TestWhatKeepsABranchFromBeingReady(t *testing.T) {
 		if got["ready"] != false || !strings.Contains(said, "The review was not shown: desk: model.txt") {
 			t.Fatal(got["ready"], said)
 		}
-		got, said = b.settle(scope, map[string]any{"read": []ref{{"desk", "c.txt"}}, "unrecorded": "forma broke"})
-		if got["ready"] != false || !strings.Contains(said, "the results of the evals were not recorded") {
-			t.Fatal(got["ready"], said)
-		}
 	})
 }
 
