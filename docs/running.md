@@ -293,7 +293,8 @@ with `forma spec`. With nothing to build it says so and starts no run.
 Asking again while a build of the project is under way joins it: it keeps the
 node and the options it was started with, and says so when others are given. To
 start over, `lgs build --stop` first. Leaving the screen does not stop it, and
-`lgs follow <run>` shows a run again, also one that has ended.
+`lgs follow <run>` shows a run again, also one that has ended. The progress
+names the unit that each model at work is building or judging.
 
 No run is started for a design or a repository with changes that are not
 committed, a repository git cannot commit in, a unit that cannot be built

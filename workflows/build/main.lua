@@ -9,7 +9,7 @@
 -- Every read, check and write is done by `lgs step`.
 local wf = require("centurion.workflow")
 
-local UNIT = "legatus/build-unit@1"
+local UNIT = "legatus/build-unit@2"
 local LEAST_COST, MOST_COST = 0.05, 50
 local CHECK_MS = 3600000
 local AT_ONCE = 4

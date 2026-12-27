@@ -19,7 +19,7 @@ var views = map[string]run.View{
 	build.Workflow: {Step: stepWords(map[string]string{
 		"plan": "reading the design and the repositories", "rehearse": "rehearsing the build against stand-ins",
 		"stage-": "building and checking units", "record": "recording the results", "clean": "removing the worktrees",
-	})},
+	}), Working: build.Working},
 	repairWork: {Step: stepWords(map[string]string{
 		"read": "reading the projects", "propose-": "a model is proposing what replaces it",
 		"check-": "checking the proposal", "apply-": "changing the link",

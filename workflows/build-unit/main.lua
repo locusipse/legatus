@@ -19,8 +19,10 @@
 -- write or what it finds; `lgs step` does the reading and the writing.
 local wf = require("centurion.workflow")
 
+-- of is the unit the turn is for, or nil: the turn's key names it, which is how
+-- the progress of a build says what each model works on.
 local turns = 0
-local function model_turn(role, task, budget_usd)
+local function model_turn(role, task, budget_usd, of)
   local text = { type = "string" }
   local function object(required, properties)
     return { type = "object", required = json.array(required), additionalProperties = false, properties = properties }
@@ -81,7 +83,8 @@ Rules:
 
   turns = turns + 1
   -- A turn that was lost, such as with the daemon, is a value too: the run goes on and tries again.
-  local answered, lost = workflow.try_activity("turn-" .. turns, "centurion.turn@1", json.encode({
+  local key = "turn-" .. turns .. (of and ":" .. of or "")
+  local answered, lost = workflow.try_activity(key, "centurion.turn@1", json.encode({
     vendor = "claude",
     model = "sonnet",
     effort = "medium",
@@ -232,7 +235,7 @@ local function turn(role, open, failures, seen)
   if seen then
     add(seen, given.given)
   end
-  local done = model_turn(role, given.task, money)
+  local done = model_turn(role, given.task, money, unit)
   if done.cost_unknown then
     cost = cost + math.max(money, done.cost_usd)
     notes[#notes + 1] = string.format("A model turn of %s reported no cost: its whole limit of %.2f USD is counted.", unit, money)

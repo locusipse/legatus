@@ -1,0 +1,109 @@
+package run
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	etui "github.com/locusipse/etui-go"
+)
+
+// naming names what follows the colon of a step key.
+var naming = View{Working: func(key string) string {
+	_, name, _ := strings.Cut(key, ":")
+	return name
+}}
+
+func lines(seen []etui.Event) (out []string) {
+	for _, e := range seen {
+		if e.Progress != "" {
+			out = append(out, e.Progress)
+		}
+	}
+	return out
+}
+
+// follower is a run joined by a program that did not start it.
+func follower(t *testing.T, view View) (*fixture, string, func() *reader) {
+	f := newFixture(t)
+	id := f.begin(work)
+	return f, id, func() *reader {
+		d, err := f.c.daemon()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &reader{t: t, src: newSource(d, id, view)}
+	}
+}
+
+func progress(r *reader, line string) {
+	r.t.Helper()
+	r.until(func(e etui.Event) bool { return e.Progress == "a model is working: "+line })
+}
+
+func TestALineNamesWhatEachModelWorksOn(t *testing.T) {
+	f, id, join := follower(t, naming)
+	// Runs of runs, as units in groups are, at work before anyone follows.
+	f.d.Add("group", id)
+	f.d.Add("one", "group")
+	f.d.Add("two", "group")
+	f.d.Step("one", "turn-1:plain.clip")
+	f.d.Turn("one", "claude", "sonnet")
+	f.d.Step("two", "turn-1:plain.pad")
+	f.d.Turn("two", "claude", "sonnet")
+	r := join()
+	progress(r, "plain.clip (claude sonnet), plain.pad (claude sonnet)")
+	// A run that builds several units goes on with the next.
+	f.d.Step("one", "turn-2:plain.trim")
+	f.d.Turn("one", "claude", "sonnet")
+	progress(r, "plain.trim (claude sonnet), plain.pad (claude sonnet)")
+	f.d.TurnDone("one")
+	progress(r, "plain.pad (claude sonnet)")
+	want := []string{
+		"a model is working: plain.clip (claude sonnet), plain.pad (claude sonnet)",
+		"a model is working: plain.trim (claude sonnet), plain.pad (claude sonnet)",
+		"a model is working: plain.pad (claude sonnet)",
+	}
+	if got := lines(r.seen); !slices.Equal(got, want) {
+		t.Fatalf("%q", got)
+	}
+	// Each turn was asked about once, however often the run was read.
+	f.d.Step(id, "more")
+	f.d.End(id, "completed", `"Built."`)
+	r.until(func(e etui.Event) bool { return e.State == etui.Finished })
+	if f.d.Gets("one") != 2 || f.d.Gets("two") != 1 {
+		t.Fatal(f.d.Gets("one"), f.d.Gets("two"))
+	}
+}
+
+func TestAModelThatCannotBeToldIsNamedAsBefore(t *testing.T) {
+	f, id, join := follower(t, naming)
+	f.d.Add("known", id)
+	f.d.Add("unknown", id)
+	f.d.Step("known", "turn-1:plain.clip")
+	f.d.Turn("known", "claude", "sonnet")
+	// As a run of an earlier workflow keys its turns, and one with no step.
+	f.d.Step("unknown", "turn-1")
+	f.d.Turn("unknown", "claude", "sonnet")
+	f.d.Turn(id, "codex", "gpt")
+	r := join()
+	progress(r, "codex gpt, plain.clip (claude sonnet), claude sonnet")
+	f.d.End(id, "completed", `"Built."`)
+	if e := r.until(func(e etui.Event) bool { return e.State != 0 && e.State != etui.Working }); e.State != etui.Finished || e.Result != "Built." {
+		t.Fatalf("%+v", e)
+	}
+}
+
+func TestAViewThatNamesNothingAsksNothingMore(t *testing.T) {
+	f, id, join := follower(t, View{})
+	f.d.Add("child", id)
+	f.d.Step("child", "turn-1:plain.clip")
+	f.d.Turn("child", "claude", "sonnet")
+	r := join()
+	progress(r, "claude sonnet")
+	f.d.End(id, "completed", `"Repaired."`)
+	r.until(func(e etui.Event) bool { return e.State == etui.Finished })
+	if f.d.Gets("child") != 0 {
+		t.Fatal(f.d.Gets("child"))
+	}
+}
