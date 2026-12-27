@@ -71,6 +71,7 @@ func (b *bench) notShown(scope []any, read ...ref) string {
 // The reviewer is given the difference of the whole branch, the specs of the
 // units on it and what their evals gave, and nothing of the builder's.
 func TestWhatAReviewerIsGiven(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.reviewed(map[string]string{"model.txt": "the model\n"}, nil)
 	// The next build's units are on the branch with those of the first.
@@ -96,6 +97,7 @@ func TestWhatAReviewerIsGiven(t *testing.T) {
 // What is opened is read from the commit, never from the disk, and a path that
 // is not a file of the commit is refused and said.
 func TestWhatAReviewerMayNotOpen(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	outside := filepath.Join(b.root, "secret")
 	if err := os.WriteFile(outside, []byte("secret\n"), 0o600); err != nil {
@@ -175,6 +177,7 @@ func state(t *testing.T, repo string) string {
 // No step of a review writes a repository, runs a command of an eval or makes a
 // commit.
 func TestAReviewWritesNothing(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	mark := filepath.Join(b.root, "ran")
 	b.unit("model").Evals = append(b.unit("model").Evals, command(modelID+":invariant:2", "touch "+mark))
@@ -198,6 +201,7 @@ func TestAReviewWritesNothing(t *testing.T) {
 // A difference that does not fit names what is left out, which can be opened,
 // and the review says what it was not shown.
 func TestADifferenceThatDoesNotFit(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	large := strings.Repeat("a line of the file\n", 2000) // 38 KB
 	files := map[string]string{"model.txt": "m\n", "a.txt": large, "b.txt": large, "c.txt": large, "d.txt": large,
@@ -232,6 +236,7 @@ func TestADifferenceThatDoesNotFit(t *testing.T) {
 
 // Code, not the reviewer, says whether a finding is about the code.
 func TestWhatAFindingCountsAs(t *testing.T) {
+	t.Parallel()
 	specs := map[string]string{"model": "# model\n\n- A book is   never\nlost.\n", "search": "# search\n\n- Search never writes.\n"}
 	for _, x := range []struct {
 		units []string
@@ -270,6 +275,7 @@ func TestWhatAFindingCountsAs(t *testing.T) {
 // A quote is whole words of one line or paragraph of the spec, never a heading
 // or the rulings of a table.
 func TestWhatIsNoQuote(t *testing.T) {
+	t.Parallel()
 	spec := map[string]string{"m": "# model\n\n## Invariants of the whole model\n\n- A book is never lost.\n- Search never writes to the shelf,\n  and a loan never does.\n\n" +
 		"| name of it | what it holds |\n|------------|---------------|\n\nThe shelf keeps every book\nthat was given to it.\n\nNothing else is kept there.\n"}
 	for quote, kind := range map[string]string{
@@ -295,6 +301,7 @@ func TestWhatIsNoQuote(t *testing.T) {
 // The blocking findings are listed first, and one says that the branch is not
 // ready to merge.
 func TestTheBlockingFindingsAreSaidFirst(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	scope := b.reviewed(map[string]string{"model.txt": "m\n"}, nil)
 	finding := func(title string, blocking bool) map[string]any {
@@ -321,6 +328,7 @@ func TestTheBlockingFindingsAreSaidFirst(t *testing.T) {
 // The question shows what a review typically costs and the most it can cost,
 // and says what is held back for it, or that there may be none.
 func TestThePlanOfAReview(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	plan := func(usd float64) (map[string]any, string) {
 		t.Helper()

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -70,6 +71,7 @@ func stepLimit(t *testing.T) int {
 // A branch is ready only when nothing blocks, no eval fails on the final code
 // and nothing was left unseen.
 func TestWhatKeepsABranchFromBeingReady(t *testing.T) {
+	t.Parallel()
 	t.Run("a failing eval", func(t *testing.T) {
 		b := newBench(t)
 		b.unit("model").Evals[0] = command(modelID+":invariant:1", "test ! -e search.txt")
@@ -112,6 +114,7 @@ func TestWhatKeepsABranchFromBeingReady(t *testing.T) {
 
 // A submodule that moved is named, whatever the repository says to ignore.
 func TestAMovedSubmoduleIsNotLeftOut(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	head := gitIn(t, b.code, "rev-parse", "HEAD")
 	if err := os.WriteFile(filepath.Join(b.code, ".gitmodules"), []byte("[submodule \"s\"]\n\tpath = s\n\turl = ./s\n\tignore = all\n"), 0o644); err != nil {
@@ -124,8 +127,8 @@ func TestAMovedSubmoduleIsNotLeftOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.reviewed(map[string]string{"model.txt": "m\n"}, nil)
-	b.onTop(func() {
-		gitIn(t, b.code, "update-index", "--cacheinfo", "160000,"+gitIn(t, b.code, "rev-parse", "HEAD")+",s")
+	b.onTop(func(git func(...string) string) {
+		git("update-index", "--cacheinfo", "160000,"+git("rev-parse", "HEAD")+",s")
 	})
 	task := b.look(b.review("scope", nil)["scope"].([]any))
 	if r := task.Repositories[0]; !strings.Contains(strings.Join(r.Changed, " "), "s") || !strings.Contains(r.Diff, "Subproject commit") {
@@ -135,19 +138,27 @@ func TestAMovedSubmoduleIsNotLeftOut(t *testing.T) {
 
 // onTop adds a commit to the build's branch, of what change puts in an index of
 // its own.
-func (b *bench) onTop(change func()) {
+func (b *bench) onTop(change func(git func(args ...string) string)) {
 	b.t.Helper()
-	b.t.Setenv("GIT_INDEX_FILE", filepath.Join(b.root, "index"))
-	gitIn(b.t, b.code, "read-tree", b.branch)
-	change()
-	tree := gitIn(b.t, b.code, "write-tree")
-	os.Unsetenv("GIT_INDEX_FILE")
-	gitIn(b.t, b.code, "update-ref", "refs/heads/"+b.branch, gitIn(b.t, b.code, "commit-tree", tree, "-p", b.branch, "-m", "on top"))
+	git := func(args ...string) string {
+		b.t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", b.code}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_INDEX_FILE="+filepath.Join(b.root, "index"))
+		out, err := cmd.Output()
+		if err != nil {
+			b.t.Fatal(args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("read-tree", b.branch)
+	change(git)
+	git("update-ref", "refs/heads/"+b.branch, git("commit-tree", git("write-tree"), "-p", b.branch, "-m", "on top"))
 }
 
 // A step never answers more than its bundle takes: evals have their room, the
 // failed ones first, and what escaping makes too large is left out and named.
 func TestATaskFitsWhatAStepMayAnswer(t *testing.T) {
+	t.Parallel()
 	limit := stepLimit(t)
 	t.Run("many evals", func(t *testing.T) {
 		b := newBench(t)
@@ -201,6 +212,7 @@ func TestATaskFitsWhatAStepMayAnswer(t *testing.T) {
 // The count of the blocking findings is of all of them, and what is listed
 // stays under what a step may answer.
 func TestEveryBlockingFindingIsCounted(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	scope := b.reviewed(map[string]string{"model.txt": "m\n"}, nil)
 	var findings []any
@@ -218,6 +230,7 @@ func TestEveryBlockingFindingIsCounted(t *testing.T) {
 // Code on the branch of a unit that the design dropped is told to the reviewer
 // and in the result.
 func TestUnitsTheDesignNoLongerHas(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	b.reviewed(map[string]string{"model.txt": "m\n"}, nil)
 	b.plan("")
@@ -238,16 +251,17 @@ func TestUnitsTheDesignNoLongerHas(t *testing.T) {
 // A link's target is not read when it is too large to be a path, and what a
 // replaced object says of the history is not believed.
 func TestReadingABranchSafely(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
-	scope := b.reviewed(map[string]string{"model.txt": "m\n"}, nil)
-	b.onTop(func() {
+	b.reviewed(map[string]string{"model.txt": "m\n"}, nil)
+	b.onTop(func(git func(...string) string) {
 		long := filepath.Join(b.root, "long")
 		if err := os.WriteFile(long, []byte(strings.Repeat("a/", 10000)), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		gitIn(t, b.code, "update-index", "--add", "--cacheinfo", "120000,"+gitIn(t, b.code, "hash-object", "-w", long)+",link")
+		git("update-index", "--add", "--cacheinfo", "120000,"+git("hash-object", "-w", long)+",link")
 	})
-	scope = b.review("scope", nil)["scope"].([]any)
+	scope := b.review("scope", nil)["scope"].([]any)
 	o := b.look(scope, ref{"desk", "link"}).Opened[0]
 	if o.Missing != "it is, or goes through, a link whose target is no path" {
 		t.Fatalf("%.200q", o.Missing)
@@ -270,6 +284,7 @@ func TestReadingABranchSafely(t *testing.T) {
 
 // A review over two repositories reads both.
 func TestAReviewOfTwoRepositories(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	two := newRepository(t, filepath.Join(b.root, "two"))
 	b.d.Repositories = append(b.d.Repositories, fakeforma.Repository{Name: "two", Path: two})
@@ -294,6 +309,7 @@ func TestAReviewOfTwoRepositories(t *testing.T) {
 // typically costs to the run, counts the evals, and warns when the limit is
 // below that.
 func TestTheLimitsInTheQuestionOfAReview(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	node := ""
 	plan := func(usd float64) (map[string]any, string) {
