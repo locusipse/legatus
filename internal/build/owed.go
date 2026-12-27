@@ -11,17 +11,21 @@ import (
 )
 
 // What a branch owes is told here and nowhere else, from three things: the
-// latest completed review whose commits are in the branch's history, the
-// commits of the branch, and what the recorded builds say they followed up. It
-// is owed until it leaves for one of these reasons:
+// latest completed review of the work, the commits of the branches, merged ones
+// included, and what the recorded runs did to units. No workflow keeps a second
+// account: a run passes on what it did, and what follows from it is decided
+// here. It is owed until it leaves for one of these reasons:
 //
-//   - a finding, when a patch of it is on the branch: the next completed review
+//   - a finding, when a patch of it is on a branch: the next completed review
 //     says whether it is there;
 //   - a finding, when the design changed for a unit it names;
+//   - a finding, when the units it names and what requires them are merged;
 //   - a finding, when a person has committed since and the next reviewer, who is
-//     asked of it by name, says that it is gone;
-//   - a patch, when the units that require the patched one were checked and
-//     passed or were built again, or when the patched unit's design changed.
+//     asked of it by its ID, says that it is gone;
+//   - a patch, when what it changed of the unit is nothing, as answered of that
+//     very commit, or when every unit that requires the patched one was checked
+//     with it, or when the patched unit's design changed, or when both are
+//     merged.
 //
 // A branch is ready only when it owes nothing and the review's other rules hold.
 
@@ -37,7 +41,26 @@ type Owed struct {
 type OwedPatch struct {
 	Unit, Commit string // its newest such commit
 	// Whether it is known to have changed what the unit gives: else it is asked.
-	Changed bool
+	Changed   bool
+	Unchecked []string // the units that require it and were not checked with it
+}
+
+// Did is what a run of the unit workflow says it did to one unit.
+type Did struct {
+	Unit  string `json:"unit"`
+	State string `json:"state"`
+	// The commit it made, or was asked about.
+	Commit string `json:"commit,omitempty"`
+	// The answer to whether that commit changed what the unit gives to others,
+	// when it was asked.
+	Changed *bool `json:"changed,omitempty"`
+	// The commit of each repository that the unit's evals were run on.
+	On map[string]string `json:"at,omitempty"`
+}
+
+// Checked reports whether the unit's evals passed on the commits of On.
+func (d Did) Checked() bool {
+	return len(d.On) > 0 && (d.State == "holds" || d.State == "patched" || d.State == "built")
 }
 
 // A commit is one of a branch, as far as what is owed depends on it.
@@ -52,16 +75,59 @@ type since struct {
 	commits   []commit
 }
 
+// identified gives each finding that has none an ID of its own.
+func identified(findings []Finding) []Finding {
+	out, last := slices.Clone(findings), lastID(findings)
+	for i := range out {
+		if out[i].ID == "" {
+			last++
+			out[i].ID = "F" + strconv.Itoa(last)
+		}
+	}
+	return out
+}
+
+func lastID(findings []Finding) int {
+	last := 0
+	for _, f := range findings {
+		if n, err := strconv.Atoi(strings.TrimPrefix(f.ID, "F")); err == nil {
+			last = max(last, n)
+		}
+	}
+	return last
+}
+
+// titled is how many of the findings a patch of a unit is told of have each
+// title: a commit that answers a title answers them all only when it names it
+// that often.
+func titled(findings []Finding) map[string]map[string]int {
+	out, n := map[string]map[string]int{}, map[string]int{}
+	for _, f := range findings {
+		if !fixable(f) || n[f.Units[0]] == maxPatched {
+			continue
+		}
+		unit := f.Units[0]
+		if out[unit] == nil {
+			out[unit] = map[string]int{}
+		}
+		out[unit][strconv.Quote(tool.Line(f.Title, maxTitle))]++
+		n[unit]++
+	}
+	return out
+}
+
 // owedFindings sorts the findings of a review, whose units had the keys of then,
-// by what has happened since. One that a patch answers is in neither list.
-func owedFindings(findings []Finding, then map[string]string, units []*Unit, history map[string]since) (stays, asked []Finding) {
+// by what has happened since. One that a patch answers, or that names only what
+// is merged, is in neither list.
+func owedFindings(findings []Finding, then map[string]string, units []*Unit, merged map[string]bool, history map[string]since) (stays, asked []Finding) {
 	now := map[string]*Unit{}
 	for _, u := range units {
 		now[u.Unit] = u
 	}
+	titles := titled(findings)
 	for _, f := range findings {
 		var of []string // the repositories of its units
-		changed := false
+		changed, done := false, len(f.Units) > 0
 		for _, name := range f.Units {
 			u := now[name]
 			if key := then[name]; key != "" && (u == nil || u.Key != key) {
@@ -70,8 +136,11 @@ func owedFindings(findings []Finding, then map[string]string, units []*Unit, his
 			if u != nil {
 				of = append(of, u.Repository)
 			}
+			done = done && merged[name] && !slices.ContainsFunc(units, func(w *Unit) bool {
+				return w.Built.holds() && slices.Contains(w.Waits, name) && !merged[w.Unit]
+			})
 		}
-		if changed {
+		if changed || done {
 			continue
 		}
 		patched, person := false, false
@@ -80,10 +149,16 @@ func owedFindings(findings []Finding, then map[string]string, units []*Unit, his
 				continue
 			}
 			person = person || s.rewritten || slices.ContainsFunc(s.commits, func(c commit) bool { return c.unit == "" })
-			if f.Kind == KindCode && len(f.Units) == 1 && now[f.Units[0]] != nil && !s.rewritten {
+			if fixable(f) && now[f.Units[0]] != nil && !s.rewritten {
 				title := strconv.Quote(tool.Line(f.Title, maxTitle))
 				patched = patched || slices.ContainsFunc(s.commits, func(c commit) bool {
-					return c.unit == now[f.Units[0]].ID && slices.Contains(c.findings, title)
+					n := 0
+					for _, t := range c.findings {
+						if t == title {
+							n++
+						}
+					}
+					return c.unit == now[f.Units[0]].ID && n > 0 && n >= titles[f.Units[0]][title]
 				})
 			}
 		}
@@ -98,86 +173,160 @@ func owedFindings(findings []Finding, then map[string]string, units []*Unit, his
 	return stays, asked
 }
 
-// owedPatches are the units that others require whose commits, newest first in
-// logs, hold a patch that no recorded build followed up. gave are the patches
-// known to have changed what their unit gives.
-func owedPatches(units []*Unit, logs map[string][]commit, followed, gave []string) []OwedPatch {
+// owedPatches are the units with a patch that some unit requiring them was not
+// checked with. logs are the commits of each repository, newest first; merged
+// are the units whose code is merged; has says whether a commit holds another,
+// and landed whether it is merged.
+func owedPatches(units []*Unit, logs map[string][]commit, did []Did, merged map[string]bool,
+	has func(repository, of, in string) bool, landed func(repository, of string) bool) []OwedPatch {
+	// A "no" is of the commit it was asked about, and of no other.
+	no, yes := map[string]bool{}, map[string]bool{}
+	for _, d := range did {
+		if d.Commit != "" && d.Changed != nil {
+			if *d.Changed {
+				yes[d.Commit] = true
+			} else {
+				no[d.Commit] = true
+			}
+		}
+	}
 	var out []OwedPatch
 	for _, u := range units {
-		if !u.Built.holds() || !slices.ContainsFunc(units, func(w *Unit) bool { return w.Built.holds() && slices.Contains(w.Waits, u.Unit) }) {
+		if !u.Built.holds() {
 			continue
 		}
-		var patches []string
+		var requiring []string
+		for _, w := range units {
+			if w.Built.holds() && slices.Contains(w.Waits, u.Unit) {
+				requiring = append(requiring, w.Unit)
+			}
+		}
+		if len(requiring) == 0 {
+			continue
+		}
+		// Its commits of this design, newest first: all but the oldest, which
+		// built it, are patches, as is any that answers a finding.
+		var own []commit
 		for _, c := range logs[u.Repository] {
 			if c.unit != u.ID {
 				continue
 			}
-			// What an earlier design of the unit was patched for is not owed.
-			if c.key != u.Key || slices.Contains(followed, c.hash) {
+			if c.key != u.Key {
 				break
 			}
-			if len(c.findings) > 0 {
-				patches = append(patches, c.hash)
+			own = append(own, c)
+		}
+		owed := OwedPatch{Unit: u.Unit}
+		n := 0
+		for i, c := range own {
+			if i == len(own)-1 && len(c.findings) == 0 || no[c.hash] && !yes[c.hash] {
+				continue
+			}
+			open := false
+			for _, w := range requiring {
+				if merged[w] && landed(u.Repository, c.hash) || slices.ContainsFunc(did, func(d Did) bool {
+					return d.Unit == w && d.Checked() && has(u.Repository, c.hash, d.On[u.Repository])
+				}) {
+					continue
+				}
+				open = true
+				if !slices.Contains(owed.Unchecked, w) {
+					owed.Unchecked = append(owed.Unchecked, w)
+				}
+			}
+			if !open {
+				continue
+			}
+			if n++; n == 1 {
+				owed.Commit, owed.Changed = c.hash, yes[c.hash]
 			}
 		}
-		if len(patches) == 0 {
-			continue
+		if n > 0 {
+			// Of two patches it is not asked about each: they count as a change.
+			owed.Changed = owed.Changed || n > 1
+			out = append(out, owed)
 		}
-		// Of two patches it is not asked about each: they count as a change.
-		changed := len(patches) > 1 || slices.ContainsFunc(patches, func(c string) bool { return slices.Contains(gave, c) })
-		out = append(out, OwedPatch{u.Unit, patches[0], changed})
 	}
 	return out
 }
 
-// Owes is what the branches of spans owe after the review prior, which is nil
-// when none counts.
-func (a Answer) Owes(ctx context.Context, prior *Recorded, spans []Span, followed, gave []string) (Owed, error) {
+// Owes is what the branches owe after the review prior, which is nil when none
+// counts. spans are what is not merged, and did what the recorded runs did.
+func (a Answer) Owes(ctx context.Context, prior *Recorded, spans []Span, did []Did) (Owed, error) {
 	var owed Owed
-	logs, history := map[string][]commit{}, map[string]since{}
+	var failed error
+	repositories := map[string]Repository{}
+	tips, heads := map[string]string{}, map[string]string{}
+	for _, r := range a.Repositories {
+		if r.Path == "" || r.Problem != "" || r.Head == "" {
+			continue
+		}
+		repositories[r.Name], tips[r.Name], heads[r.Name] = r, r.Base, r.Head
+	}
+	unmerged := map[string]bool{}
 	for _, s := range spans {
-		i := slices.IndexFunc(a.Repositories, func(r Repository) bool { return r.Name == s.Repository })
-		if i < 0 {
-			continue
+		tips[s.Repository], heads[s.Repository], unmerged[s.Repository] = s.Tip, s.From, true
+	}
+	// Whether in holds of. A commit of a clone that is gone is in no history.
+	has := func(repository, of, in string) bool {
+		dir := repositories[repository].Path
+		if dir == "" || !objectName.MatchString(of) || !objectName.MatchString(in) || !there(ctx, dir, of) || !there(ctx, dir, in) {
+			return false
 		}
-		dir := a.Repositories[i].Path
-		log, err := commits(ctx, dir, s.From, s.Tip)
+		ok, err := contained(ctx, dir, of, in)
 		if err != nil {
-			return owed, err
+			failed = err
 		}
-		logs[s.Repository] = log
-		if prior == nil {
-			continue
-		}
-		var after since
-		if tip := prior.Tips[s.Repository]; tip != s.Tip {
-			// A commit of a clone that is gone is in no history.
-			in := objectName.MatchString(tip) && there(ctx, dir, tip)
-			if in {
-				if in, err = contained(ctx, dir, tip, s.Tip); err != nil {
-					return owed, err
-				}
-			}
-			if !in {
-				after.rewritten = true
-			} else if after.commits, err = commits(ctx, dir, tip, s.Tip); err != nil {
+		return ok
+	}
+	// Merged is what the history that was checked out before the branch holds.
+	landed := func(repository, of string) bool { return has(repository, of, heads[repository]) }
+	merged := map[string]bool{}
+	logs := map[string][]commit{}
+	for _, u := range a.Units {
+		merged[u.Unit] = u.Built.Commit != "" && landed(u.Repository, u.Built.Commit)
+		name := u.Repository
+		if tip := tips[name]; u.Built.holds() && logs[name] == nil && objectName.MatchString(tip) {
+			log, err := commits(ctx, repositories[name].Path, "", tip)
+			if err != nil {
 				return owed, err
 			}
+			logs[name] = log
 		}
-		history[s.Repository] = after
 	}
 	if prior != nil {
-		owed.Stays, owed.Asked = owedFindings(prior.Findings, prior.Keys, a.Units, history)
+		history := map[string]since{}
+		for name := range repositories {
+			then, tip := prior.Tips[name], tips[name]
+			if then == "" {
+				then = prior.Seen[name]
+			}
+			// Of a merged repository that the review did not see, nothing is known.
+			if then == "" && !unmerged[name] {
+				continue
+			}
+			var after since
+			if then != tip {
+				if !has(name, then, tip) {
+					after.rewritten = true
+				} else {
+					var err error
+					if after.commits, err = commits(ctx, repositories[name].Path, then, tip); err != nil {
+						return owed, err
+					}
+				}
+			}
+			history[name] = after
+		}
+		owed.Stays, owed.Asked = owedFindings(identified(prior.Findings), prior.Keys, a.Units, merged, history)
 	}
-	owed.Patches = owedPatches(a.Units, logs, followed, gave)
-	return owed, nil
+	owed.Patches = owedPatches(a.Units, logs, did, merged, has, landed)
+	return owed, failed
 }
 
-// Line says whether tips are of the work on the branches of spans: of it when
-// one was never merged into what is checked out, and within its history when
-// none was rewritten away.
-func (a Answer) Line(ctx context.Context, tips map[string]string, spans []Span) (of, within bool, err error) {
-	within = true
+// Of says whether tips are of the work on the branches of spans: one of them was
+// never merged into what is checked out, or is gone, as after a rewrite.
+func (a Answer) Of(ctx context.Context, tips map[string]string, spans []Span) (bool, error) {
 	for _, s := range spans {
 		tip := tips[s.Repository]
 		i := slices.IndexFunc(a.Repositories, func(r Repository) bool { return r.Name == s.Repository })
@@ -186,20 +335,19 @@ func (a Answer) Line(ctx context.Context, tips map[string]string, spans []Span) 
 		}
 		dir := a.Repositories[i].Path
 		if !objectName.MatchString(tip) || !there(ctx, dir, tip) {
-			of, within = true, false
-			continue
+			return true, nil
 		}
-		merged, err := contained(ctx, dir, tip, s.From)
-		if err != nil {
-			return false, false, err
+		if merged, err := contained(ctx, dir, tip, s.From); err != nil || !merged {
+			return !merged, err
 		}
-		in, err := contained(ctx, dir, tip, s.Tip)
-		if err != nil {
-			return false, false, err
-		}
-		of, within = of || !merged, within && in
 	}
-	return of, within, nil
+	return false, nil
+}
+
+// There reports whether a repository holds the commit that on names of it.
+func (a Answer) There(ctx context.Context, repository string, on map[string]string) bool {
+	i := slices.IndexFunc(a.Repositories, func(r Repository) bool { return r.Name == repository })
+	return i >= 0 && objectName.MatchString(on[repository]) && there(ctx, a.Repositories[i].Path, on[repository])
 }
 
 // there reports whether a repository holds a commit.
@@ -208,9 +356,16 @@ func there(ctx context.Context, dir, hash string) bool {
 	return err == nil
 }
 
-// commits are those of from..to, newest first, as their messages say them.
+// commits are those of from..to, newest first, as their messages say them. With
+// no from they are all of to's that name a unit.
 func commits(ctx context.Context, dir, from, to string) ([]commit, error) {
-	log, err := tool.GitRead(ctx, dir, nil, "--no-replace-objects", "log", "-z", "--topo-order", "--format=%H%n%B", from+".."+to)
+	args := []string{"--no-replace-objects", "log", "-z", "--topo-order", "--format=%H%n%B"}
+	if from != "" {
+		args = append(args, from+".."+to)
+	} else {
+		args = append(args, "--grep=^"+unitTrailer, to)
+	}
+	log, err := tool.GitRead(ctx, dir, nil, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: git log: %w", tool.Quoted(dir), err)
 	}

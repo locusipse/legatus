@@ -273,7 +273,22 @@ func (x *step) prepare(u *Unit, repo Repo) (any, error) {
 			return nil, err
 		}
 	}
-	return map[string]any{"unit": u.Unit, "repository": u.Repository, "path": u.Path, "branch": x.in.Branch, "tip": tip, "worktree": dir}, nil
+	// The commits the unit's evals are run on: its own repository's, and what the
+	// others hold now.
+	on := map[string]string{u.Repository: tip}
+	for _, r := range x.u.Repositories {
+		if r.Name != u.Repository {
+			other, err := x.tip(r.Name)
+			if err != nil {
+				return nil, err
+			}
+			if other != "" {
+				on[r.Name] = other
+			}
+		}
+	}
+	return map[string]any{"unit": u.Unit, "repository": u.Repository, "path": u.Path, "branch": x.in.Branch,
+		"tip": tip, "worktree": dir, "at": on}, nil
 }
 
 // worktree is where the builder of a unit works.

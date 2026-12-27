@@ -48,6 +48,8 @@ type fixUnit struct {
 	Ask     bool `json:"ask,omitempty"`
 	Gave    bool `json:"gave,omitempty"` // it is known to give something else
 	Through bool `json:"through,omitempty"`
+	// The commit the question is about: the newest that is not followed up.
+	Asked string `json:"asked,omitempty"`
 }
 
 // fixed is what a patch is told of a finding.
@@ -84,10 +86,9 @@ func (x *step) fixes(r *reviewing, findings []Finding) ([][]fixUnit, error) {
 			of[f.Units[0]] = append(of[f.Units[0]], fixed{f.Title, f.Detail, f.Quote, f.Plan, f.Evidence})
 		}
 	}
-	specs := map[string]*Unit{}
+	// Also a merged unit: a finding of it that is still owed is patched.
 	var seeds []string
-	for _, u := range r.units {
-		specs[u.Unit] = u
+	for _, u := range r.a.Units {
 		if of[u.Unit] != nil && u.Built.holds() {
 			seeds = append(seeds, u.Unit)
 		}
@@ -98,9 +99,9 @@ func (x *step) fixes(r *reviewing, findings []Finding) ([][]fixUnit, error) {
 		var units []fixUnit
 		for _, u := range wave {
 			f := fixUnitOf(r.a, u, in)
-			if branch := specs[u.Unit]; branch != nil && of[u.Unit] != nil {
+			if of[u.Unit] != nil {
 				f.Findings = of[u.Unit]
-				var tip string
+				tip := f.Base
 				for _, s := range r.spans {
 					if s.Repository == u.Repository {
 						tip = s.Tip
@@ -110,7 +111,7 @@ func (x *step) fixes(r *reviewing, findings []Finding) ([][]fixUnit, error) {
 				if err != nil {
 					return nil, err
 				}
-				f.Typical = patchEstimate(len(branch.Spec), size[0], size[1], judgedUnit(u))
+				f.Typical = patchEstimate(len(u.Spec), size[0], size[1], judgedUnit(u))
 			}
 			units = append(units, f)
 		}
@@ -179,6 +180,9 @@ func (x *step) pending(owed Owed) [][]fixUnit {
 			f := fixUnitOf(x.u, u, in)
 			p, ok := patches[u.Unit]
 			f.Ask, f.Gave, f.Through = ok && !p.Changed, ok && p.Changed, len(f.Waits) > 0
+			if f.Ask {
+				f.Asked = p.Commit
+			}
 			units = append(units, f)
 		}
 		out = append(out, units)

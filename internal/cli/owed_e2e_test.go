@@ -73,7 +73,7 @@ func TestACommitAtTheQuestionOfAFix(t *testing.T) {
 	if got := w.result(repo).Review; got.Ready || got.Reviewed || len(w.given("patch")) != before {
 		t.Errorf("%+v, %d patches", got, len(w.given("patch"))-before)
 	}
-	// The next run reviews, asks of the open finding by name, and keeps it.
+	// The next run reviews, asks of the open finding, and keeps it.
 	declined := map[string]string{"shelf.model": "no"}
 	w.replies(fakehost.Replies{Wrong: declined, Reviews: reviews(found())})
 	term = w.begin(repo)
@@ -86,12 +86,12 @@ func TestACommitAtTheQuestionOfAFix(t *testing.T) {
 	if got := w.result(repo).Review; got.Ready {
 		t.Errorf("not said to be gone: %+v", got)
 	}
-	// A person mends it, and the reviewer, asked by name, says that it is gone.
+	// A person mends it, and the reviewer names its ID as gone.
 	w.run(repo, "git", "worktree", "add", "-q", tmp, "forma/build-1")
 	w.write("person/shelf.model.txt", "mended\n")
 	w.run(tmp, "git", "commit", "-q", "-am", "mended by hand")
 	w.run(repo, "git", "worktree", "remove", tmp)
-	w.replies(fakehost.Replies{Wrong: declined, Reviews: [][]fakehost.Review{{{Gone: []string{"Wrong in shelf.model"}}}}})
+	w.replies(fakehost.Replies{Wrong: declined, Reviews: [][]fakehost.Review{{{Gone: []string{"F1"}}}}})
 	term = w.begin(repo)
 	approve(term)
 	finished(t, term, "Nothing was built now")

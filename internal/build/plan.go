@@ -91,10 +91,8 @@ type Planned struct {
 	// The units that require one whose patch was not followed up, and that one,
 	// in waves: what the run does before anything is reviewed.
 	Pending [][]fixUnit `json:"pending,omitempty"`
-	// The built units that each built unit requires, and the commit of each
-	// repository that a review alone would read.
-	Waits map[string][]string `json:"waits"`
-	Tips  map[string]string   `json:"tips,omitempty"`
+	// The commit of each repository that a review alone would read.
+	Tips map[string]string `json:"tips,omitempty"`
 	// The commit a build's branch starts from where a repository has none yet:
 	// that of every repository a fix may be committed to.
 	Bases map[string]string `json:"bases,omitempty"`
@@ -109,6 +107,9 @@ type Recorded struct {
 	EvalsOpen bool `json:"evals_open"`
 	// The key of each unit as it was read: a unit with another has changed.
 	Keys map[string]string `json:"keys,omitempty"`
+	// The commit each repository stood at, also one the review read nothing of,
+	// as one that was merged: what comes after it is new to the review.
+	Seen map[string]string `json:"seen,omitempty"`
 }
 
 // Fixable reports whether the review has a finding that is patched.
@@ -154,23 +155,7 @@ func (x *step) owes(unmerged []Span) (Owed, error) {
 	if x.in.Recorded != nil {
 		prior = x.in.Recorded
 	}
-	return x.u.Owes(x.ctx, prior, unmerged, x.in.Settled, x.in.Gave)
-}
-
-// waits is what each unit requires, of those that are built or that this run
-// builds: the ones a patch of it can have to be followed up in.
-func (x *step) waits() map[string][]string {
-	built := map[string]bool{}
-	for _, u := range x.u.Units {
-		built[u.Unit] = u.Built.holds() || slices.Contains(x.u.Selected, u.Unit)
-	}
-	out := map[string][]string{}
-	for _, u := range x.u.Units {
-		if built[u.Unit] {
-			out[u.Unit] = slices.DeleteFunc(append([]string{}, u.Waits...), func(w string) bool { return !built[w] })
-		}
-	}
-	return out
+	return x.u.Owes(x.ctx, prior, unmerged, x.in.Did)
 }
 
 // plan says what a build would do.
@@ -310,7 +295,7 @@ func (x *step) plan() (any, error) {
 	return Planned{
 		Summary: summary, Cost: cost + "\n\nApprove to start.", Graph: x.u.Graph, Branch: branch,
 		Repositories: repositories, Stages: x.stages(waves), Only: only,
-		Review: reviewPlan(most, review), Bases: x.bases(), Pending: pending, Waits: x.waits(),
+		Review: reviewPlan(most, review), Bases: x.bases(), Pending: pending,
 	}, nil
 }
 
@@ -456,7 +441,7 @@ func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, bran
 	planned.Again, planned.Fix = recorded != nil, fix
 	return Planned{
 		Summary: summary, Cost: cost + never + followUp(pending) + tried + "\n\nApprove to start.", Graph: x.u.Graph, Branch: branch,
-		Repositories: repositories, Only: only, Review: planned, ReviewOnly: true, Bases: x.bases(), Pending: pending, Waits: x.waits(), Tips: Tips(unmerged),
+		Repositories: repositories, Only: only, Review: planned, ReviewOnly: true, Bases: x.bases(), Pending: pending, Tips: Tips(unmerged),
 	}, nil
 }
 

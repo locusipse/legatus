@@ -157,7 +157,7 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		return fmt.Errorf("the design has changes that are not committed: commit or restore them in %s, then run lgs build again", p.Folder)
 	}
 	var recorded, prior *review
-	var settled, gave []string
+	var did []build.Did
 	done, all := answer.Current()
 	unmerged, err := answer.Unmerged(ctx)
 	if err != nil {
@@ -178,8 +178,7 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		// What a build's branch holds is reviewed once: a review that was done is
 		// said again, unless something is left to do about it, and one that is
 		// missing is what the run does.
-		// The review that counts is the latest of this work: of the commits that
-		// are there now when it is of this design.
+		// The review that counts is the latest of this work.
 		prior, err = latestReview(ctx, c, p.ID, answer, unmerged)
 		if err != nil {
 			return err
@@ -199,10 +198,10 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 			a.say("the review was of an earlier design%s: the branch is not reviewed for this one", dropped(prior.Units, answer))
 			break
 		}
-		if settled, gave, err = followedBy(ctx, c, p.ID); err != nil {
+		if did, err = didBefore(ctx, c, answer); err != nil {
 			return err
 		}
-		owed, err := answer.Owes(ctx, &prior.Recorded, unmerged, settled, gave)
+		owed, err := answer.Owes(ctx, &prior.Recorded, unmerged, did)
 		if err != nil {
 			return err
 		}
@@ -244,12 +243,12 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	for name, value := range toolCaches(ctx) {
 		env[name] = value
 	}
-	if settled == nil {
-		if settled, gave, err = followedBy(ctx, c, p.ID); err != nil {
+	if did == nil {
+		if did, err = didBefore(ctx, c, answer); err != nil {
 			return err
 		}
 	}
-	input := map[string]any{"project": p.ID, "node": node, "max_cost_usd": max, "env": env, "settled": settled, "gave": gave}
+	input := map[string]any{"project": p.ID, "node": node, "max_cost_usd": max, "env": env, "did": did}
 	if prior != nil {
 		prior.Lines = nil
 		input["prior"] = prior
@@ -366,65 +365,46 @@ func reviewOf(ctx context.Context, c *run.Client, project string, match func(rev
 	return out, errors.Join(err, failed)
 }
 
-// latestReview is the latest completed review of the work on the branches: one
-// whose commits are in their history, else one whose commits were rewritten.
+// latestReview is the latest completed review of the work on the branches, also
+// when history was rewritten since.
 func latestReview(ctx context.Context, c *run.Client, project string, answer build.Answer, unmerged []build.Span) (*review, error) {
-	var rewritten *review
-	within, err := reviewOf(ctx, c, project, func(r review) (bool, error) {
-		of, in, err := answer.Line(ctx, r.Tips, unmerged)
-		if err != nil || !of {
-			return false, err
-		}
-		if !in && rewritten == nil {
-			rewritten = &r
-		}
-		return in, nil
-	})
-	if within == nil {
-		within = rewritten
-	}
-	return within, err
+	return reviewOf(ctx, c, project, func(r review) (bool, error) { return answer.Of(ctx, r.Tips, unmerged) })
 }
 
-// followedBy says what recorded runs hold of patches: the commits that
-// completed builds say they followed up, and those that the check of a unit,
-// also of a build that did not end, found to have changed what the unit gives.
-func followedBy(ctx context.Context, c *run.Client, project string) (settled, gave []string, err error) {
-	settled, gave = []string{}, []string{}
-	err = c.Completed(ctx, build.Workflow, func(result json.RawMessage) bool {
-		// A build's result is inside what its run ended with.
-		var r struct {
-			Result struct {
-				Project string   `json:"project"`
-				Settled []string `json:"settled"`
-			} `json:"result"`
+// didBefore is what completed runs of the unit workflow say they did to units,
+// also those of a build that did not end: every answer of whether a commit
+// changed what its unit gives, and the latest check of each unit that requires
+// another. Which project a commit is of, its name says.
+func didBefore(ctx context.Context, c *run.Client, answer build.Answer) ([]build.Did, error) {
+	requires, checked := map[string]string{}, map[string]bool{}
+	for _, u := range answer.Units {
+		if len(u.Waits) > 0 {
+			requires[u.Unit] = u.Repository
 		}
-		if json.Unmarshal(result, &r) == nil && r.Result.Project == project {
-			settled = append(settled, r.Result.Settled...)
-		}
-		return false
-	})
-	if err != nil {
-		return nil, nil, err
 	}
-	// A commit's name says the project: no other has it.
-	err = c.Completed(ctx, build.UnitWorkflow, func(result json.RawMessage) bool {
+	out := []build.Did{}
+	err := c.Completed(ctx, build.UnitWorkflow, func(result json.RawMessage) bool {
 		var r struct {
-			Units []struct {
-				Changed bool   `json:"changed"`
-				Commit  string `json:"commit"`
-			} `json:"units"`
+			Units []build.Did `json:"units"`
 		}
-		if json.Unmarshal(result, &r) == nil {
-			for _, u := range r.Units {
-				if u.Changed && u.Commit != "" {
-					gave = append(gave, u.Commit)
-				}
+		if json.Unmarshal(result, &r) != nil {
+			return false
+		}
+		// The units of a run are in the order it did them.
+		for _, d := range slices.Backward(r.Units) {
+			latest := d.Checked() && !checked[d.Unit] && requires[d.Unit] != "" && answer.There(ctx, requires[d.Unit], d.On)
+			if latest {
+				checked[d.Unit] = true
+			} else {
+				d.On = nil
+			}
+			if latest || d.Changed != nil && d.Commit != "" {
+				out = append(out, d)
 			}
 		}
 		return false
 	})
-	return settled, gave, err
+	return out, err
 }
 
 // tidy records what the commits of an ended build hold and removes its

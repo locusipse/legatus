@@ -14,13 +14,13 @@
 --          fails and nothing was left unseen,
 --          "cost_usd", "notes"}
 --
--- With input "prior": {"findings", "tips", "keys"}, what the latest completed
+-- With input "prior": {"findings", "tips", "keys", "seen"}, what the latest completed
 -- review of this work kept: `lgs step` decides from the commits since what of it
--- the branch still owes, and the reviewer is told. "followed" are the patch
--- commits whose dependents were checked. With input "again": {"read",
+-- the branch still owes, and the reviewer is told. "did" is what the runs of the
+-- unit workflow did to units. With input "again": {"read",
 -- "unopened"} no model is called: the findings of "prior" stand, and the verdict
 -- follows from them and the results as they are now; with other commits than the
--- "tips" it read there is no review. The result also has "keys", "fix": the
+-- "tips" it read there is no review. The result also has "keys", "seen", "fix": the
 -- units a round of fixing would work on, and "findings": all that is owed.
 --
 -- With input {"turn": {"task", "budget_usd"}} it takes that one model turn and
@@ -92,7 +92,7 @@ Rules:
   otherwise. A finding about what the specs do not say has no quote.
 - "evidence" names what shows the finding: a file and what in it.
 - "open_findings", when the task has them, were reported before and not fixed: do not report them again. A person has
-  changed the code since one that is marked "changed": name its title in "gone" when it is no longer so. Every other one
+  changed the code since one that is marked "changed": name its "id" in "gone" when it is no longer so. Every other one
   stays, and so does one that you do not name.
 - "plan" says for a finding with a quote how the unit's code is patched: which files change and how, in a few sentences.
   It is empty for any other finding.]]
@@ -171,11 +171,11 @@ Rules:
     each.units, each.evidence = json.array(each.units), json.array(each.evidence)
   end
   local gone = {}
-  for _, title in ipairs(type(said.gone) == "table" and said.gone or {}) do
-    if type(title) ~= "string" then
+  for _, id in ipairs(type(said.gone) == "table" and said.gone or {}) do
+    if type(id) ~= "string" then
       return invalid()
     end
-    gone[#gone + 1] = title
+    gone[#gone + 1] = id
   end
   done.reply = { read = json.array(said.read), findings = json.array(said.findings), gone = json.array(gone) }
   return done
@@ -237,7 +237,7 @@ local spans = json.array(scope.scope)
 local prior = nil
 if input.prior then
   prior = { findings = listed_findings(input.prior.findings or {}), tips = input.prior.tips or {},
-    keys = input.prior.keys or {} }
+    keys = input.prior.keys or {}, seen = input.prior.seen }
 end
 -- A verdict is said again only of the commits it is of.
 if input.again then
@@ -325,7 +325,7 @@ end
 local settled = step("settle", {
   scope = spans, read = read, findings = findings, unopened = unopened,
   recorded_tips = input.recorded_tips, again = again ~= nil, round = input.round, prior = prior, gone = gone,
-  followed = json.array(input.followed or {}),
+  did = json.array(input.did or {}),
 })
 if settled.refused then
   return ended({ why = settled.why })
@@ -334,5 +334,5 @@ return ended({
   reviewed = true, ready = settled.ready, why = settled.why, tips = scope.tips, findings = listed_findings(settled.findings),
   not_shown = json.array(settled.not_shown), lines = json.array(settled.lines),
   graph = input.graph, scope = spans, read = read, unopened = unopened, units = json.array(settled.units),
-  fix = listed_fix(settled.fix), evals_open = settled.evals_open, keys = settled.keys,
+  fix = listed_fix(settled.fix), evals_open = settled.evals_open, keys = settled.keys, seen = settled.seen,
 })
