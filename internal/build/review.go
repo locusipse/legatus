@@ -964,6 +964,37 @@ func judged(f Finding, specs map[string]string) Finding {
 	return out
 }
 
+// unasked says, of each finding whose code no repository of the review holds,
+// how it can leave: no reviewer can be asked whether it is gone.
+func (r *reviewing) unasked(findings []Finding) map[string]string {
+	out := map[string]string{}
+	for _, f := range findings {
+		var repositories, branches []string
+		reviewed := false
+		for _, u := range r.a.Units {
+			if slices.Contains(f.Units, u.Unit) && !slices.Contains(repositories, u.Repository) {
+				repositories = append(repositories, u.Repository)
+				reviewed = reviewed || slices.ContainsFunc(r.spans, func(s Span) bool { return s.Repository == u.Repository })
+			}
+		}
+		if reviewed || len(repositories) == 0 {
+			continue
+		}
+		// A build goes on only from a branch that holds all that is checked out,
+		// the latest such: a new one, numbered after all there are.
+		for _, repo := range r.a.Repositories {
+			if slices.Contains(repositories, repo.Name) {
+				branches = append(branches, fmt.Sprintf("%s%d of %s", BranchPrefix, repo.Last+1, repo.Name))
+			}
+		}
+		out[f.ID] = fmt.Sprintf("its code is merged, so no reviewer can be asked whether it is gone. Unless lgs build patches it, "+
+			"it stays until the design of %s changes, what requires it is merged too, or that repository is reviewed again: "+
+			"make a branch %s from what is checked out there, commit on it (an empty commit when the code is mended already) "+
+			"and check out your own branch again", strings.Join(f.Units, ", "), strings.Join(branches, ", "))
+	}
+	return out
+}
+
 // A verdict is what a review comes to.
 type verdict struct {
 	Ready bool     `json:"ready"`
@@ -976,6 +1007,7 @@ type evidence struct {
 	notShown, failing, unknown, unjudged, notRun []string
 	broken                                       []string // units not checked, or failing, with a patched unit they require
 	gone                                         []goneUnit
+	unasked                                      map[string]string // by finding ID, how one no reviewer is asked of leaves
 }
 
 // reviewSaid words a review of these findings, the blocking first, of which
@@ -1044,6 +1076,9 @@ func reviewSaid(findings []Finding, listed int, e evidence) verdict {
 		}
 		if f.Note != "" {
 			v.Lines = append(v.Lines, "  Note: "+f.Note+".")
+		}
+		if note := e.unasked[f.ID]; note != "" {
+			v.Lines = append(v.Lines, "  Note: "+note+".")
 		}
 	}
 	if over := len(findings) - listed; over > 0 {
@@ -1239,7 +1274,7 @@ func (x *step) reviewSettle() (any, error) {
 			findings[i].ID = "F" + strconv.Itoa(last)
 		}
 	}
-	said := evidence{notShown: notShown, gone: r.gone}
+	said := evidence{notShown: notShown, gone: r.gone, unasked: r.unasked(findings)}
 	for _, p := range owed.Patches {
 		for _, name := range p.Unchecked {
 			if line := tool.Line(name, maxEvidenced); !slices.Contains(said.broken, line) {

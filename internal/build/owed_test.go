@@ -56,15 +56,18 @@ func TestWhatABranchOwes(t *testing.T) {
 		log           []commit // newest first
 		did           []Did
 		landed        bool // the patches are merged
+		gone          bool // the repository is not in the review
 		owed, changed string
 	}{
-		"nothing since":                          {keys: keys, stays: "code design between"},
-		"a build's commits":                      {keys: keys, history: since{commits: []commit{{hash: "c", unit: "ID-x", key: "1"}}}, stays: "code design between"},
-		"a patch of it":                          {keys: keys, history: since{commits: []commit{patch("c", "code")}}, stays: "design between"},
-		"a patch of another":                     {keys: keys, history: since{commits: []commit{patch("c", "other")}}, stays: "code design between"},
-		"a person's commit":                      {keys: keys, history: since{commits: []commit{person}}, asked: "code design between"},
-		"a patch and a person":                   {keys: keys, history: since{commits: []commit{person, patch("c", "code")}}, asked: "design between"},
-		"the commits rewritten":                  {keys: keys, history: since{rewritten: true}, asked: "code design between"},
+		"nothing since":         {keys: keys, stays: "code design between"},
+		"a build's commits":     {keys: keys, history: since{commits: []commit{{hash: "c", unit: "ID-x", key: "1"}}}, stays: "code design between"},
+		"a patch of it":         {keys: keys, history: since{commits: []commit{patch("c", "code")}}, stays: "design between"},
+		"a patch of another":    {keys: keys, history: since{commits: []commit{patch("c", "other")}}, stays: "code design between"},
+		"a person's commit":     {keys: keys, history: since{commits: []commit{person}}, asked: "code design between"},
+		"a patch and a person":  {keys: keys, history: since{commits: []commit{person, patch("c", "code")}}, asked: "design between"},
+		"the commits rewritten": {keys: keys, history: since{rewritten: true}, asked: "code design between"},
+		// No reviewer can look into a repository that is not in the review.
+		"a person's, not reviewed":               {keys: keys, history: since{commits: []commit{person}}, gone: true, stays: "code design between"},
 		"the design of a unit":                   {keys: map[string]string{"a": "0", "x": "1"}},
 		"the design of another":                  {keys: map[string]string{"a": "1", "x": "0"}, stays: "code design"},
 		"merged, with what requires it unmerged": {keys: keys, merged: []string{"a", "x"}, stays: "code design between"},
@@ -94,7 +97,7 @@ func TestWhatABranchOwes(t *testing.T) {
 			for _, unit := range c.merged {
 				merged[unit] = true
 			}
-			stays, asked := owedFindings(all, c.keys, units, merged, map[string]since{"desk": c.history})
+			stays, asked := owedFindings(all, c.keys, units, merged, map[string]since{"desk": c.history}, map[string]bool{"desk": !c.gone})
 			if titles(stays) != c.stays || titles(asked) != c.asked {
 				t.Errorf("stays %q, asked %q", titles(stays), titles(asked))
 			}
@@ -122,7 +125,7 @@ func TestFindingsOfOneTitle(t *testing.T) {
 	same := Finding{Units: []string{"a"}, Blocking: true, Title: "same", Kind: KindCode}
 	for lines, want := range map[int]int{1: 2, 2: 0} {
 		c := commit{hash: "c", unit: "ID-a", key: "1", findings: slices.Repeat([]string{`"same"`}, lines)}
-		stays, _ := owedFindings([]Finding{same, same}, nil, []*Unit{u}, nil, map[string]since{"desk": {commits: []commit{c}}})
+		stays, _ := owedFindings([]Finding{same, same}, nil, []*Unit{u}, nil, map[string]since{"desk": {commits: []commit{c}}}, nil)
 		if len(stays) != want {
 			t.Errorf("%d lines: %d stay", lines, len(stays))
 		}
@@ -274,6 +277,9 @@ func (c owedCase) check(t *testing.T) {
 	var want []string // the findings still owed, by their detail
 	switch {
 	case allMerged:
+	case c.rewritten && c.mergedDesk:
+		// Nor can a reviewer look into desk, which is merged: both stay.
+		want = []string{"stays first", "stays second"}
 	case c.rewritten:
 		// No patch of a rewritten history counts: the reviewer is asked.
 		want = []string{"asked first", "asked second"}

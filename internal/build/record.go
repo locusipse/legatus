@@ -109,8 +109,18 @@ func (x *step) recorded(failures []Outcome, ran map[string]rerun) (map[string]an
 		return nil, err
 	}
 	built, broken, commits := []string{}, []string{}, map[string]string{}
-	// The commit of each repository whose code the results are of.
+	// The commit of each repository whose code the results are of, also of one
+	// with no unit built: a commit made there since a question is seen by it.
 	tips := map[string]string{}
+	for _, r := range x.u.Repositories {
+		tip, err := x.tip(r.Name)
+		if err != nil {
+			return nil, err
+		}
+		if tip != "" {
+			tips[r.Name] = tip
+		}
+	}
 	for _, u := range x.all {
 		repo, refused := x.repo(u.Repository)
 		r := records[u.ID]
