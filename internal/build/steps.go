@@ -245,6 +245,9 @@ func (x *step) prepare(u *Unit, repo Repo) (any, error) {
 		tip, err = repo.Branch(x.in.Branch, x.in.Base)
 	} else if tip, err = repo.Tip(x.in.Branch); err == nil && tip == "" {
 		tip = x.in.Base
+	} else if err == nil {
+		// Refused when a person has it checked out, before a turn is paid for.
+		tip, err = repo.Branch(x.in.Branch, x.in.Base)
 	}
 	if err != nil {
 		return stepRefusal{"branch", err.Error()}, nil
@@ -611,9 +614,22 @@ func (x *step) commitOnce(u *Unit, repo Repo, in outcomes, rechecked bool) (stri
 		return map[string]any{"unit": u.Unit, "repository": u.Repository, "branch": x.in.Branch,
 			"commit": commit, "already": already, "results": results}
 	}
-	// A patch is there when the unit has a commit after the one it patched.
+	var titles []string
+	for _, f := range x.in.Findings {
+		titles = append(titles, f.Title)
+	}
+	// A patch is there when the unit has a commit after the one it patched,
+	// and that commit answers what this one does: not one a person amended.
 	if r := records[u.ID]; r.holds() && r.Commit != x.in.Was {
-		return "", done(r.Commit, true, r.Results), nil
+		ours := true
+		if titles != nil {
+			if ours, err = answers(x.ctx, repo.Dir, r.Commit, titles...); err != nil {
+				return "", nil, err
+			}
+		}
+		if ours {
+			return "", done(r.Commit, true, r.Results), nil
+		}
 	}
 	for _, name := range u.Waits {
 		w := x.find(name)
@@ -674,10 +690,6 @@ func (x *step) commitOnce(u *Unit, repo Repo, in outcomes, rechecked bool) (stri
 		if changed && judged && r.Status == StatusPass {
 			results[i] = Result{ID: r.ID, Status: StatusSkip, Detail: "the code it was judged on changed before it was committed"}
 		}
-	}
-	var titles []string
-	for _, f := range x.in.Findings {
-		titles = append(titles, f.Title)
 	}
 	commit, err := repo.CommitTree(tree, tip, Message(u, results, tree, in.Given, titles))
 	if err != nil {

@@ -337,7 +337,8 @@ local function write(failures)
     refused = ""
     if was and reply.wrong ~= "" then
       -- Nothing of it is committed.
-      local line = step("say", { failures = string.sub(reply.wrong, 1, 2000) })
+      -- Whole: the step cuts it at a character.
+      local line = step("say", { failures = reply.wrong })
       return nil, nil, ended("declined", "the builder says the finding or its plan is wrong: " .. (line.why or "no reason"))
     end
     if #reply.write > 0 or #reply.delete > 0 then
@@ -411,6 +412,8 @@ local function build(base, check)
   end
 
   local failures, why = "", ""
+  -- What the judge found of the code that is committed, as the check read it.
+  local of_commit
   -- A check is no attempt of the builder's.
   for attempt = check and 0 or 1, ATTEMPTS do
     local wrote, not_written, over = true, nil, nil
@@ -440,6 +443,17 @@ local function build(base, check)
           verdicts, seen = json.array({}), {}
           if judged > 0 then
             local said, not_judged, stop = judge(seen)
+            -- Of what is there, an answer that did not come says nothing.
+            if attempt == 0 and not stop and (said == nil or #said == 0) then
+              said, not_judged, stop = judge(seen)
+              local passes = true
+              for _, each in ipairs(checked.results) do
+                passes = passes and each.status == "pass"
+              end
+              if not stop and passes and (said == nil or #said == 0) then
+                return ended("unchecked", "the judge gave no verdict: " .. (not_judged or "it answered none"))
+              end
+            end
             if stop then
               return stop
             end
@@ -478,6 +492,9 @@ local function build(base, check)
           found[#found + 1] = { id = each.id, status = each.status, detail = each.detail, at = taken.base }
         end
       end
+      if attempt == 0 then
+        of_commit = found
+      end
       if settled.passed and attempt == 0 then
         local holds = ended("holds")
         holds.judged = found
@@ -511,7 +528,7 @@ local function build(base, check)
     end
     if attempt == ATTEMPTS then
       local failed = ended("failed", why)
-      failed.judged = found
+      failed.judged = of_commit
       return failed
     end
   end
@@ -571,6 +588,21 @@ local function fix()
       changed[u.unit] = gives_else(out.commit)
       units[#units].changed = changed[u.unit]
       spent = spent + cost
+    end
+    -- In a check of what was not followed up, what requires this unit is
+    -- checked whether its own code changed or not.
+    if u.through and #of > 0 and (out.state == "holds" or out.state == "patched") then
+      changed[u.unit] = true
+      units[#units].changed = true
+    end
+    if u.ask and (out == nil or out.state == "holds") then
+      was = u.was
+      unit, cost, steps = u.unit, 0, (at - 1) * 1000 + 950
+      budget = math.floor((input.budget_usd - spent) * 100) / 100
+      changed[u.unit] = gives_else(u.was) or changed[u.unit] == true
+      spent = spent + cost
+      units[#units + 1] = { unit = u.unit, finding = false, state = "asked", changed = changed[u.unit],
+        of = json.array({}), judged = json.array({}) }
     end
     if out ~= nil and out.state == "stop" then
       break

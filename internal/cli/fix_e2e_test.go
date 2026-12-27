@@ -535,8 +535,8 @@ func TestAPartialReviewDoesNotCountForTheWhole(t *testing.T) {
 	says(t, term, "Review: no blocking finding.")
 }
 
-// A recorded review of another design is said again as such, with the units the
-// design no longer has.
+// A review of an earlier design is not one of this design: lgs build says so,
+// with the units it no longer has, and offers a new review.
 func TestARecordedReviewOfAnEarlierDesign(t *testing.T) {
 	w := newInstall(t, fakehost.Replies{})
 	folder, repo := w.shelf(part{name: "model"}, part{name: "clock"})
@@ -548,13 +548,11 @@ func TestARecordedReviewOfAnEarlierDesign(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.commitDesign(folder)
-	out := w.run(repo, w.lgs, "build")
-	for _, want := range []string{"the review was of an earlier design, and the design no longer has shelf.clock", "Review: no blocking finding."} {
-		if !strings.Contains(out, want) {
-			t.Error("no", want, "in", out)
-		}
-	}
-	if len(w.given("review")) != 1 {
+	term = w.begin(repo)
+	says(t, term, "the review was of an earlier design, and the design no longer has shelf.clock", "Review what is built of desk")
+	approve(term)
+	finished(t, term, "Reviewed what was built.")
+	if len(w.given("review")) != 2 {
 		t.Error(len(w.given("review")), "turns of a reviewer")
 	}
 }

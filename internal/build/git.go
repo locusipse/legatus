@@ -2,6 +2,7 @@ package build
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -339,4 +340,20 @@ func Message(u *Unit, results []Result, tree string, read, findings []string) st
 		fmt.Fprintf(&b, "%s%s\n", findingTrailer, strconv.Quote(tool.Line(title, maxTitle)))
 	}
 	return b.String()
+}
+
+// answers reports whether a commit answers a finding of a review, and each of
+// the titles that are given.
+func answers(ctx context.Context, dir, commit string, titles ...string) (bool, error) {
+	content, err := tool.GitRead(ctx, dir, nil, "--no-replace-objects", "cat-file", "commit", commit)
+	if err != nil {
+		return false, fmt.Errorf("read %s: git cat-file: %w", tool.Quoted(dir), err)
+	}
+	message := string(content) + "\n"
+	for _, title := range titles {
+		if !strings.Contains(message, "\n"+findingTrailer+strconv.Quote(tool.Line(title, maxTitle))+"\n") {
+			return false, nil
+		}
+	}
+	return strings.Contains(message, "\n"+findingTrailer), nil
 }

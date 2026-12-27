@@ -10,7 +10,10 @@
 --
 -- Input: {"project": ID, "node": a node of the design or "", "max_cost_usd": n,
 --         "env": {...}, "recorded": the recorded review of the build's branches
---         as they are, when there is one and something is left to do}
+--         as they are, when there is one and something is left to do,
+--         "settled": the patch commits that earlier builds followed up}
+-- The result's "settled" adds those of this run: a patch whose unit what
+-- requires it was not checked for is in none, and the next run checks it.
 -- Every read, check and write is done by `lgs step`.
 local wf = require("centurion.workflow")
 
@@ -85,7 +88,8 @@ local kept = input.recorded
 if kept then
   kept = { graph = kept.graph, tips = kept.tips, findings = listed_findings(kept.findings), evals_open = kept.evals_open }
 end
-local plan, planned = step("plan", { node = input.node, max_cost_usd = max_cost, recorded = kept }, 900000)
+local plan, planned = step("plan", { node = input.node, max_cost_usd = max_cost, recorded = kept,
+  settled = json.array(input.settled or {}) }, 900000)
 if plan.refused then
   return wf.fail(plan.refused, plan.why)
 end
@@ -317,11 +321,8 @@ elseif #built == 0 and #failed > 0 and not no_money then
 end
 
 local reviews = 0
--- The units that did not pass after what they require was patched, by name.
+-- The units not known to work with a patched unit they require, by name.
 local broken = {}
-for _, name in ipairs(input.recorded and input.recorded.broken or {}) do
-  broken[name] = true
-end
 local function broken_list()
   local names = {}
   for name in pairs(broken) do
@@ -332,8 +333,9 @@ local function broken_list()
 end
 
 -- One review of the branch in a child run, or nil and why there was none. With
--- again, the findings of an earlier one stand and no model is called.
-local function review_branch(again)
+-- again, the findings of an earlier one stand, for the commits it read, and no
+-- model is called. carried are findings that stay whatever the review says.
+local function review_branch(again, carried)
   local budget = math.floor(math.max(0, math.min(plan.review.most_usd, max_cost - cost)) * 100 + 1e-6) / 100
   if not again and budget < math.max(LEAST_COST, plan.review.typical_usd) then
     return nil, "the cost limit is reached"
@@ -344,12 +346,13 @@ local function review_branch(again)
   local kept = nil
   if again then
     kept = { findings = listed_findings(again.findings), read = json.array(again.read or {}),
-      unopened = json.array(again.unopened or {}) }
+      unopened = json.array(again.unopened or {}), tips = again.tips }
   end
   workflow.children(group, {
     workflow = REVIEW, items = { { key = "r", input = json.encode({
       project = input.project, graph = plan.graph, branch = branch, budget_usd = math.max(budget, LEAST_COST),
       env = input.env, recorded_tips = recorded.tips, again = kept, broken = broken_list(), round = reviews,
+      carried = carried and listed_findings(carried) or json.array({}),
     }) } }, concurrency = 1, on_failure = "collect_all", grants = { "process.exec", "turn.call" },
   })
   local status, body = workflow.child_result(group, "r")
@@ -392,6 +395,60 @@ local function titles(findings)
   return json.array(out)
 end
 
+-- What the rounds learned, by unit: what it requires, whether it was checked,
+-- whether it gives something else, the commit of its patch, and why a finding
+-- of it that was tried was not fixed.
+local waits_of, heard, changed_of, patch_of, tried = {}, {}, {}, {}, {}
+
+local function finding_key(unit, title)
+  return unit .. "\n" .. title
+end
+
+-- The units that require one, also through others, in order of name.
+local function below(name)
+  local found, out = {}, {}
+  local function add(of)
+    for unit, waits in pairs(waits_of) do
+      for _, required in ipairs(waits) do
+        if required == of and not found[unit] then
+          found[unit], out[#out + 1] = true, unit
+          add(unit)
+        end
+      end
+    end
+  end
+  add(name)
+  table.sort(out)
+  return out
+end
+
+-- Whether what requires a unit was checked, as far as what it gives changed.
+local function followed(name)
+  if not changed_of[name] then
+    return true
+  end
+  for unit, waits in pairs(waits_of) do
+    for _, required in ipairs(waits) do
+      if required == name and not (heard[unit] and followed(unit)) then
+        return false
+      end
+    end
+  end
+  return true
+end
+
+local function settled(name)
+  if not heard[name] or not followed(name) then
+    return false
+  end
+  for _, unit in ipairs(below(name)) do
+    if broken[unit] then
+      return false
+    end
+  end
+  return true
+end
+
 -- One round of fixing: the units of the waves, one wave after another and the
 -- units of a wave at the same time, with at most allowance child runs. Answers
 -- what it did, and whether it committed anything.
@@ -410,6 +467,11 @@ local function round(number, waves, reserve, allowance)
     end
   end
   local per_wave = math.max(1, allowance // #groups)
+  for _, wave in ipairs(waves) do
+    for _, u in ipairs(wave) do
+      waits_of[u.unit] = u.waits
+    end
+  end
 
   local function left_out(u, why)
     if #u.findings > 0 then
@@ -427,7 +489,7 @@ local function round(number, waves, reserve, allowance)
   for g, group in ipairs(groups) do
     local units, among, names = {}, {}, {}
     for _, u in ipairs(group) do
-      local needed = #u.findings > 0
+      local needed = #u.findings > 0 or u.ask == true
       for _, required in ipairs(u.waits) do
         needed = needed or changed[required] or among[required]
       end
@@ -457,7 +519,8 @@ local function round(number, waves, reserve, allowance)
         local sent = {}
         for i, u in ipairs(list) do
           sent[i] = { unit = u.unit, base = (plan.bases or {})[u.repository] or u.base, was = u.was,
-            waits = json.array(u.waits), findings = json.array(u.findings), required = u.required }
+            waits = json.array(u.waits), findings = json.array(u.findings), required = u.required,
+            ask = u.ask, through = u.through }
         end
         budgets[at] = math.floor(room * #list / #units * 100) / 100
         items[at] = { key = "b" .. at, input = json.encode({
@@ -477,6 +540,12 @@ local function round(number, waves, reserve, allowance)
           cost = cost + budgets[at]
           for _, u in ipairs(list) do
             left_out(u, "its run ended " .. status)
+            -- Whether it committed a patch is not known.
+            if u.required then
+              for _, name in ipairs(below(u.unit)) do
+                broken[name] = true
+              end
+            end
           end
           -- What it committed is not known: the branch is reviewed again.
           committed = true
@@ -496,9 +565,17 @@ local function round(number, waves, reserve, allowance)
             for _, verdict in ipairs(done_to.judged) do
               rejudged[#rejudged + 1] = verdict
             end
-            if done_to.state == "patched" then
-              committed, broken[u.unit] = true, nil
+            if done_to.state == "asked" then
+              heard[u.unit], patch_of[u.unit] = true, u.was
+              changed_of[u.unit], changed[u.unit] = done_to.changed == true, done_to.changed == true
+              if not done_to.changed then
+                entry.unchanged = entry.unchanged or {}
+                entry.unchanged[#entry.unchanged + 1] = u.unit
+              end
+            elseif done_to.state == "patched" then
+              committed, broken[u.unit], heard[u.unit] = true, nil, true
               changed[u.unit] = done_to.changed == true
+              changed_of[u.unit], patch_of[u.unit] = changed[u.unit], done_to.commit
               if done_to.finding then
                 entry.fixed[#entry.fixed + 1] = { unit = u.unit, repository = u.repository, commit = done_to.commit,
                   findings = titles(u.findings) }
@@ -512,15 +589,25 @@ local function round(number, waves, reserve, allowance)
                 entry.unchanged[#entry.unchanged + 1] = u.unit
               end
             elseif done_to.state == "holds" then
-              broken[u.unit] = nil
+              broken[u.unit], heard[u.unit] = nil, true
+              -- Checked because of what it requires: what requires it is too.
+              if done_to.changed then
+                changed[u.unit], changed_of[u.unit] = true, true
+              end
               entry.requiring[#entry.requiring + 1] = { unit = u.unit, of = json.array(done_to.of), did = "its evals pass" }
             else
               local why = done_to.why or done_to.state
               if done_to.finding then
                 entry.not_fixed[#entry.not_fixed + 1] = { unit = u.unit, findings = titles(u.findings), why = why }
+                if done_to.state == "declined" or done_to.state == "failed" then
+                  for _, each in ipairs(u.findings) do
+                    tried[finding_key(u.unit, each.title)] = why
+                  end
+                end
               else
                 broken[u.unit] = true
-                entry.requiring[#entry.requiring + 1] = { unit = u.unit, of = json.array(done_to.of), did = "failed", why = why }
+                entry.requiring[#entry.requiring + 1] = { unit = u.unit, of = json.array(done_to.of),
+                  did = done_to.state == "failed" and "failed" or "not checked", why = why }
               end
             end
           end
@@ -539,15 +626,76 @@ local function round(number, waves, reserve, allowance)
   return entry, committed
 end
 
--- The review of the branch, when every unit of the plan is built, and the
--- rounds of fixing what it finds.
-local latest, why_not, rounds, fixes = nil, nil, {}, false
+-- The blocking findings of a review that no patch of the round's entry
+-- answers, each with why one was tried and not made. They stay.
+local function open_of(findings, entry)
+  local out = {}
+  for _, each in ipairs(findings) do
+    local unit, answered = each.units[1], false
+    for _, done_to in ipairs(entry and each.kind == "code" and #each.units == 1 and entry.fixed or {}) do
+      for _, title in ipairs(done_to.findings) do
+        answered = answered or (done_to.unit == unit and title == each.title)
+      end
+    end
+    if each.blocking and not answered then
+      if #each.units == 1 and tried[finding_key(unit, each.title)] then
+        each.left = tried[finding_key(unit, each.title)]
+      end
+      out[#out + 1] = each
+    end
+  end
+  return out
+end
+
+-- The review of the branch, when every unit of the plan is built, what an
+-- earlier run did not check first, and the rounds of fixing what it finds.
+local latest, why_not, rounds, fixes, patched = nil, nil, {}, false, false
+local still_open = {}
+local whole = #failed == 0 and #blocked == 0 and #unpaid == 0 and not recorded.refused
+
+local pending, checked_first = listed_fix(plan.pending or {}), false
+if #pending > 0 then
+  for _, wave in ipairs(pending) do
+    for _, u in ipairs(wave) do
+      waits_of[u.unit] = u.waits
+    end
+  end
+  local allowance = (CHILDREN - children - (FIX_ROUNDS + 1)) // (FIX_ROUNDS + 1)
+  if whole and allowance >= 1 then
+    local entry, committed = round(0, pending, hold, allowance)
+    rounds[#rounds + 1], checked_first = entry, committed
+    if committed then
+      fixes = true
+      recorded = record()
+      for _, line in ipairs(recorded.broken or {}) do
+        notes[#notes + 1] = line
+      end
+    end
+  end
+  -- What was not followed up is not known to work.
+  for _, wave in ipairs(pending) do
+    for _, u in ipairs(wave) do
+      if u.ask and not settled(u.unit) then
+        for _, name in ipairs(below(u.unit)) do
+          if not heard[name] then
+            broken[name] = true
+          end
+        end
+      end
+    end
+  end
+end
+
 if #failed > 0 or #blocked > 0 or #unpaid > 0 then
   why_not = "a unit failed, was blocked or was not paid for"
 elseif recorded.refused then
   -- A review is kept and not paid for again, so none is started on results
   -- that are not there: the next build records them and reviews.
   why_not = "the results of the evals were not recorded"
+elseif plan.review.again and checked_first then
+  -- The branch holds new commits: the recorded findings that block stay.
+  still_open = open_of(listed_findings(input.recorded.findings))
+  latest, why_not = review_branch(nil, still_open)
 elseif plan.review.again and plan.review.fix then
   latest = input.recorded
 elseif plan.review.again then
@@ -556,6 +704,7 @@ else
   latest, why_not = review_branch()
 end
 
+local uncommitted = false
 for number = 1, FIX_ROUNDS do
   if latest == nil then
     break
@@ -564,6 +713,14 @@ for number = 1, FIX_ROUNDS do
   local cheapest, found = nil, false
   for _, wave in ipairs(waves) do
     for _, u in ipairs(wave) do
+      -- What this run tried and could not fix is not tried in it again.
+      local left_to_do = {}
+      for _, each in ipairs(u.findings) do
+        if not tried[finding_key(u.unit, each.title)] then
+          left_to_do[#left_to_do + 1] = each
+        end
+      end
+      u.findings = json.array(left_to_do)
       if #u.findings > 0 then
         found = true
         if only[u.unit] and (cheapest == nil or u.typical_usd < cheapest) then
@@ -578,18 +735,23 @@ for number = 1, FIX_ROUNDS do
   -- The review that must follow a patch is held back before it starts.
   local reserve = hold
   local allowance = (CHILDREN - children - (FIX_ROUNDS + 1 - number)) // (FIX_ROUNDS + 1 - number)
+  local none = number > 1 and "No further round of fixing was started: " or "No round of fixing was started: "
   if cheapest ~= nil and max_cost - cost - reserve < math.max(LEAST_COST, cheapest) then
-    notes[#notes + 1] = "No round of fixing was started: what is left of the limit does not pay for a patch and the review after it."
+    notes[#notes + 1] = none .. "what is left of the limit does not pay for a patch and the review after it."
     break
   elseif allowance < 1 then
-    notes[#notes + 1] = "No round of fixing was started: the run can start no more child runs. Run lgs build again."
+    notes[#notes + 1] = none .. "the run can start no more child runs. Run lgs build again."
     break
   end
   local entry, committed = round(number, waves, reserve, allowance)
   rounds[#rounds + 1] = entry
+  patched = patched or #entry.fixed > 0
   if not committed then
+    uncommitted = true
+    open_of(latest.findings, entry)
     break
   end
+  still_open = open_of(latest.findings, entry)
   fixes, latest = true, nil
   recorded = record()
   for _, line in ipairs(recorded.broken or {}) do
@@ -599,11 +761,12 @@ for number = 1, FIX_ROUNDS do
     why_not = "the results of the evals were not recorded"
     break
   end
-  latest, why_not = review_branch()
+  latest, why_not = review_branch(nil, still_open)
 end
--- After a recorded review of which nothing was patched, its verdict is said
--- again with the evals as they are now.
-if plan.review.fix and not fixes and latest ~= nil then
+-- Without new commits the findings stand: they are recorded again, with why a
+-- patch was not made and the evals as they are now.
+if latest ~= nil and (uncommitted or (plan.review.fix and not fixes)) then
+  still_open = open_of(latest.findings)
   latest, why_not = review_branch(latest)
 end
 
@@ -613,6 +776,8 @@ if latest ~= nil then
   review.reviewed, review.ready, review.why = latest.reviewed, latest.ready, latest.why
   review.findings, review.not_shown = listed_findings(latest.findings), json.array(latest.not_shown)
   review.tips, review_lines = latest.tips, latest.lines
+elseif #still_open > 0 then
+  review.findings = listed_findings(still_open)
 end
 
 local lines = { "Build is done." }
@@ -677,7 +842,7 @@ local function quoted(list)
   return table.concat(out, ", ")
 end
 for _, entry in ipairs(rounds) do
-  say("Fix round " .. entry.round .. ":")
+  say(entry.round == 0 and "What requires a patched unit, which an earlier run did not check:" or "Fix round " .. entry.round .. ":")
   for _, each in ipairs(entry.fixed) do
     say("  Patched " .. each.unit .. " (" .. each.commit:sub(1, 12) .. ") for " .. quoted(each.findings))
   end
@@ -698,7 +863,7 @@ for _, entry in ipairs(rounds) do
     say("  " .. each.unit .. " requires " .. table.concat(each.of, ", ") .. ", which changed: " .. did)
   end
 end
-if fixes then
+if patched then
   say("Whether a patched finding is still there, the review after it says.")
 end
 for _, line in ipairs(notes) do
@@ -710,7 +875,10 @@ if review.reviewed then
   end
 else
   say("Not reviewed: " .. first_line(review.why or "no reason was given") .. ". The branch is not ready to merge.")
-  if (not plan.review_only or fixes) and #failed == 0 and #blocked == 0 and #unpaid == 0 then
+  for _, each in ipairs(still_open) do
+    say("Still open, and blocking: " .. each.title)
+  end
+  if (not plan.review_only or fixes or review.why == "the branch changed since its review") and #failed == 0 and #blocked == 0 and #unpaid == 0 then
     say("Run lgs build again to review it, without checking out its branch first.")
   end
 end
@@ -720,7 +888,16 @@ end
 say(string.format("Cost: %.2f USD of at most %.2f.", cost, max_cost))
 say("Nothing is merged, pushed or deleted.")
 
+local followed_up = {}
+for name, commit in pairs(patch_of) do
+  if settled(name) then
+    followed_up[#followed_up + 1] = commit
+  end
+end
+table.sort(followed_up)
+
 return wf.finish({
+  project = input.project, settled = json.array(followed_up),
   state = no_money and "stopped_at_cost" or "done", summary = table.concat(lines, "\n"), branch = branch,
   built = json.array(built), failed = json.array(failed), blocked = json.array(blocked), notes = json.array(notes),
   review = review, rounds = json.array(rounds),

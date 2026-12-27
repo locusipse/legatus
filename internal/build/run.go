@@ -60,6 +60,10 @@ type stepInput struct {
 	Recorded *Recorded `json:"recorded"`
 	// Of record: the judged evals of units that were checked after a patch.
 	Rejudged []rejudged `json:"rejudged"`
+	// Of review-look and review-settle: the findings that stay, unfixed.
+	Carried []Finding `json:"carried"`
+	// Of plan: the patch commits that an earlier build followed up.
+	Settled []string `json:"settled"`
 	// Of look, of a patch: whether it is one, and the files of the unit.
 	Patch bool `json:"patch"`
 	// Of prepare and commit: the unit's commit, when the work is on a unit that

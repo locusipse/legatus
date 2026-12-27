@@ -157,6 +157,7 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		return fmt.Errorf("the design has changes that are not committed: commit or restore them in %s, then run lgs build again", p.Folder)
 	}
 	var recorded *review
+	var settled []string
 	if done, all := answer.Current(); all {
 		unmerged, err := answer.Unmerged(ctx)
 		if err != nil {
@@ -175,26 +176,43 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		// What a build's branch holds is reviewed once: a review that was done is
 		// said again, unless something is left to do about it, and one that is
 		// missing is what the run does.
-		reviewed, err := reviewOf(ctx, c, p.ID, func(r review) (bool, error) { return r.read(ctx, answer, unmerged) })
+		// A review of an earlier design is not one of this design.
+		var earlier *review
+		reviewed, err := reviewOf(ctx, c, p.ID, func(r review) (bool, error) {
+			read, err := r.read(ctx, answer, unmerged)
+			if read && r.otherDesign(answer.Graph) {
+				if earlier == nil {
+					earlier = &r
+				}
+				return false, err
+			}
+			return read, err
+		})
 		if err != nil {
 			return err
 		}
-		if reviewed != nil {
-			other := reviewed.otherDesign(answer.Graph)
-			switch {
-			// Something is left to do: fixing, or checking the evals again.
-			case reviewed.Graph == answer.Graph && (reviewed.Fixable() || reviewed.EvalsOpen):
-				recorded = reviewed
-			default:
-				a.say("there is nothing to build: %d units are built and current, and their branch was reviewed; nothing was changed and no model was called", done)
-				if other {
-					a.say("the review was of an earlier design%s", dropped(reviewed.Units, answer))
-				}
-				for _, line := range reviewed.Lines {
-					fmt.Fprintln(a.stdout, line)
-				}
-				return nil
+		switch {
+		case reviewed != nil:
+			if settled, err = settledBy(ctx, c, p.ID); err != nil {
+				return err
 			}
+			unsettled, err := answer.Unsettled(ctx, unmerged, settled)
+			if err != nil {
+				return err
+			}
+			// Something is left to do: fixing, checking the evals again, or what
+			// requires a patched unit.
+			if reviewed.Graph == answer.Graph && (reviewed.Fixable() || reviewed.EvalsOpen || len(unsettled) > 0) {
+				recorded = reviewed
+				break
+			}
+			a.say("there is nothing to build: %d units are built and current, and their branch was reviewed; nothing was changed and no model was called", done)
+			for _, line := range reviewed.Lines {
+				fmt.Fprintln(a.stdout, line)
+			}
+			return nil
+		case earlier != nil:
+			a.say("the review was of an earlier design%s: the branch is not reviewed for this one", dropped(earlier.Units, answer))
 		}
 	}
 	// What the plan would refuse is refused before a run is started.
@@ -218,7 +236,12 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	for name, value := range toolCaches(ctx) {
 		env[name] = value
 	}
-	input := map[string]any{"project": p.ID, "node": node, "max_cost_usd": max, "env": env}
+	if settled == nil {
+		if settled, err = settledBy(ctx, c, p.ID); err != nil {
+			return err
+		}
+	}
+	input := map[string]any{"project": p.ID, "node": node, "max_cost_usd": max, "env": env, "settled": settled}
 	if recorded != nil {
 		recorded.Lines = nil // the run says its own
 		input["recorded"] = recorded
@@ -248,10 +271,13 @@ func (a *app) checkedOut(ctx context.Context, c *run.Client, project string, ans
 			"and the checkout does not. To have it reviewed, check out the commit its branch started from, then run lgs build again", built)
 		return nil
 	}
-	a.say("%s; nothing was changed and no model was called. The review of the build that is in your checkout said:", built)
 	if reviewed.otherDesign(answer.Graph) {
-		a.say("the review was of an earlier design%s", dropped(reviewed.Units, answer))
+		a.say("%s; nothing was changed. The review of the build that is in your checkout was of an earlier design%s: what is "+
+			"checked out is not reviewed for this one. To have it reviewed, check out the commit its branch started from, then "+
+			"run lgs build again", built, dropped(reviewed.Units, answer))
+		return nil
 	}
+	a.say("%s; nothing was changed and no model was called. The review of the build that is in your checkout said:", built)
 	for _, line := range reviewed.Lines {
 		fmt.Fprintln(a.stdout, line)
 	}
@@ -270,7 +296,6 @@ type review struct {
 	Unopened []json.RawMessage `json:"unopened"`
 	Units    []string          `json:"units"`
 	Fix      json.RawMessage   `json:"fix"`
-	Broken   []string          `json:"broken"`
 }
 
 // otherDesign reports whether the review is known to be of another design.
@@ -327,6 +352,27 @@ func reviewOf(ctx context.Context, c *run.Client, project string, match func(rev
 		return ok || err != nil
 	})
 	return out, errors.Join(err, failed)
+}
+
+// settledBy are the patch commits that completed builds of the project say
+// they followed up: a unit's patch that is in none has what requires it checked
+// by the next build.
+func settledBy(ctx context.Context, c *run.Client, project string) ([]string, error) {
+	out := []string{}
+	err := c.Completed(ctx, build.Workflow, func(result json.RawMessage) bool {
+		// A build's result is inside what its run ended with.
+		var r struct {
+			Result struct {
+				Project string   `json:"project"`
+				Settled []string `json:"settled"`
+			} `json:"result"`
+		}
+		if json.Unmarshal(result, &r) == nil && r.Result.Project == project {
+			out = append(out, r.Result.Settled...)
+		}
+		return false
+	})
+	return out, err
 }
 
 // tidy records what the commits of an ended build hold and removes its

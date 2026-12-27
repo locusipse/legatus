@@ -73,6 +73,8 @@ func (t Tools) rehearse(ctx context.Context, in stepInput) Rehearsed {
 		// Nor is what a recorded review would spare: the rehearsal has none.
 		j.Plan.Review.Typical, j.Plan.Review.Again, j.Plan.Review.Fix = 0, false, false
 	}
+	// What an earlier run left to check is of the real units.
+	j.Plan.Pending = nil
 	if j.Dir, err = os.MkdirTemp("", "lgs-rehearsal-"); err != nil {
 		return fail(err)
 	}

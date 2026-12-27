@@ -208,6 +208,7 @@ type reviewing struct {
 	spans []Span
 	units []*Unit // committed on the branches, in the order of the plan
 	gone  []goneUnit
+	open  []openFinding
 }
 
 // A goneUnit is a unit the design no longer has, whose build is on a branch.
@@ -507,6 +508,7 @@ type reviewTask struct {
 	EvalsMore    int                  `json:"evals_left_out_not_named,omitempty"`
 	UnitsGone    []goneUnit           `json:"units_gone"`
 	Opened       []openedFile         `json:"opened"`
+	Open         []openFinding        `json:"open_findings,omitempty"`
 }
 
 // The rooms of a task, in bytes: what does not fit in one is left out and named.
@@ -662,6 +664,7 @@ func (r *reviewing) view(read []ref, last bool) (task string, notShown []string,
 	}
 	for shift := 0; shift <= 20; shift++ {
 		t, unseen, err := r.at(read, roomsAt(shift))
+		t.Open = r.open
 		if err != nil {
 			return "", nil, err
 		}
@@ -812,6 +815,21 @@ type Finding struct {
 	Plan     string     `json:"plan,omitempty"` // of the patch, as the reviewer has it
 	Kind     string     `json:"kind,omitempty"`
 	Note     string     `json:"note,omitempty"`
+	Left     string     `json:"left,omitempty"` // why a patch of it was not made, when one was tried
+}
+
+// same reports whether two findings are one: the same title of the same units.
+func (f Finding) same(g Finding) bool {
+	sorted := func(units []string) []string { s := slices.Clone(units); slices.Sort(s); return s }
+	return f.Title == g.Title && slices.Equal(sorted(f.Units), sorted(g.Units))
+}
+
+// An openFinding is one that was reported and not fixed, as a later reviewer is
+// told of it.
+type openFinding struct {
+	Units  []string `json:"units"`
+	Title  string   `json:"title"`
+	Detail string   `json:"detail"`
 }
 
 // spaced is a text with every run of white space as one space.
@@ -952,7 +970,7 @@ type verdict struct {
 // evidence is what a review comes to besides its findings.
 type evidence struct {
 	notShown, failing, unknown, unjudged, notRun []string
-	broken                                       []string // units that did not pass after what they require changed
+	broken                                       []string // units not known to work with a patched unit they require
 	gone                                         []goneUnit
 }
 
@@ -974,7 +992,7 @@ func reviewSaid(findings []Finding, listed int, e evidence) verdict {
 		reasons = append(reasons, "it is not known whether the evals pass on the final code ("+strings.Join(capped(e.unknown), ", ")+")")
 	}
 	if len(e.broken) > 0 {
-		reasons = append(reasons, "a unit did not pass after a unit it requires was patched ("+strings.Join(capped(e.broken), ", ")+")")
+		reasons = append(reasons, "a unit that requires a patched one was not checked, or does not pass, with it ("+strings.Join(capped(e.broken), ", ")+")")
 	}
 	if len(e.notShown) > 0 {
 		reasons = append(reasons, "part of the branch was not shown to the reviewer (named at the end)")
@@ -1119,6 +1137,9 @@ func (x *step) reviewLook() (any, error) {
 	if err != nil || refused != nil {
 		return refused, err
 	}
+	for _, f := range x.in.Carried {
+		r.open = append(r.open, openFinding{f.Units, f.Title, f.Detail})
+	}
 	task, _, err := r.view(x.in.Read, x.in.Last)
 	if err != nil {
 		return nil, err
@@ -1151,13 +1172,20 @@ func (x *step) reviewSettle() (any, error) {
 	for _, u := range r.units {
 		specs[u.Unit] = u.Spec
 	}
-	findings := []Finding{}
+	// A finding that was not fixed stays as it was decided, whatever this review
+	// says of it.
+	findings := slices.Clone(x.in.Carried)
 	for _, f := range x.in.Findings {
 		// What an earlier review decided is kept as it was decided.
 		if !x.in.Decided {
 			f = judged(f, specs)
 		}
-		findings = append(findings, f)
+		if !slices.ContainsFunc(x.in.Carried, f.same) {
+			findings = append(findings, f)
+		}
+	}
+	if findings == nil {
+		findings = []Finding{}
 	}
 	slices.SortStableFunc(findings, func(a, b Finding) int {
 		switch {
@@ -1208,6 +1236,12 @@ type planReview struct {
 	// is that it has findings to patch.
 	Again bool `json:"again,omitempty"`
 	Fix   bool `json:"fix,omitempty"`
+}
+
+// reviewPlan is what a plan says of its review. The money for one is held back
+// here, for every plan.
+func reviewPlan(most, typical float64) *planReview {
+	return &planReview{Hold: reviewHoldUSD, Most: most, Typical: typical}
 }
 
 // evalSize is about the bytes of an eval in a task.
