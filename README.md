@@ -6,19 +6,19 @@ local services. Each tool also installs and runs without it.
 
 ## Status
 
-Status (2026-12-25): the commands below are built and tested against fake
+Status (2026-12-27): the commands below are built and tested against fake
 tools and local release folders; `.`, `repair`, `catch-up`, `build` and
 following have also been tried against built Forma, Planar and Centurion, with a
 stand-in for the model. So has the screen `lgs` opens alone. No release is
-published. `.` has run against a real model a few times; `build`, `repair` and
-`catch-up` never, and nothing has run on Linux.
+published. `.` has run against a real model a few times and `build` once, on a test design
+of 12 units; `repair` and `catch-up` never, and nothing has run on Linux.
 
 ## Getting started
 
-The repository is private. Sign in with `gh auth login`, then:
+There is no release yet. When there is one:
 
 ```sh
-gh release download -R locusipse/legatus -p install.sh
+curl -fsSLO https://github.com/locusipse/legatus/releases/latest/download/install.sh
 sh install.sh
 ```
 
