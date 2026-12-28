@@ -32,10 +32,10 @@ import (
 // The limits of what a profile says.
 const (
 	// MostSeconds is the most one command may be given. A step of a build that
-	// runs commands lasts an hour at most, the making of its worktree included:
-	// a command that is cut off at its own limit must fail its eval, not end
-	// the step.
-	MostSeconds = 3300
+	// runs commands lasts four hours at most, the making of its worktree
+	// included: a command that is cut off at its own limit must fail its eval,
+	// not end the step.
+	MostSeconds = 4*60*60 - 5*60
 	maxCommands = 40
 	maxWords    = 30
 	maxWord     = 200

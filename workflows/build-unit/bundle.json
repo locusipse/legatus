@@ -42,7 +42,7 @@
             "RUSTUP_HOME"
           ]
         },
-        "max_deadline_ms": 3600000,
+        "max_deadline_ms": 14400000,
         "max_output_bytes": 1048576
       }
     },

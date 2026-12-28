@@ -7,6 +7,8 @@
   screen says what waits and for whom. `lgs build` now needs a Centurion with
   pools.
 - What drafting a profile costs is taken from `lgs build --max-cost`.
+- A command of a profile may take up to 14100 seconds, and a step of a build
+  that runs commands four hours, instead of an hour.
 - `lgs build` runs the evals' commands by a profile of each repository: how long
   each may take, and which are heavy. It is kept in the project's folder, never
   in a repository. One that is missing, or out of date because a build file it

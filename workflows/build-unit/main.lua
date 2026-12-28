@@ -213,7 +213,7 @@ local ATTEMPTS, BUILD_TURNS, JUDGE_TURNS = 3, 6, 4
 local TURN_BUDGET, LEAST_BUDGET = 1, 0.05
 -- The commands of a unit's evals run one after another, each with a limit of
 -- its own.
-local CHECK_MS = 3600000
+local CHECK_MS = 14400000
 
 local spent, notes = 0, {}
 -- Of the unit being built.

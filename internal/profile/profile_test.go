@@ -123,7 +123,7 @@ func TestAFileThatCannotBeUsedIsNotWrittenOver(t *testing.T) {
 	for _, content := range []string{
 		`{"schema_version":1,"profiles":[{"repository":"desk","commands":[{"argv":["make"],"hevy":true}]}]}`,
 		`{"schema_version":1,"profiles":[{"repository":"desk","commands":[{"argv":[]}]}]}`,
-		`{"schema_version":1,"profiles":[{"repository":"desk","commands":[{"argv":["make"],"timeout_seconds":3301}]}]}`,
+		`{"schema_version":1,"profiles":[{"repository":"desk","commands":[{"argv":["make"],"timeout_seconds":14101}]}]}`,
 		`{"schema_version":2}`,
 		`{"schema_version":1} {}`,
 	} {
@@ -420,5 +420,37 @@ func TestAnAmendOrARebaseKeepsTheProfile(t *testing.T) {
 	r.git("rebase", "-q", "main")
 	if f := find(Document{Profiles: []Entry{of("main", on), of("topic", own)}}, "topic"); f.State != Current || f.Entry.Branch != "topic" {
 		t.Error("rebased:", f)
+	}
+}
+
+// A step that runs commands lasts four hours: a command is given all of them
+// but what the step needs around it, and not a second more.
+func TestTheLongestTimeACommandMayBeGiven(t *testing.T) {
+	folder := t.TempDir()
+	entry := func(seconds int) Entry {
+		return Entry{Repository: "desk", Commit: strings.Repeat("0", 40),
+			Commands: []Command{{Argv: []string{"make"}, TimeoutSeconds: seconds}}}
+	}
+	if err := Keep(folder, entry(14101)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(folder); err == nil {
+		t.Fatal("14101 seconds were taken")
+	}
+	if err := os.Remove(Path(folder)); err != nil {
+		t.Fatal(err)
+	}
+	if err := Keep(folder, entry(14100)); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := Load(folder)
+	if err != nil || doc.Profiles[0].Commands[0].TimeoutSeconds != 14100 {
+		t.Fatal(doc, err)
+	}
+	if got := Limit(doc.Profiles[0].Commands, []string{"make", "asan"}, 5*time.Minute); got != 3*time.Hour+55*time.Minute {
+		t.Error("the covered command has", got)
+	}
+	if got := Limit(doc.Profiles[0].Commands, []string{"test"}, 5*time.Minute); got != 5*time.Minute {
+		t.Error("one that is not covered has", got)
 	}
 }

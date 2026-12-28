@@ -49,7 +49,7 @@ func (w *world) system(name string, commands map[string]string) (folder, repo st
 func (w *world) keep(folder, repo, name string, heavy bool, argv ...string) {
 	w.t.Helper()
 	if err := profile.Keep(folder, profile.Entry{Repository: name, Branch: "main", Commit: w.head(repo),
-		Commands: []profile.Command{{Argv: argv, Heavy: heavy, TimeoutSeconds: 120}}}); err != nil {
+		Commands: []profile.Command{{Argv: argv, Heavy: heavy, TimeoutSeconds: profile.MostSeconds}}}); err != nil {
 		w.t.Fatal(err)
 	}
 }

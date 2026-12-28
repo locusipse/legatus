@@ -31,7 +31,7 @@ local UNIT = "legatus/build-unit@5"
 local REVIEW = "legatus/review@3"
 local DRAFT = "legatus/build-draft@1"
 local LEAST_COST, MOST_COST = 0.05, 50
-local CHECK_MS = 3600000
+local CHECK_MS = 14400000
 local AT_ONCE = 4
 -- A run has at most CHILDREN child runs; FIX_ROUNDS rounds of fixing are each
 -- followed by a review.

@@ -26,11 +26,11 @@ var frozen = map[string]struct {
 	version int
 	digest  string
 }{
-	"assess-draft":    {1, "266c9fea49f0eb1b7e84c929edc328373a350371c04918aabd5c05f8cdbedc5e"},
-	"assess":          {1, "08b6c1d32680d13677212074a5ca8a2ddd0a5b3c6f585815e257c8a48a171132"},
-	"build":           {7, "d94d4d9394ed9973b3ffa2e1b3adac2d2a01ff8a4cf69008d8ac25a1585d4400"},
+	"assess-draft":    {2, "f02f12151db28f3ba76571d4e70265dcc89c9e0ac067e57323509f3dfce384c8"},
+	"assess":          {2, "04e293be16834db3ac026c582690fe71ba6edb4d4cd5e18673f6cd72db156e30"},
+	"build":           {7, "c44fbe677bdb2a3162f883ddaaf62e63b13885ee09c8d2525f557f39794c5d5f"},
 	"build-draft":     {1, "8ce240d19717a5f1f50a8a67f3e7f39d8276e3d875c4866961e6ee680aec8d34"},
-	"build-unit":      {5, "862d3515f41783979a0345dd32e32db57651b9739ecc7b39d9b1ee06aebd19de"},
+	"build-unit":      {5, "8b6644e5285a6dcfa7ed8b70dfa930cb2e856113c4b1ac6e529b8b8d8601d3a4"},
 	"catch-up":        {3, "c10244d0aec7cbdcfb3e8f4023a3cbd14adb01fbda37d0200a67ae738a3e773d"},
 	"catch-up-draft":  {1, "b399c63f7415af9688dd6497721f3dec2a15ac9265f6b2ef5fbce3b7ec463570"},
 	"onboard":         {3, "2c0ef3053118d3440f88d720cf4b88011bc3d41b3fcdbfdf9a6e289f00b39a09"},
@@ -132,15 +132,16 @@ func TestTheWorkflowsPassTheProfilesOn(t *testing.T) {
 	}
 }
 
-// A step of a build ends after an hour. The bundles and the profile say it in
-// their own words: they agree.
+// A step of a build that runs commands ends after four hours. The bundles and
+// the profile say it in their own words: they agree.
 func TestTheHourOfAStepIsSaidAlike(t *testing.T) {
-	const step = time.Hour
+	const step = 4 * time.Hour
 	if got := time.Duration(profile.MostSeconds) * time.Second; got != step-5*time.Minute {
 		t.Error("a command of a profile may take", got, "of a step's", step)
 	}
 	ms := fmt.Sprint(step.Milliseconds())
-	for _, name := range []string{"build", "build-unit", "review"} {
+	// The review runs no command of a profile: its steps keep their hour.
+	for _, name := range []string{"build", "build-unit"} {
 		data, err := os.ReadFile(filepath.Join(root, name, "bundle.json"))
 		if err != nil {
 			t.Fatal(err)

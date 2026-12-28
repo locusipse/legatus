@@ -380,9 +380,12 @@ and a light one is not held up.
   has five minutes.
 - A command is light unless it is marked `heavy`. A heavy one waits its turn:
   see [Heavy commands](#heavy-commands).
-- `timeout_seconds` is from 1 to 3300, or 0 or absent for five minutes. A step
-  of a build ends after an hour, the making of its worktrees included, so the
-  commands of one step share that.
+- `timeout_seconds` is from 1 to 14100, or 0 or absent for five minutes. A step
+  of a build that runs commands ends after four hours, the making of its
+  worktrees included, so the commands of one step share that: a unit's checks,
+  and at the end of a build the commands of every unit whose results are
+  recorded again. A run is admitted for 24 hours, not counting waits for a
+  slot, which is the most Centurion allows.
 - The profile is out of date when a file in `files` has another hash at the
   commit to be built. A change to any other file leaves it good.
 - A build file that is added does not make it out of date: `lgs build` says in a

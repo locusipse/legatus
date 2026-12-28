@@ -26,7 +26,7 @@ end
 -- One model turn in a run of its own, or nil and why it gave nothing.
 local function draft(key, task, feedback, budget)
   workflow.children(key, {
-    workflow = "legatus/assess-draft@1",
+    workflow = "legatus/assess-draft@2",
     items = { { key = "draft", input = json.encode({ task = task, feedback = json.array(feedback), max_budget_usd = budget }) } },
     concurrency = 1,
     on_failure = "collect_all",
