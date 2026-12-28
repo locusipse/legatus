@@ -143,7 +143,7 @@ func (t Tools) Behind(ctx context.Context, ref string) (Behind, error) {
 		return out, err
 	}
 	if len(used) > 0 {
-		if out.Nodes, err = t.usedBy(ctx, out.Project, used); err != nil {
+		if out.Nodes, err = t.NodesOf(ctx, out.Project, used); err != nil {
 			return out, err
 		}
 	}
@@ -159,19 +159,34 @@ func (t Tools) copied(ctx context.Context, p Project, f func(folder string) erro
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	folder := filepath.Join(tmp, "project")
+	folder := filepath.Join(tmp, "projects", "project") // as in a home of Forma's
+	if err := os.Mkdir(filepath.Dir(folder), 0o700); err != nil {
+		return err
+	}
 	if _, err := run(ctx, nil, "git", "clone", "--quiet", "--no-hardlinks", p.Folder, folder); err != nil {
 		return fmt.Errorf("copy %s: %w", p.Folder, err)
 	}
 	return f(folder)
 }
 
-// usedBy reads the manifests of the nodes. forma shows them beside a drop, so
-// the drop is made in a copy.
-func (t Tools) usedBy(ctx context.Context, p Project, ids []string) ([]UsedBy, error) {
-	out := []UsedBy{}
-	err := t.copied(ctx, p, func(folder string) error {
-		d, err := t.drop(ctx, folder, "lgs catch-up reads the graph.")
+// maxNode is what a model turn is given of one node, in bytes.
+const maxNode = 20000
+
+// whole takes what usedBy read when it is all.
+func whole(nodes []UsedBy, left []string, err error) ([]UsedBy, error) {
+	if err == nil && len(left) > 0 {
+		err = fmt.Errorf("the node %s is too large for one model turn", quoted(left[0]))
+	}
+	return nodes, err
+}
+
+// usedBy reads the manifests of the nodes that fit in a model turn, room bytes
+// of them in all, and names those that do not. forma shows them beside a drop, so the drop is made in a
+// copy.
+func (t Tools) usedBy(ctx context.Context, p Project, ids []string, room int) (out []UsedBy, left []string, err error) {
+	out = []UsedBy{}
+	err = t.copied(ctx, p, func(folder string) error {
+		d, err := t.drop(ctx, folder, "lgs reads the graph.")
 		if err != nil {
 			return err
 		}
@@ -193,41 +208,54 @@ func (t Tools) usedBy(ctx context.Context, p Project, ids []string) ([]UsedBy, e
 			if err != nil {
 				return err
 			}
-			if len(m)+len(n.Text) > 20000 {
-				return fmt.Errorf("the node %s is too large for one model turn", quoted(n.Name))
+			if size := len(m) + len(n.Text); size > min(maxNode, room) {
+				left = append(left, n.Name)
+				continue
+			} else {
+				room -= size
 			}
 			out = append(out, UsedBy{n.ID, n.Name, string(m), n.Text})
 		}
 		return nil
 	})
-	return out, err
+	return out, left, err
 }
 
 // Draft is a change set of a catch-up, as a model gives it: the manifest of
 // an edit is JSON text.
 type Draft struct {
-	Project string `json:"project"`
-	Digest  string `json:"digest"`
-	Edits   []struct {
-		Node     string `json:"node"`
-		Manifest string `json:"manifest"`
-		Text     string `json:"text"`
-	} `json:"edits"`
-	Why string `json:"why"`
+	Project string      `json:"project"`
+	Digest  string      `json:"digest"`
+	Edits   []DraftEdit `json:"edits"`
+	Why     string      `json:"why"`
+}
+
+// A DraftEdit is an edit of one node as a model gives it. Its manifest is the
+// JSON text of the keys to write.
+type DraftEdit struct {
+	Node     string `json:"node"`
+	Manifest string `json:"manifest"`
+	Text     string `json:"text"`
 }
 
 // edits turns the draft into edits of the touched nodes, and words what they
 // change.
 func (b Behind) edits(x Draft) ([]Edit, []string, error) {
+	return editsOf(b.Nodes, x.Edits, "which is not a node whose link is touched")
+}
+
+// editsOf turns what a model drafted into edits of the nodes it may edit, and
+// words what they change. other says of any other node why it may not.
+func editsOf(nodes []UsedBy, drafted []DraftEdit, other string) ([]Edit, []string, error) {
 	var edits []Edit
 	var rows []string
 	seen := map[string]bool{}
-	for _, e := range x.Edits {
-		i := slices.IndexFunc(b.Nodes, func(n UsedBy) bool { return n.ID == e.Node })
+	for _, e := range drafted {
+		i := slices.IndexFunc(nodes, func(n UsedBy) bool { return n.ID == e.Node })
 		if i < 0 {
-			return nil, nil, fmt.Errorf("it edits %q, which is not a node whose link is touched", line(e.Node, 80))
+			return nil, nil, fmt.Errorf("it edits %q, %s", line(e.Node, 80), other)
 		}
-		node := b.Nodes[i]
+		node := nodes[i]
 		if seen[e.Node] {
 			return nil, nil, fmt.Errorf("it edits %s twice", quoted(node.Name))
 		}

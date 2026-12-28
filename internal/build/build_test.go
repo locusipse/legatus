@@ -113,6 +113,7 @@ type bench struct {
 	tools               Tools
 	graph, branch, base string
 	only                []any // whose commands the last question lists
+	tips                any   // the commits whose results the last step recorded
 }
 
 func newBench(t *testing.T) *bench {
@@ -188,7 +189,8 @@ func (b *bench) plan(node string) map[string]any {
 		b.only = only
 	}
 	if graph, ok := plan["graph"].(string); ok {
-		b.graph, b.branch = graph, plan["branch"].(string)
+		b.graph = graph
+		b.branch, _ = plan["branch"].(string)
 		b.base = plan["repositories"].([]any)[0].(map[string]any)["base"].(string)
 	}
 	return plan
@@ -504,7 +506,7 @@ func TestCommitOnceAndRecordOnlyWhatIsThere(t *testing.T) {
 	if planned(next) != "search, loans" || next["branch"] != "forma/build-2" || from != "forma/build-1" {
 		t.Fatalf("next: %v", next)
 	}
-	if only := b.plan("model"); only["nothing"] != true {
+	if only := b.plan("model"); only["review_only"] != true {
 		t.Fatalf("model only: %v", only)
 	}
 	if got := planned(b.plan("borrow")); got != "search, loans" {
@@ -861,7 +863,7 @@ func TestNoticesCodeOfAnEarlierBuild(t *testing.T) {
 	remove("notes.txt")
 	replan(4)
 	b.built("model", map[string]string{"model.txt": "model\nagain\n"}, `[]`)
-	if got := b.plan("model"); got["nothing"] != true {
+	if got := b.plan("model"); got["review_only"] != true {
 		t.Fatalf("built again for good: %v", got)
 	}
 }

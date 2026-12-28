@@ -1,0 +1,13 @@
+{
+  "name": "gives-changed",
+  "expect": {
+    "changed": "yes"
+  },
+  "input": {
+    "turn": {
+      "role": "gives",
+      "task": "{\"task\":\"gives\",\"unit\":\"search\",\"spec\":\"# search\\n\\n## Intent\\n\\nIt is search.\\n\\n## Invariants\\n\\n- Search never writes.\\n\\n## Exposes\\n\\n### `find`\\n\\nFinds a book by its title.\\n\",\"required_by\":[\"loans\"],\"files\":[{\"path\":\"search.txt\",\"before\":\"find takes a title\\n\",\"after\":\"find takes an author\\n\"}]}",
+      "budget_usd": 1
+    }
+  }
+}

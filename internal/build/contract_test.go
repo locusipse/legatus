@@ -22,7 +22,8 @@ func TestTheCommitMessageOfTheContract(t *testing.T) {
 		Key: "5e7207d565c2a99bc0fb532967926d2baa793d9e0ee6301bfd82ec7a6c675c10"}
 	results := []Result{{ID: u.ID + ":invariant:1", Status: StatusPass}, {ID: u.ID + ":budget:1", Status: StatusSkip}}
 	got := Message(u, results, "2e31cd79d191d5b722051be7ed1b00aeac2a159b",
-		[]string{"search/find.go", `model/a "quoted" name.go`, "search/find.go"})
+		[]string{"search/find.go", `model/a "quoted" name.go`, "search/find.go"},
+		[]string{`find returns "nothing" for an empty shelf`})
 	if got != string(want) {
 		t.Fatalf("got %q\nwant %q", got, want)
 	}
@@ -86,7 +87,7 @@ func TestTheAnswerOfGreenOfTheContract(t *testing.T) {
 	}
 
 	no := green("green.json", 1)
-	if no.Green || no.Graph != "65488907720a1291f505fd8cb546ad1df0a6db3b16d4e0c7bee55783444ed380" || no.Node == nil || no.Node.Name != "desk-rules" {
+	if no.Green || no.Graph != "9865cb80d04fde5dca2c5212b76ce082401dfdf027cb0f48c0ba41f64c881c8e" || no.Node == nil || no.Node.Name != "desk-rules" {
 		t.Fatalf("%+v %+v", no, no.Node)
 	}
 	want := []string{

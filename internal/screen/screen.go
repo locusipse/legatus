@@ -60,6 +60,9 @@ type Source struct {
 	// StartDaemon starts one.
 	Runs        func(context.Context) (run.Listing, error)
 	StartDaemon func(context.Context) error
+	// Left is what the latest build of each project left to the person in Forma,
+	// by the project's ID. It starts no daemon, and may be nil.
+	Left func(context.Context, []links.Project) (map[string][]string, error)
 	// Services are those of this install; Unseen says what cannot be found.
 	Services service.Set
 	Unseen   string
@@ -70,6 +73,7 @@ type Source struct {
 	mu      sync.Mutex
 	details map[string]map[string]string // by view, then item
 	names   map[string]string            // of the projects last listed, by ID
+	left    map[string]left              // of the projects last listed, by ID
 	listed  []links.Project              // what their section last got
 	reading *listing                     // the read it has not got yet
 

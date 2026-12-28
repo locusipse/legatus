@@ -1,17 +1,20 @@
 package cli
 
-// `lgs build` builds the units of a project's design that are not built. It is
-// one run, which plans, rehearses, asks the person once and builds; here it is
-// found, started or joined, and what an ended build left is tidied.
+// `lgs build` builds the units of a project's design that are not built, and has
+// the branch reviewed. It is one run, which plans, rehearses, asks the person
+// once, builds and reviews; here it is found, started or joined, and what an
+// ended build left is tidied.
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,6 +37,7 @@ var needBuild = []run.Need{
 	{Tool: "forma", Args: []string{"units", "-h"}},
 	{Tool: "forma", Args: []string{"green", "-h"}},
 	{Tool: "forma", Args: []string{"results", "-h"}},
+	{Tool: "forma", Args: []string{"ask", "-h"}},
 	{Tool: "centurion", Args: []string{"delivery", "start", "--help"}},
 }
 
@@ -116,7 +120,17 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	}
 	p, node, err := named(ctx, t, args.Node, args.Project)
 	if err != nil {
-		return err
+		// A change that was cut short may leave a design that forma cannot read.
+		notes, failed := t.RecoverAll(ctx)
+		for _, note := range notes {
+			a.say("%s", note)
+		}
+		if len(notes) == 0 || failed != nil {
+			return errors.Join(err, failed)
+		}
+		if p, node, err = named(ctx, t, args.Node, args.Project); err != nil {
+			return err
+		}
 	}
 	// One build of a project at a time.
 	req := run.Request{
@@ -135,6 +149,12 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	}
 	// What an earlier build left when it was stopped with nobody looking.
 	a.tidy(ctx, c, t, req, p.ID)
+	switch note, err := t.Recover(ctx, p.ID); {
+	case err != nil:
+		return err
+	case note != "":
+		a.say("%s", note)
+	}
 
 	g, err := t.Green(ctx, p.Folder, node)
 	if err != nil {
@@ -153,9 +173,97 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	case !answer.Committed:
 		return fmt.Errorf("the design has changes that are not committed: commit or restore them in %s, then run lgs build again", p.Folder)
 	}
-	if done, all := answer.Current(); all {
-		a.say("there is nothing to build: %d units are built and current; nothing was changed", done)
+	asked, err := t.Asked(ctx, answer)
+	if err != nil {
+		return err
+	}
+	// An answer whose change is not made comes first: what is built follows it.
+	drafts := answer.Unfollowed(node, asked)
+	for _, line := range build.Undecided(asked, p.Folder) {
+		a.say("%s", line)
+	}
+	if node != "" {
+		if line := answer.Elsewhere(asked); line != "" {
+			a.say("%s", line)
+		}
+	}
+	if drafts > 0 {
+		req.Limit = fmt.Sprintf("the models cost at most %.2f USD in all; %s; planning and the rehearsal call none, and nothing is built before you approve",
+			max, build.DraftCost(drafts, max))
+	}
+	var recorded, prior *review
+	var did []build.Did
+	done, all := answer.Current()
+	unmerged, err := answer.Unmerged(ctx)
+	if err != nil {
+		return err
+	}
+	switch {
+	case drafts > 0 && len(unmerged) == 0:
+	case all && drafts == 0:
+		if len(unmerged) == 0 {
+			return a.checkedOut(ctx, c, p.ID, answer, done)
+		}
+		switch holds, err := answer.Holds(ctx, unmerged); {
+		case err != nil:
+			return err
+		case !holds:
+			a.say("there is nothing to build: %d units are built and current; nothing was changed. %s", done, build.NoUnit(unmerged))
+			return nil
+		}
+		// What a build's branch holds is reviewed once: a review that was done is
+		// said again, unless something is left to do about it, and one that is
+		// missing is what the run does.
+		// The review that counts is the latest of this work.
+		prior, err = latestReview(ctx, c, p.ID, answer, unmerged)
+		if err != nil {
+			return err
+		}
+		if prior == nil {
+			break
+		}
+		read, err := prior.read(ctx, answer, unmerged)
+		if err != nil {
+			return err
+		}
+		if !read {
+			break
+		}
+		// A review of an earlier design is not one of this design.
+		if prior.otherDesign(answer.Graph) {
+			a.say("the review %s%s: the branch is not reviewed for this one", prior.itsDesign(), dropped(prior.Units, answer))
+			break
+		}
+		if did, err = didBefore(ctx, c, answer); err != nil {
+			return err
+		}
+		owed, err := answer.Owes(ctx, &prior.Recorded, unmerged, did, asked)
+		if err != nil {
+			return err
+		}
+		// What a review found and did not keep is found again by another, and by
+		// nothing else: without it the branch is never called ready.
+		if prior.Cut > 0 && !owed.Blocks() {
+			a.say("the last review found more than is kept: the branch is reviewed again")
+			break
+		}
+		// Something is left to do: fixing, checking the evals again, asking what
+		// was not asked, saying the verdict without what was turned down, or what
+		// requires a patched unit.
+		if owed.Patchable() || prior.EvalsOpen || owed.Changes(prior.Recorded) {
+			recorded = prior
+			break
+		}
+		a.say("there is nothing to build: %d units are built and current, and their branch was reviewed; nothing was changed and no model was called", done)
+		for _, line := range prior.Lines {
+			fmt.Fprintln(a.stdout, line)
+		}
 		return nil
+	case len(unmerged) > 0:
+		// What an earlier review left open goes into the next one.
+		if prior, err = latestReview(ctx, c, p.ID, answer, unmerged); err != nil {
+			return err
+		}
 	}
 	// What the plan would refuse is refused before a run is started.
 	switch kind, why, _, err := answer.Ready(ctx, max); {
@@ -178,10 +286,176 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	for name, value := range toolCaches(ctx) {
 		env[name] = value
 	}
-	req.Input = map[string]any{"project": p.ID, "node": node, "max_cost_usd": max, "env": env}
+	if did == nil {
+		if did, err = didBefore(ctx, c, answer); err != nil {
+			return err
+		}
+	}
+	input := map[string]any{"project": p.ID, "node": node, "max_cost_usd": max, "env": env, "did": did, "drafts": drafts > 0}
+	if prior != nil {
+		prior.Lines = nil
+		input["prior"] = prior
+	}
+	if recorded != nil {
+		recorded.Lines = nil // the run says its own
+		input["recorded"] = recorded
+	}
+	req.Input = input
 	err = c.Start(ctx, req)
 	a.tidy(ctx, c, t, req, p.ID)
 	return err
+}
+
+// checkedOut says what there is to say when what is checked out, or was merged,
+// holds all that was built: no review reads anything of it, so a recorded one
+// is said again, and else how to get one.
+func (a *app) checkedOut(ctx context.Context, c *run.Client, project string, answer build.Answer, done int) error {
+	built := fmt.Sprintf("there is nothing to build: %d units are built and current", done)
+	// With no branch of a build there is nothing that says a review was missed.
+	if !slices.ContainsFunc(answer.Repositories, func(r build.Repository) bool { return r.Last > 0 }) {
+		a.say("%s; nothing was changed", built)
+		return nil
+	}
+	reviewed, err := reviewOf(ctx, c, project, func(r review) (bool, error) { return answer.Covers(ctx, r.Tips) })
+	if err != nil {
+		return err
+	}
+	if reviewed == nil {
+		a.say("%s; nothing was changed. No review of what is checked out is recorded: lgs build reviews what a build's branch holds "+
+			"and the checkout does not. To have it reviewed, check out the commit its branch started from, then run lgs build again", built)
+		return nil
+	}
+	if reviewed.otherDesign(answer.Graph) {
+		a.say("%s; nothing was changed. The review of the build that is in your checkout %s%s: what is "+
+			"checked out is not reviewed for this one. To have it reviewed, check out the commit its branch started from, then "+
+			"run lgs build again", built, reviewed.itsDesign(), dropped(reviewed.Units, answer))
+		return nil
+	}
+	a.say("%s; nothing was changed and no model was called. The review of the build that is in your checkout said:", built)
+	for _, line := range reviewed.Lines {
+		fmt.Fprintln(a.stdout, line)
+	}
+	return nil
+}
+
+// A review is what Centurion keeps of a completed one.
+type review struct {
+	build.Recorded
+	Project  string   `json:"project"`
+	Reviewed bool     `json:"reviewed"`
+	Lines    []string `json:"lines,omitempty"`
+	// What it read, and what a verdict that is said again is made of.
+	Scope    []build.Span      `json:"scope,omitempty"`
+	Read     []json.RawMessage `json:"read"`
+	Unopened []json.RawMessage `json:"unopened"`
+	Units    []string          `json:"units"`
+	Fix      json.RawMessage   `json:"fix"`
+}
+
+// otherDesign reports whether the review is not known to be of this design.
+func (r review) otherDesign(graph string) bool { return r.Graph != graph }
+
+// itsDesign says why a review of another design is one.
+func (r review) itsDesign() string {
+	if r.Graph == "" {
+		return "does not say which design it was of"
+	}
+	return "was of an earlier design"
+}
+
+// read says whether a review read all that unmerged holds: the same tips, from
+// no later than where each difference now begins. One of a part does not count
+// for the whole.
+func (r review) read(ctx context.Context, answer build.Answer, unmerged []build.Span) (bool, error) {
+	for _, s := range unmerged {
+		if r.Tips[s.Repository] != s.Tip {
+			return false, nil
+		}
+		// A review that did not keep where it began is taken by its tips.
+		if len(r.Scope) == 0 {
+			continue
+		}
+		i := slices.IndexFunc(r.Scope, func(o build.Span) bool { return o.Repository == s.Repository })
+		if i < 0 {
+			return false, nil
+		}
+		if ok, err := answer.Begins(ctx, r.Scope[i], s); err != nil || !ok {
+			return false, err
+		}
+	}
+	return len(r.Tips) == len(unmerged), nil
+}
+
+// dropped names the units a review read that the design no longer has.
+func dropped(reviewed []string, answer build.Answer) string {
+	gone := slices.DeleteFunc(slices.Clone(reviewed), func(name string) bool {
+		return slices.ContainsFunc(answer.Units, func(u *build.Unit) bool { return u.Unit == name })
+	})
+	if len(gone) == 0 {
+		return ""
+	}
+	return ", and the design no longer has " + strings.Join(gone, ", ") + ", which the branch still holds"
+}
+
+// reviewOf is the latest completed review of the project that matches, or nil
+// when there is none.
+func reviewOf(ctx context.Context, c *run.Client, project string, match func(review) (bool, error)) (out *review, err error) {
+	var failed error
+	err = c.Completed(ctx, build.ReviewWorkflow, func(result json.RawMessage) bool {
+		var r review
+		if json.Unmarshal(result, &r) != nil || r.Project != project || !r.Reviewed {
+			return false
+		}
+		ok, err := match(r)
+		if ok {
+			out = &r
+		}
+		failed = err
+		return ok || err != nil
+	})
+	return out, errors.Join(err, failed)
+}
+
+// latestReview is the latest completed review of the work on the branches, also
+// when history was rewritten since.
+func latestReview(ctx context.Context, c *run.Client, project string, answer build.Answer, unmerged []build.Span) (*review, error) {
+	return reviewOf(ctx, c, project, func(r review) (bool, error) { return answer.Of(ctx, r.Tips, unmerged) })
+}
+
+// didBefore is what completed runs of the unit workflow say they did to units,
+// also those of a build that did not end: every answer of whether a commit
+// changed what its unit gives, and the latest check of each unit that requires
+// another. Which project a commit is of, its name says.
+func didBefore(ctx context.Context, c *run.Client, answer build.Answer) ([]build.Did, error) {
+	requires, checked := map[string]string{}, map[string]bool{}
+	for _, u := range answer.Units {
+		if len(u.Waits) > 0 {
+			requires[u.Unit] = u.Repository
+		}
+	}
+	out := []build.Did{}
+	err := c.Completed(ctx, build.UnitWorkflow, func(result json.RawMessage) bool {
+		var r struct {
+			Units []build.Did `json:"units"`
+		}
+		if json.Unmarshal(result, &r) != nil {
+			return false
+		}
+		// The units of a run are in the order it did them.
+		for _, d := range slices.Backward(r.Units) {
+			latest := d.Checked() && !checked[d.Unit] && requires[d.Unit] != "" && answer.There(ctx, requires[d.Unit], d.On)
+			if latest {
+				checked[d.Unit] = true
+			} else {
+				d.On = nil
+			}
+			if latest || d.Changed != nil && d.Commit != "" {
+				out = append(out, d)
+			}
+		}
+		return false
+	})
+	return out, err
 }
 
 // tidy records what the commits of an ended build hold and removes its

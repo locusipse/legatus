@@ -2,11 +2,42 @@
 
 ## Unreleased
 
+- `lgs build` asks you in Forma what its review finds that the design has to
+  say. A blocking finding about more than one unit gets a second look, which
+  says whether the code of one breaks its spec. A gap becomes an open question
+  and a conflict a proposed change, and the run ends waiting. A finding you turn
+  down blocks nothing until a spec of its units changes. A unit that such a
+  finding names is not patched before you decided. After any other answer
+  the next `lgs build` drafts the change of the design and asks you to accept it
+  before it plans. A review now costs at most 3 USD. The screen says which
+  projects wait for you and which can go on.
+- `lgs build` patches what its review finds that blocks and breaks a line of a
+  unit's spec, and reviews again, at most two rounds in a run, inside the cost
+  limit. The units that require a patched one have their evals run again when
+  the patch changed what it gives. A patch is a commit of the unit with a
+  `Forma-Finding` line. What a review found and no later one found gone, and a
+  patch whose dependents are not checked, stay owed across runs, and the branch
+  is not ready. A reviewer names a finding that is gone by its ID. Merged work
+  owes nothing, unless what requires it is not merged.
+  With nothing to build, `lgs build` goes on from a recorded review, checks the
+  evals again without a reviewer, or checks what requires a unit whose patch was
+  not followed up. A review of an earlier design is not one of this design: a
+  new one is offered.
+- When every unit is built, `lgs build` has a reviewer that wrote none of it
+  read the branch and report findings. With nothing to build and no review, it
+  checks the evals and does the review. The result says the branch is ready to
+  merge only when no finding is blocking, every eval that is a command passes on
+  the reviewed code, no eval fails and the reviewer saw all of it.
+- A cost limit always keeps 1 USD for the review. A low limit builds fewer units
+  in a run, and the next `lgs build` builds the rest; a limit under 1.05 USD
+  builds nothing.
 - The progress of `lgs build` names the unit each model works on.
 - `lgs .` after a killed step waits for what that step left running before it
   reads, so that an approval is not taken for a plan that is stale.
 - A stopped or killed `lgs repair` or `lgs catch-up` is put back again with a
   Forma that commits what it accepts, also one left stuck by an earlier `lgs`.
+- A stopped `lgs repair` or `lgs catch-up` leaves no empty folder in `graph/`,
+  which kept Forma from reading the project.
 - Ctrl-C in a program opened from the screen no longer closes the screen on a
   busy machine, nor answers the "Press Enter" that follows.
 - Planar's map opens projects with the install's Forma when `~/.legatus/bin` is

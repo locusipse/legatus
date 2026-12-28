@@ -11,7 +11,7 @@ install it says how to install, and exits 1.
 
 | Section (`Tab`) | Shows | Keys on a line |
 |---|---|---|
-| Projects | Forma's projects, with their folder and repositories; that of the current directory first, marked `here` | `o` opens it in Forma; `p` runs `lgs repair`, `u` runs `lgs catch-up`, `b` runs `lgs build`, each after a `y` |
+| Projects | Forma's projects, with their folder and repositories; that of the current directory first, marked `here`. One whose last build [left you decisions](#what-you-decide) says `<n> to decide`, or `can go on` once you decided all | `o` opens it in Forma; `p` runs `lgs repair`, `u` runs `lgs catch-up`, `b` runs `lgs build`, each after a `y` |
 | Work | The unfinished runs of Legatus's and Forma's workflows, those that wait for you first | `o` runs `lgs follow <run>` |
 | Services | What `lgs ps` lists, a running Planar Explorer with its address | |
 | Install | The release and component versions the install recorded. No network is asked | |
@@ -284,33 +284,53 @@ With one argument, it is a project when Forma knows a project by it, and else a
 node of the project of the current directory. To name a node that has a
 project's name, give both.
 
-Only units that are stale or were never built are built. `forma green` must
+Only units that are stale or were never built are built, and the branch is then
+[reviewed](#the-review). `forma green` must
 accept the node, or all of the design with no node: when it does not, `lgs`
 says what is open and starts nothing. An open question is decided in Forma's
 queue, which `forma` on the project shows; a missing or stale spec is written
-with `forma spec`. With nothing to build it says so and starts no run.
+with `forma spec`. With nothing to build it says so and starts no run, unless
+something is left to do:
+
+- an answer of yours changes the design and the change is not made: it is
+  [drafted](#what-you-decide) first;
+- the build's branch has no review, or none of the design as it is now;
+- its review found something to [patch](#fixing), or more than is kept;
+- its review left something to you that is not asked in Forma yet, or that you
+  have [decided](#what-you-decide) since;
+- a patch was not [followed up](#what-a-branch-owes);
+- evals did not pass or were not known to.
 
 Asking again while a build of the project is under way joins it: it keeps the
 node and the options it was started with, and says so when others are given. To
 start over, `lgs build --stop` first. Leaving the screen does not stop it, and
 `lgs follow <run>` shows a run again, also one that has ended. The progress
-names the unit that each model at work is building or judging.
+names the unit that each model at work is building or judging, the review, or
+the unit it is patching.
 
 No run is started for a design or a repository with changes that are not
 committed, a repository git cannot commit in, a unit that cannot be built
-where it is, or a limit under 0.05 USD a unit. A repository that cannot be
+where it is, or a limit under 1.05 USD in all. A repository that cannot be
 read, such as a shallow clone, stops the builds of its units and of those that
 require them, and no other.
 
 ### What happens
 
-1. One run plans, then rehearses: the same workflows against stand-ins, in a
+When you answered a question of an earlier build so that the design changes, the
+run starts with that change: a model drafts it, a gate of its own shows it, and
+once you accept it, it is applied and committed in the project's folder
+([what you decide](#what-you-decide)). Without such an answer there is no draft
+and no first gate.
+
+1. The run plans, then rehearses: the same workflows against stand-ins, in a
    temporary home and database, with no model and no eval's command. A
    rehearsal that fails stops the run.
-2. One gate shows the units in order, the repositories and the new branch, the
-   commands the evals run, the rehearsal's result and the most the models may
-   cost. Until you approve, nothing is written in a repository and no model is
-   called.
+2. A gate shows the units in order, the repositories and the new branch, the
+   commands the evals run, the rehearsal's result, what the models are likely to
+   cost, the typical and the most one review can cost, and the most they may
+   cost in all, reviews and rounds of fixing included, with what a round
+   typically costs. Until you approve, nothing is written in a repository, and
+   no model is called but for the draft above.
 3. Units that do not require each other are built at the same time, four at
    most. Each has a detached worktree under `work/builds/` of the Legatus home.
 4. The builder is a model with no tool. It is given the unit's spec, the names
@@ -327,12 +347,292 @@ require them, and no other.
    since the commands ran, they run again first.
 7. The commands of the units built before run again on the branch, the results
    are loaded into Forma (`forma results`), and the worktrees are removed.
+8. When every unit of the run is built, the branch is [reviewed](#the-review),
+   and what the review finds the code to break is [patched](#fixing).
+9. What the design has to say is asked in Forma, after the last commit of the
+   run. While anything there waits for you the run ends **waiting**, and the
+   branch is not ready to merge ([what you decide](#what-you-decide)).
 
 The branch is `forma/build-<n>`, from your `HEAD`, or from an earlier build
 branch that holds it. Your checkout and your branches are not touched, and
 nothing is merged, pushed or deleted. Merge a build branch; do not squash it: the
 commits are the record of what was built
 ([format](contracts.md#what-a-build-reads-and-writes)).
+
+### The review
+
+A reviewer is a model of its own, which wrote none of the code and is told only
+its task. It is given the difference of the build's branches from where they
+left what you have checked out, with all units on them, not only this run's;
+those units' specs; and what their evals gave. It has no tool: it names files,
+or a unit's spec, to open, and `lgs` reads them with git from the reviewed
+commit, never from the disk. A path that is absolute, has `..`, goes through a
+link or is not in that commit is refused, and the reviewer is told. No step of
+the review writes a repository, runs a command of the project or makes a commit.
+
+It answers findings: the units each names, whether it blocks, what shows it, and
+for code that breaks a spec, the line it breaks and a short plan of the patch. `lgs`, not the reviewer, says
+what a finding is:
+
+| A finding that | counts as |
+|---|---|
+| names one unit and quotes words that are in that unit's spec | the code breaks its spec |
+| names one unit, with no quote or one that does not count, or names a unit the review does not hold | about the design |
+| names more than one unit | between units; when it blocks, a second look says which of the two it is |
+
+A **second look** is a model that did not make the finding, with no tool. It is
+given the finding, the specs of its units and up to 60 KB of their files from
+the reviewed commit, and may ask once for others. It says that the code of one
+unit breaks a line of its spec, that no spec says which is right (a gap), or
+that the specs cannot both hold (a conflict). `lgs` checks the line: one that is
+not in that unit's spec makes it a gap, and so does an answer that is lost or
+cannot be used. Code is [patched](#fixing); a gap or a conflict is
+[asked](#what-you-decide). A blocking finding about the design of one unit is
+looked at too, only to word what you are asked. Four findings of a review are
+looked at; the others are asked in fixed words.
+
+A quote counts when it has 12 letters and digits or more and is whole words of
+one line or paragraph of the spec, a list item or a table row by itself. White
+space may differ, and one pair of quotation marks or backticks around it is
+dropped. A heading or the ruling of a table is no quote.
+
+The result lists the blocking findings first, then the others. The branch is
+**ready** to merge only when the review completed, no finding is blocking, no
+eval of a built unit fails, every eval that is a command has a recorded pass of
+this design on the reviewed code, and nothing was left unseen: all that was left
+out of the task was opened in whole by the reviewer. Else the result says why. A
+judged eval with no pass of the code as it is, as after a later change to what
+it judged, and an eval that cannot be run are named in the result: no command
+runs them. Only a blocking finding about code is [patched](#fixing); another
+blocking one is [yours to decide](#what-you-decide), and the rest are reported.
+
+A repository whose checkout is on a build branch, or detached at the tip of one,
+holds that build already, which is not read, also when a newer build on top of
+it is: the result names the repository and the branch is not ready. A branch
+that only holds units the design no longer has is not reviewed, and `lgs build`
+says so.
+
+A review takes at most 4 turns, is given at most 100 KB each of the difference,
+the specs and the evals, failed evals first, may open at most 100 KB over all
+its turns, and costs at most 3 USD, the second looks included. A second look
+costs at most 0.50 USD a turn. What `lgs` gives a turn is also kept under
+1 MB as it is written, by leaving more out. What did not fit is named to the
+reviewer, which may open the files and specs, and the result says what it was
+not shown; an eval left out cannot be opened. Findings that come with a last
+request for files are kept, and what was asked for counts as not shown. The
+reviewer and the result are told of units whose code is on the branch and that
+the design no longer has.
+
+With nothing to build, the run first does what ends a build, so that the results
+are of the code and the design as they are: it runs the commands of the evals,
+which the question lists, and records the results. This calls no model.
+
+There is no review when a unit failed, was blocked or was not paid for, when the
+results of the evals could not be recorded, which the result says with the
+reason, or when what is left of the limit is less than the review typically
+costs. The next `lgs build` tries again. A review
+that does not complete, because a turn was lost twice, its answer was not valid,
+or it ran out of turns or money, leaves the branch **built, not reviewed**, and
+the next `lgs build` does only the review, after its own question. A branch
+counts as reviewed when Centurion holds a completed review run of this design
+that read the same commit of each repository and began no later: a review of
+part of a branch does not count for the whole, and a review of an earlier design
+does not count, nor does one that does not say which design it was of. `lgs
+build` then says which of the two it is, names the units it read that the design
+no longer has, and offers a new review.
+
+A reviewed branch's findings are said again and no model is called, unless there
+is something left to do:
+
+- With a finding to patch, the run asks once and [patches](#fixing) without
+  making that review again. The question names the findings that were tried
+  before, with why they were not fixed; approving the run tries them again.
+- With an eval that did not pass or was not known to, the run asks once, since
+  commands run, checks the evals again with no reviewer and no model, and says
+  the verdict that follows from the recorded findings and the new results.
+- With a finding that is yours to decide and was not asked in Forma, or that you
+  turned down since, the run says the verdict again without it, or asks it. No
+  model is called.
+- With a patch that was [not followed up](#fixing), the run checks what requires
+  the unit.
+
+A review keeps 40 findings, the blocking first. When it found more that block and
+none of those kept blocks any more, the branch is reviewed again: what was not
+kept is never taken as gone.
+
+The verdict of a recorded review is of the commits it read, and nothing is
+patched from it for others. When a repository the question names has others by
+the time they are used, as after a commit made while the question waited,
+nothing is patched, the branch is not ready, and the next `lgs build` reviews
+it. The reviews of an older version of the review
+bundle count; those of a version retired by hand with `centurion bundle retire`
+do not.
+
+### What a branch owes
+
+A branch owes the blocking findings that no completed review has found gone,
+and the patches that are not followed up. It owes them until they leave, in this
+run or a later one, and it is **ready** only when it owes nothing and the rules
+[above](#the-review) hold. `lgs` tells what is owed from the latest completed
+review of this work, also when its commits were rewritten since, the commits of
+every repository of the project, merged ones included, and what the recorded
+runs did to units. A finding leaves when:
+
+- a patch of it is on the branch and the next completed review does not have it.
+  Of two findings with one title in one unit, a commit answers them only when it
+  names the title twice; else both stay;
+- the design of a unit it names has changed;
+- the units it names, and those that require them, are merged;
+- a person has committed since, and the next reviewer, who is given the finding
+  with its ID, names that ID as gone. A rewritten history counts as such a
+  commit. No reviewer is asked of a finding whose repositories are all merged,
+  since it could not look: the result says how that finding can leave;
+- you [turned it down](#what-you-decide).
+
+It also owes what was asked in Forma about its units and is not decided, or
+whose change is not made, until the units and those that require them are
+merged. A rename changes nothing of that. When a unit that was asked about is
+deleted, Forma has you name another node in the question first; the question is
+then owed by every branch until it is [settled](#what-you-decide), also by hand.
+
+A patch is a commit of a unit after the one that built it. It leaves when the
+judge said of that very commit that what the unit gives did not change, when
+every unit that requires the patched one had its evals pass on it, when the
+unit's design changed, or when the patch and what requires it are merged. Every
+other review keeps what is owed, whatever it says.
+
+Merging is what ends the rest: what is merged owes nothing by itself. It is
+still owed while a unit that requires it is on a branch that is not merged.
+
+A branch that what you have checked out already holds, because it is checked out
+or merged, is not reviewed. When that is all of the work, `lgs build` says the
+recorded review of that build, or that none is recorded and how to get one:
+check out the commit its branch started from, then run `lgs build`.
+
+### Fixing
+
+A finding is patched when it blocks and is about code: it names one unit and
+quotes a line that is in that unit's spec, by the reviewer or a second look.
+
+A unit that a blocking finding about the design names keeps its commits and is
+not patched, also not for its code or because a unit it requires changed. What
+is found of its code stays owed, and is patched by the `lgs build` after you
+[decided](#what-you-decide). A finding about the design that names no unit holds
+back none.
+
+- One patch takes all such findings of a unit, ten at most. Units are patched in
+  the plan's order, those that do not require each other at the same time. A
+  unit on the branch may be patched also when this run did not build it.
+- The builder of the patch has no tool. It is given the unit's spec, its code as
+  it is, as far as it fits, and each finding with the quoted line and the
+  reviewer's plan, and is told to change only what they need. It may answer that
+  the finding or the plan is wrong: then nothing is written.
+- The unit's evals and its judge check the patch as in a build, with three
+  attempts. A patch that does not pass leaves the unit's earlier commit as it
+  is, and the finding is reported as not fixed.
+- A blocking finding that was not patched, because it is yours to decide,
+  the builder declined it, the patch failed or there was no money or round left
+  for it, [stays owed](#what-a-branch-owes). A finding that was
+  declined or failed is not tried again in the same run.
+- A patch is one more commit of the unit, with a line for every eval and one
+  `Forma-Finding` line for each finding. Whether the finding is gone, the next
+  review says.
+- When something requires the patched unit, the judge is shown the files the
+  patch changed, before and after, and says whether what the unit gives to
+  others changed. Anything but a clear no counts as yes, as does a change too
+  large to be shown. Then the evals of the units that require it directly run
+  again. One that fails is patched with what failed, and the same holds for
+  those that require it. One that cannot be mended keeps the branch from being
+  ready.
+- Then the last step of a build records the results, and the branch is reviewed
+  again. The last step runs the commands of every unit built before the tip,
+  whatever the judge answered: it is the check of the whole, and only records.
+- A run has at most two rounds, so at most three reviews. 1 USD is held back
+  from the patches for the review after them, as for the first one. A low limit
+  patches fewer units in a round, and no round is started when what is left does
+  not pay for a patch besides that. A limit under 1.05 USD patches nothing, and
+  `lgs build` says so without asking. A branch whose last patch was not reviewed
+  is built, not reviewed, and not ready.
+- With nothing to build, patches go to a new branch `forma/build-<n+1>`, made
+  only when there is one to commit.
+- A build stopped, or its daemon killed, in a patch or a review loses no commit,
+  and `lgs build` goes on.
+- A patch that was not [followed up](#what-a-branch-owes), as after a stop, a
+  killed daemon, the cost limit or a judge that gave no verdict twice, is
+  followed up first by the next `lgs build`: the judge says whether what the
+  unit gives changed, unless a recorded run already found that it did or there
+  are two such patches, and if so the evals of all units that require it run
+  again. Until then the branch is not ready. A run retired from Centurion's
+  records is asked about again.
+- A patch is not started on a branch that you have checked out.
+
+### What you decide
+
+Nothing patches a blocking finding about what the design has to say. At the end
+of the run, after the rounds of fixing and once the last review completed, `lgs`
+asks you in Forma:
+
+- a gap is an open question about the units, with options, a recommendation and
+  what it costs to undo;
+- a conflict that one change of the design settles is a proposed change, and
+  another is a question.
+
+A question always has the option "Leave the design as it is: the finding is
+turned down." Its text names the finding, the units and the commit it was found
+at. Each is a commit of its own in the project's folder; what you have not
+committed there stays as it is. A run that is cut short asks nothing twice.
+
+The run then ends **waiting**: it names each decision and the commands that make
+it, and the branch is not ready to merge. The command exits 0, and the result's
+`state` is `waiting`. Decide in Forma's queue, which `lgs forma` on the project
+shows, or with the commands. Forma does not commit an answer: commit it. After
+you accept a change, run `lgs forma spec` and commit the specs. Until all are
+decided the design is not green, and `lgs build` lists them; a node that they
+are not about, and that requires none of their units, still builds. The screen
+says when a project waits for you and when it can go on.
+
+Then run `lgs build` again:
+
+- **Turned down**: you chose to leave the design, or rejected the change. The
+  finding blocks nothing and is listed as turned down before. The next reviewer
+  is given your decisions about the units it reads, with your note on a rejected
+  change, and names the one a finding repeats. That counts only for the same
+  units, and while their specs say what they said when you decided: `lgs`
+  compares Forma's keys of the units with those at the commit that holds your
+  decision. When one says something else, also of a unit they require, the finding
+  blocks and you are asked anew; a node's file in another form is no change. A new
+  name of a unit or of what is above it is in its spec, so that counts as one, and
+  so does moving the unit in the placement: another repository, path or language. A
+  finding that the code breaks a line of a spec is never turned down this way: a
+  design that stays as it is still binds.
+- **A change accepted**: its units are stale. They are built again and the whole
+  branch is reviewed.
+- **Any other answer**: before anything is planned, a model with no tool drafts
+  the change of the design that follows. Forma checks it in a copy, as for `lgs
+  repair`, and you see it and accept it. It is then applied and committed, with a
+  decision that cites the question, and the specs are written. A reason with a
+  rejection asks for another draft. When you do not accept one, nothing is
+  built, and the next `lgs build` drafts again. After it the run plans and asks
+  its own question. Drafting takes at most three turns of 0.50 USD, inside the
+  limit; what it typically costs is printed before the run starts. A node over
+  20 KB, or past 100 KB in all, is not given to the model and not edited: the
+  question names it, and the decision alone is made for it. `lgs build <node>`
+  drafts only for the answers about its units, and names the others: a build
+  without a node drafts for all.
+
+Forma answers a question once. What no command does any more, you write in the
+project's folder, and `lgs build` goes on from it. It prints these with the
+question's ID:
+
+- **No option was given**, as by `lgs forma record <folder> <question> answered`
+  without `--answer`: nothing is decided, and the branch is not ready. Write the
+  option, word for word, as `"answer"` in `graph/<question's ID>/node.json`, run
+  `lgs forma fmt` and commit it.
+- **You think better of an answer** whose change is not made: write the other
+  option there. The one that leaves the design turns the finding down.
+- **No draft is good**: change the design yourself. Add a decision about the
+  units whose `cites` holds `{"ref": "<question's ID>"}`, edit what else needs it,
+  run `lgs forma spec` and commit it all. The question then counts as followed.
 
 ### What runs on your machine
 
@@ -350,19 +650,29 @@ as when the daemon is killed, is not ended.
 
 - A model turn costs at most 1 USD and takes at most ten minutes. A turn that
   reports no cost counts as its whole limit. The estimate at the gate is one
-  turn of the builder and, where evals need one, one of the judge for each
-  unit; the limit is what is enforced. A build that stops at it keeps what it
-  committed, names the units it left, and `lgs build` again goes on with its own
-  limit.
-- A turn is given at most 40 KB of spec and 60 KB of files. A file over 40 KB
-  is not given and not written over.
+  turn of the builder and, where evals need one, one of the judge for each unit,
+  and the review's difference, specs and evals read once with a second look at one
+  finding; a review alone is
+  estimated as that. A round of fixing is estimated as the average patch of a
+  unit and one more review. The limit is what is enforced. A build that stops at it
+  keeps what it committed, names the units it left, and `lgs build` again goes
+  on with its own limit.
+- A turn of the builder or the judge is given at most 40 KB of spec and 60 KB
+  of files; the reviewer's limits are under [The review](#the-review). A file
+  over 40 KB is not given to any of them, and not written over.
+- 1 USD of the limit is always held back from the units for the review: a turn
+  at its whole limit. A low limit builds fewer units in a run: the gate says so,
+  and the next `lgs build` builds the rest and then reviews. A limit under 1.05
+  USD builds nothing, and `lgs build` says so without asking.
 - The gate holds 16 KB. When it cannot show every command and unit, nothing is
   asked: name a smaller node. With a node, when only the commands of units
   outside it do not fit, those are not run again and are recorded as skipped.
-- A build of more than 60 units is still one run, one branch and one question.
+- A build of more than 48 units is still one run, one branch and one question.
   Centurion gives a run at most 64 child runs, so units are then built several
   to a child run: each wave of units that can be built at once has an equal part
-  of 60 child runs. With more than 60 waves, units are built one at a time.
+  of 48 child runs. With more than 48 waves, units are built one at a time. The
+  rest are for the reviews and the rounds of fixing, whose units are put
+  together in the same way.
 - The rehearsal has ten minutes.
 - A run ends a day after it started, time at the gate included.
 - A build that is stopped with nobody looking leaves its worktrees until the
@@ -383,15 +693,20 @@ fails without saying its cost is charged its whole limit.
 
 ## A change that is cut short
 
-An apply writes down in `work/applying/` of the Legatus home what it is about
-to change, before it changes it. A change that fails, or that is stopped, is
-put back at once. One whose process was killed, as in a reboot or a crash, or
-because it had not ended five seconds after a stop on a busy machine, is
-put back by the next apply, `lgs repair` or `lgs catch-up` of that project,
-which says so. What is not committed in the project's `graph/` then is kept in
-`git stash list`. A commit that reads like the one the change was about to
-make, but was not written down, may be yours: it is taken off with the change,
-kept under `refs/lgs/removed/` and named in the message.
+An apply writes down in `work/applying/` of the Legatus home what it is about to
+change, before it changes it. A change that fails, or that is stopped, is put
+back at once. One whose process was killed, as in a reboot or a crash, or
+because it had not ended five seconds after a stop on a busy machine, is put
+back by the next apply, `lgs repair`, `lgs catch-up` or `lgs build` of that
+project, which says so. When the change was made and only its specs were not
+written, they are written and committed then, from the design as it is committed:
+nothing of yours that is not committed goes into them. When you changed one of
+the same files and did not commit it, `lgs` names it and stops: commit or
+restore it, and run the command again. What is not committed in the
+project's `graph/` then is kept in `git stash list`. A commit that reads like
+the one the change was about to make, but was not written down, may be yours: it
+is taken off with the change, kept under `refs/lgs/removed/` and named in the
+message.
 
 When the step that applies a change dies or runs out of time, the run fails and
 says that the change was cut short: run the command again.
@@ -417,11 +732,13 @@ already made is recorded in `work/applied/` and reported as made.
 
 ## What the model can do
 
-Its turns have no tool. What the projects say is given to it as data, its
-answer is checked by code and by Forma, and only your approval changes
-anything. A summary shows text of a project on one line, and each name in
-quotes, so it cannot pose as part of the question. An item whose old name is
-not one plain line is shown with its ID.
+Its turns have no tool. What the projects say is given to it as data, its answer
+is checked by code and by Forma, and only your approval changes anything. A
+build's reviewer can have files of the reviewed commit read to it ([the
+review](#the-review)); it can change nothing. What the reviewer writes reaches
+the builder of a patch as data, and that builder writes only as a build's does. A summary shows text of a project
+on one line, and each name in quotes, so it cannot pose as part of the question.
+An item whose old name is not one plain line is shown with its ID.
 
 ## Exit
 

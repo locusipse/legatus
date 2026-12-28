@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/locusipse/legatus/internal/links"
 	"github.com/locusipse/legatus/internal/tool"
 )
 
@@ -45,6 +46,40 @@ type stepInput struct {
 	// again, all when nil.
 	Results []Outcome `json:"results"`
 	Only    []string  `json:"only"`
+	// Of the review: what it reads, what was asked for, whether the turn is the
+	// last, and what the reviewer found.
+	Scope    []Span    `json:"scope"`
+	Read     []ref     `json:"read"`
+	Last     bool      `json:"last"`
+	Findings []Finding `json:"findings"`
+	Unopened []ref     `json:"unopened"` // asked for by a last turn, and not given
+	// Of settle: the findings were sorted, and what the second looks answered.
+	Sorted bool     `json:"sorted"`
+	Looks  []second `json:"looks"`
+	// Of steer: what the review says waits in Forma.
+	Waits []string `json:"waits"`
+	// Of the draft steps: what a model drafted.
+	Draft links.Draft `json:"draft"`
+	// Of plan: the recorded review of the branches as they are.
+	Recorded *Recorded `json:"recorded"`
+	// Of record: the judged evals of units that were checked after a patch.
+	Rejudged []rejudged `json:"rejudged"`
+	// Of review-look and review-settle: what the review before this one kept.
+	Prior *Recorded `json:"prior"`
+	// Of review-settle: that no reviewer read anything, and the IDs the reviewer
+	// says are gone.
+	Again bool     `json:"again"`
+	Gone  []string `json:"gone"`
+	// Of plan and review-settle: what recorded runs of the unit workflow, and this
+	// run's, did to units.
+	Did []Did `json:"did"`
+	// Of look, of a patch: whether it is one, and the files of the unit.
+	Patch bool `json:"patch"`
+	// Of prepare and commit: the unit's commit, when the work is on a unit that
+	// is built.
+	Was string `json:"was"`
+	// The commits whose results the last step of the build recorded.
+	RecordedTips map[string]string `json:"recorded_tips"`
 	// Of settle and commit.
 	outcomes
 }
@@ -65,7 +100,8 @@ func signals(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 // Step runs one step of a run: it reads a JSON object from in and writes one
-// to out. The workflows legatus/build and legatus/build-unit are the callers.
+// to out. The workflows legatus/build, legatus/build-unit and legatus/review
+// are the callers.
 func (t Tools) Step(ctx context.Context, name string, in io.Reader, out io.Writer) error {
 	data, err := io.ReadAll(io.LimitReader(in, maxStepInput))
 	if err != nil {
@@ -79,7 +115,10 @@ func (t Tools) Step(ctx context.Context, name string, in io.Reader, out io.Write
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(out).Encode(answer)
+	enc := json.NewEncoder(out)
+	// A turn's task holds code: escaped for HTML it would be several times larger.
+	enc.SetEscapeHTML(false)
+	return enc.Encode(answer)
 }
 
 // needs is what each step must be given, beside the project.
@@ -95,6 +134,17 @@ var needs = map[string][]string{
 	"build-commit":  {"unit", "graph", "branch", "base", "tree"},
 	"build-record":  {"graph", "branch"},
 	"build-clean":   {"branch"},
+	"build-gives":   {"unit", "graph", "base"},
+	"build-say":     nil,
+	"build-steer":   {"graph"},
+	"build-answers": nil,
+	"build-draft":   nil,
+	"build-follow":  nil,
+	"review-scope":  {"graph"},
+	"review-sort":   {"graph"},
+	"review-check":  {"graph"},
+	"review-look":   {"graph"},
+	"review-settle": {"graph"},
 }
 
 func (x *step) given(name string) error {
@@ -130,12 +180,15 @@ func (x *step) dispatch(name string) (any, error) {
 	switch {
 	case x.in.Branch != "" && !buildBranch.MatchString(x.in.Branch):
 		return nil, fmt.Errorf("a build's branch is %s<number>, not %q", BranchPrefix, x.in.Branch)
-	case x.in.Base != "" && !objectName.MatchString(x.in.Base), x.in.Tree != "" && !objectName.MatchString(x.in.Tree):
+	case x.in.Base != "" && !objectName.MatchString(x.in.Base), x.in.Tree != "" && !objectName.MatchString(x.in.Tree),
+		x.in.Was != "" && !objectName.MatchString(x.in.Was):
 		return nil, errors.New("base and tree are full object names")
 	}
 	switch name {
 	case "build-plan":
 		return x.plan()
+	case "build-say":
+		return map[string]any{"why": said(x.in.Failures)}, nil
 	case "build-rehearse":
 		return x.t.rehearse(x.ctx, x.in), nil
 	case "build-clean":
@@ -145,9 +198,23 @@ func (x *step) dispatch(name string) (any, error) {
 		}
 		x.u.Project.ID = x.in.Project
 		return x.clean()
+	case "review-scope":
+		return x.reviewScope()
+	case "review-look":
+		return x.reviewLook()
+	case "review-sort":
+		return x.reviewSort()
+	case "review-check":
+		return x.reviewCheck()
+	case "review-settle":
+		return x.reviewSettle()
+	case "build-answers":
+		return x.answers()
+	case "build-draft", "build-follow":
+		return x.draft(name == "build-follow")
 	}
 	spec := ""
-	if name == "build-look" {
+	if name == "build-look" || name == "build-gives" {
 		spec = x.in.Unit
 	}
 	refused, err := x.load("", spec)
@@ -160,6 +227,8 @@ func (x *step) dispatch(name string) (any, error) {
 		return stepRefusal{"graph-changed", "the design changed since the build was planned"}, nil
 	case name == "build-record":
 		return x.record()
+	case name == "build-steer":
+		return x.steer()
 	}
 	u := x.find(x.in.Unit)
 	if u.ID == "" {
@@ -195,6 +264,8 @@ func (x *step) dispatch(name string) (any, error) {
 		return x.check(u, repo)
 	case "build-commit":
 		return x.commit(u, repo)
+	case "build-gives":
+		return x.gives(u, repo)
 	}
 	return nil, fmt.Errorf("there is no step %q", name)
 }

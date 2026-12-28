@@ -97,7 +97,8 @@ func (w *world) held() {
 func (w *world) begin(repo string, args ...string) *faketerm.Terminal {
 	w.t.Helper()
 	term := faketerm.Start(w.t, w.lgsIn(repo, append([]string{"build"}, args...)...))
-	term.Wait("Approve to start")
+	// The footer: a long question is read a page at a time, its end not first.
+	term.Wait("[r] reject")
 	return term
 }
 
@@ -180,7 +181,7 @@ func TestTheProgressOfABuildNamesItsUnits(t *testing.T) {
 		t.Fatal(err, string(out))
 	}
 	finished(t, term, "Built: ")
-	said, named := 0, map[string]bool{}
+	said, named, reviewing := 0, map[string]bool{}, false
 	for _, line := range strings.Split(string(out), "\n") {
 		_, models, ok := strings.Cut(line, "a model is working: ")
 		if !ok {
@@ -188,6 +189,10 @@ func TestTheProgressOfABuildNamesItsUnits(t *testing.T) {
 		}
 		said++
 		for _, model := range strings.Split(models, ", ") {
+			if model == "the review (claude sonnet)" {
+				reviewing = true
+				continue
+			}
 			m := regexp.MustCompile(`^(shelf\.[a-e]) \(claude sonnet\)$`).FindStringSubmatch(model)
 			if m == nil {
 				t.Errorf("%q names no unit in %q", model, line)
@@ -195,6 +200,9 @@ func TestTheProgressOfABuildNamesItsUnits(t *testing.T) {
 			}
 			named[m[1]] = true
 		}
+	}
+	if !reviewing {
+		t.Errorf("no line of its own for the review:\n%s", out)
 	}
 	if said == 0 || len(named) != 5 {
 		t.Errorf("%d lines name %v:\n%s", said, named, out)
@@ -287,10 +295,10 @@ func TestABuildStopsAtItsCostLimit(t *testing.T) {
 	w := newInstall(t, fakehost.Replies{BuildUSD: 0.14})
 	_, repo := w.shelf(part{name: "model"}, part{name: "search", requires: "model"}, part{name: "loans", requires: "search"})
 	// The money runs out on search, whose judge gets no turn, and before loans.
-	term := w.begin(repo, "--max-cost", "0.30")
+	term := w.begin(repo, "--max-cost", "1.30")
 	approve(term)
 	finished(t, term, "Build stopped at its cost limit")
-	says(t, term, "Not built, for the cost limit: shelf.search, shelf.loans", "of at most 0.30")
+	says(t, term, "Not built, for the cost limit: shelf.search, shelf.loans", "of at most 1.30")
 	if strings.Contains(flat(term.Text()), "Failed:") {
 		t.Error("a unit the money ran out on is said to have failed:\n" + term.Text())
 	}
@@ -422,4 +430,437 @@ func (w *world) twoRepositories() (repo, two string) {
 	w.write(strings.TrimPrefix(folder, w.root)+"/graph/placement.json", string(places))
 	w.commitDesign(folder)
 	return repo, two
+}
+
+// reviews is how many turns of a reviewer the host was called for, by a
+// wrapper around it that wrapReview writes.
+func (w *world) reviews() int {
+	data, _ := os.ReadFile(filepath.Join(w.root, "reviews"))
+	return strings.Count(string(data), "x")
+}
+
+// wrapReview counts the reviewer's turns, and holds one while root/hold is
+// there.
+func (w *world) wrapReview() {
+	w.t.Helper()
+	host := filepath.Join(w.root, "claude")
+	if err := os.Rename(host, host+".real"); err != nil {
+		w.t.Fatal(err)
+	}
+	w.write("claude", "#!/bin/sh\nif [ \"$1\" = --version ]; then exec '"+host+".real' \"$@\"; fi\nprompt=$(cat)\n"+
+		"case $prompt in *'task\":\"review\"'*) echo x >>'"+w.root+"/reviews'\n"+
+		"if rm '"+w.root+"/hold' 2>/dev/null; then echo x >'"+w.root+"/held'; sleep 4; fi ;; esac\n"+
+		"printf '%s' \"$prompt\" | '"+host+".real' \"$@\"\n")
+	if err := os.Chmod(host, 0o755); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// refsOf is every ref of a repository, with its commit.
+func (w *world) refsOf(repo string) string {
+	w.t.Helper()
+	return w.run(repo, "git", "for-each-ref")
+}
+
+// A build's branch is reviewed as a whole: what blocks is said first, a quoted
+// line of a spec is checked, and asking again says it without a run or a turn.
+func TestABuildIsReviewed(t *testing.T) {
+	finding := func(title string, blocking bool, quote string, units ...string) map[string]any {
+		return map[string]any{"units": units, "blocking": blocking, "title": title, "detail": "It is so.",
+			"evidence": []any{map[string]any{"file": "shelf.model.txt", "what": "its line"}}, "quote": quote}
+	}
+	w := newInstall(t, fakehost.Replies{Review: []fakehost.Review{
+		{Read: []map[string]string{{"repository": "desk", "path": "shelf.model.txt"}, {"repository": "desk", "path": "../outside"}}},
+		{Findings: []map[string]any{
+			finding("Untidy", false, "", "shelf.model"),
+			finding("No file", false, "`test -f shelf.model.txt` succeeds", "shelf.model"),
+			finding("Apart", true, "", "shelf.model", "shelf.search"),
+		}},
+	}})
+	_, repo := w.shelf(part{name: "model"}, part{name: "search", requires: "model"})
+	w.wrapReview()
+	term := w.begin(repo)
+	says(t, term, "The review: typically", "at most 3.00; 1.00 USD is held back for it")
+	approve(term)
+	finished(t, term, "Built: shelf.model")
+	said := []string{"Review: the branch is not ready to merge: 1 blocking finding.", "No file (the code of shelf.model breaks its spec)",
+		"Apart (between units: shelf.model, shelf.search)", "Other findings:", "Untidy (about the design: shelf.model)"}
+	says(t, term, said...)
+	if at := flat(term.Text()); strings.Index(at, "Untidy") < strings.Index(at, "Apart") {
+		t.Error("the blocking findings are not first:\n" + term.Text())
+	}
+	if w.reviews() != 2 {
+		t.Fatal(w.reviews(), "turns of the reviewer")
+	}
+	// Nothing between units, or about the design, reaches a builder.
+	if got := w.commits(repo); got != "shelf.search shelf.model" {
+		t.Fatal(got)
+	}
+	refs, turns := w.refsOf(repo), w.turns()
+	// What is between the units waits for the person, and is not asked again.
+	out, err := w.lgsIn(repo, "build").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "open question: apart-") {
+		t.Error(err, string(out))
+	}
+	if w.turns() != turns || w.refsOf(repo) != refs {
+		t.Error("asking again called a model or wrote")
+	}
+	w.noWorktrees(repo)
+}
+
+// turns is how many model turns were taken.
+func (w *world) turns() int {
+	w.t.Helper()
+	budgets, err := fakehost.Budgets(w.root)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return len(budgets)
+}
+
+// A review that does not complete is no review, never one with no finding, and
+// the next build does it alone.
+func TestAReviewThatDoesNotComplete(t *testing.T) {
+	for name, review := range map[string]fakehost.Review{
+		"lost":        {Fails: fakehost.FailsDies},
+		"invalid":     {Fails: fakehost.FailsShape},
+		"never stops": {Read: []map[string]string{{"repository": "desk", "path": "a"}, {"repository": "desk", "path": "b"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			replies := fakehost.Replies{Review: []fakehost.Review{review}}
+			if name == "never stops" {
+				replies.Review = []fakehost.Review{review, review}
+			}
+			w := newInstall(t, replies)
+			_, repo := w.shelf(part{name: "model"})
+			term := w.begin(repo)
+			approve(term)
+			finished(t, term, "Built, not reviewed.")
+			says(t, term, "Built: shelf.model", "Not reviewed: ", "The branch is not ready to merge.", "Run lgs build again to review it, without checking out its branch first.")
+			if strings.Contains(flat(term.Text()), "no blocking finding") {
+				t.Error(term.Text())
+			}
+			term = w.begin(repo)
+			says(t, term, "Review what is built of desk")
+			decide(term, false, "")
+			term.Exit()
+		})
+	}
+}
+
+// A build that ends at its cost limit before its review says so, and the next
+// one does only the review.
+func TestABuildWithNoMoneyForItsReview(t *testing.T) {
+	// The unit's turn costs more than it was given, and eats into what was held
+	// for the review.
+	w := newInstall(t, fakehost.Replies{BuildUSD: 1.15})
+	_, repo := w.shelf(part{name: "model"})
+	term := w.begin(repo, "--max-cost", "1.2")
+	approve(term)
+	finished(t, term, "Built, not reviewed.")
+	says(t, term, "Built: shelf.model", "Not reviewed: the cost limit is reached")
+	refs := w.refsOf(repo)
+	term = w.begin(repo)
+	says(t, term, "Review what is built of desk", "The review: typically")
+	approve(term)
+	finished(t, term, "Reviewed what was built.")
+	says(t, term, "Review: no blocking finding.", "Evals: 1 pass, 0 fail")
+	if got := w.result(repo).Review; !got.Ready {
+		t.Fatalf("%+v", got)
+	}
+	if w.refsOf(repo) != refs {
+		t.Error("the review wrote a ref")
+	}
+	if out := w.run(repo, w.lgs, "build"); !strings.Contains(out, "their branch was reviewed") {
+		t.Error(out)
+	}
+}
+
+// Stopping a build in its review, or the daemon dying in it, loses no commit,
+// and lgs build goes on with the review.
+func TestAReviewThatIsCutShort(t *testing.T) {
+	for _, how := range []string{"stopped", "the daemon dies"} {
+		t.Run(how, func(t *testing.T) {
+			w := newInstall(t, fakehost.Replies{})
+			_, repo := w.shelf(part{name: "model"})
+			w.wrapReview()
+			term := w.begin(repo)
+			w.arm()
+			approve(term)
+			w.held()
+			if how == "stopped" {
+				w.run(repo, w.lgs, "build", "--stop")
+				term.Exit()
+				term = w.begin(repo)
+				says(t, term, "Review what is built of desk")
+				approve(term)
+				finished(t, term, "Reviewed what was built.")
+			} else {
+				w.killDaemon()
+				finished(t, term, "Built: shelf.model")
+			}
+			says(t, term, "Review: no blocking finding.")
+			if got := w.commits(repo); got != "shelf.model" {
+				t.Fatal(got)
+			}
+			w.noWorktrees(repo)
+		})
+	}
+}
+
+// result is the result of the latest build's run, as Centurion keeps it.
+func (w *world) result(repo string) (out struct {
+	State   string            `json:"state"`
+	Waiting []json.RawMessage `json:"waiting"`
+	Review  struct {
+		Reviewed bool     `json:"reviewed"`
+		Ready    bool     `json:"ready"`
+		Why      string   `json:"why"`
+		NotShown []string `json:"not_shown"`
+	} `json:"review"`
+	Rounds []struct {
+		Fixed     []struct{ Unit, Commit string } `json:"fixed"`
+		NotFixed  []struct{ Unit, Why string }    `json:"not_fixed"`
+		Requiring []struct{ Unit, Did string }    `json:"requiring"`
+	} `json:"rounds"`
+}) {
+	w.t.Helper()
+	var runs []struct {
+		ID     string `json:"id"`
+		Root   string `json:"root_run_id"`
+		Result struct {
+			Result json.RawMessage `json:"result"`
+		} `json:"result"`
+		Created time.Time `json:"created_at"`
+	}
+	listed := w.run(repo, w.lgs, "centurion", "--database", filepath.Join(w.root, ".legatus", "centurion", "data", "centurion.db"), "--json", "run", "list", "--all")
+	if err := json.Unmarshal([]byte(listed), &runs); err != nil {
+		w.t.Fatal(err, listed)
+	}
+	var latest time.Time
+	for _, r := range runs {
+		if r.Root == r.ID && strings.Contains(string(r.Result.Result), `"review"`) && r.Created.After(latest) {
+			latest = r.Created
+			if err := json.Unmarshal(r.Result.Result, &out); err != nil {
+				w.t.Fatal(err)
+			}
+		}
+	}
+	if latest.IsZero() {
+		w.t.Fatal("no result of a build in", listed)
+	}
+	return out
+}
+
+// A branch whose final code fails an eval is reviewed and not ready, and asking
+// again says the same without paying again.
+func TestAFailingEvalKeepsABranchFromBeingReady(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	_, repo := w.shelf(part{name: "model", command: "test ! -e shelf.search.txt"}, part{name: "search", requires: "model"})
+	w.wrapReview()
+	term := w.begin(repo)
+	approve(term)
+	finished(t, term, "Built: shelf.model")
+	says(t, term, "no blocking finding in what it was shown, but the branch is not ready to merge: an eval does not pass on the final code")
+	if got := w.result(repo).Review; !got.Reviewed || got.Ready || !strings.Contains(got.Why, "an eval does not pass") {
+		t.Fatalf("%+v", got)
+	}
+	// Asking again checks the evals again, after its question, and pays nothing.
+	turns := w.turns()
+	term = w.begin(repo)
+	says(t, term, "Check the evals of desk again", "test ! -e shelf.search.txt", "No model is called, and nothing is paid.")
+	approve(term)
+	finished(t, term, "The recorded review stands.")
+	says(t, term, "an eval does not pass on the final code")
+	if w.turns() != turns {
+		t.Error("asking again called a model")
+	}
+}
+
+// A verdict that an eval failed for the machine's sake does not stick: the
+// evals are checked again with no reviewer, and the verdict follows.
+func TestAnEvalThatFailedForTheMachine(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	_, repo := w.shelf(
+		part{name: "model", command: "test ! -e shelf.search.txt -o -e " + w.root + "/tool"},
+		part{name: "search", requires: "model"})
+	w.wrapReview()
+	term := w.begin(repo)
+	approve(term)
+	finished(t, term, "Built: shelf.model")
+	says(t, term, "an eval does not pass on the final code")
+	w.write("tool", "")
+	turns := w.turns()
+	term = w.begin(repo)
+	approve(term)
+	finished(t, term, "The recorded review stands.")
+	says(t, term, "Review: no blocking finding.", "0 fail")
+	if got := w.result(repo).Review; !got.Ready || w.turns() != turns {
+		t.Fatalf("%+v", got)
+	}
+	if out := w.run(repo, w.lgs, "build"); !strings.Contains(out, "their branch was reviewed") || !strings.Contains(out, "Review: no blocking finding.") {
+		t.Error(out)
+	}
+}
+
+// Findings given by a last turn that asked for more are kept, and the branch is
+// not ready for what that turn never saw.
+func TestTheFindingsOfALastTurnThatAsksForMore(t *testing.T) {
+	var turns []fakehost.Review
+	var read []map[string]string
+	for _, path := range []string{"a", "b", "c", "d"} {
+		read = append(read, map[string]string{"repository": "desk", "path": path})
+		turns = append(turns, fakehost.Review{Read: read, Findings: []map[string]any{{"units": []string{"shelf.model"}, "blocking": false,
+			"title": "Said at the end", "detail": "d", "evidence": []any{}, "quote": ""}}})
+	}
+	w := newInstall(t, fakehost.Replies{Review: turns})
+	_, repo := w.shelf(part{name: "model"})
+	term := w.begin(repo)
+	approve(term)
+	finished(t, term, "Built: shelf.model")
+	says(t, term, "Said at the end", "The review was not shown: desk: d")
+	if got := w.result(repo).Review; !got.Reviewed || got.Ready {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// The units are given the limit less what is held back for the review.
+func TestTheUnitsLeaveTheReviewItsMoney(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	_, repo := w.shelf(part{name: "model"})
+	term := w.begin(repo, "--max-cost", "1.3")
+	approve(term)
+	finished(t, term, "Built: shelf.model")
+	budgets, err := fakehost.Budgets(w.root)
+	if err != nil || len(budgets) < 2 || budgets[0] != "0.3" {
+		t.Fatal(budgets, err)
+	}
+}
+
+// A low limit builds fewer units and leaves the review its money; the next run
+// builds the rest.
+func TestALowLimitBuildsFewerUnits(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{BuildUSD: 0.02})
+	_, repo := w.shelf(part{name: "a"}, part{name: "b"}, part{name: "c"})
+	// 0.10 is left for three units: two turns of 0.05.
+	term := w.begin(repo, "--max-cost", "1.10")
+	approve(term)
+	finished(t, term, "Build stopped at its cost limit")
+	says(t, term, "Built: shelf.a (", ", shelf.b (", "Not built, for the cost limit: shelf.c")
+	term = w.begin(repo)
+	approve(term)
+	finished(t, term, "Built: shelf.c")
+	says(t, term, "Review: no blocking finding.")
+}
+
+// A review is not started with less than it typically costs.
+func TestAReviewIsNotStartedWithTooLittle(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{BuildUSD: 1.15})
+	_, repo := w.shelf(part{name: "model"})
+	w.wrapReview()
+	term := w.begin(repo, "--max-cost", "1.2")
+	approve(term)
+	finished(t, term, "Built, not reviewed.")
+	says(t, term, "Not reviewed: the cost limit is reached")
+	// The question of the review alone warns, and its run calls no model.
+	term = w.begin(repo, "--max-cost", "0.05")
+	says(t, term, "at most 0.05", "over the limit, so there would be no review")
+	approve(term)
+	finished(t, term, "Built, not reviewed.")
+	says(t, term, "Not reviewed: the cost limit is reached")
+	if w.reviews() != 0 {
+		t.Fatal(w.reviews(), "turns of the reviewer")
+	}
+}
+
+// A review stays recorded when a later lgs brings a newer version of its
+// bundle: installing one retires none.
+func TestAReviewOfAnOlderBundleStillCounts(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	_, repo := w.shelf(part{name: "model"})
+	term := w.begin(repo)
+	approve(term)
+	finished(t, term, "Built: shelf.model")
+	var manifest string
+	err := filepath.WalkDir(filepath.Join(w.root, ".legatus"), func(path string, _ os.DirEntry, err error) error {
+		if strings.HasSuffix(path, filepath.Join("workflows", "review", "bundle.json")) {
+			manifest = path
+		}
+		return err
+	})
+	data, rerr := os.ReadFile(manifest)
+	if err != nil || rerr != nil {
+		t.Fatal(manifest, err, rerr)
+	}
+	newer := strings.Replace(string(data), `"version": 3,`, `"version": 4,`, 1)
+	if newer == string(data) {
+		t.Fatal(string(data))
+	}
+	if err := os.WriteFile(manifest, []byte(newer), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w.run(repo, w.lgs, "centurion", "workflow", "install", "legatus/review")
+	if out := w.run(repo, w.lgs, "build"); !strings.Contains(out, "their branch was reviewed") {
+		t.Error(out)
+	}
+}
+
+// A commit of the person's that breaks an eval is found by the next lgs build,
+// whose question lists the commands it runs before the review.
+func TestACommitAfterTheReviewThatBreaksAnEval(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	_, repo := w.shelf(part{name: "model", command: "test ! -e broken.txt"})
+	term := w.begin(repo)
+	approve(term)
+	finished(t, term, "Built: shelf.model")
+	says(t, term, "Review: no blocking finding.")
+	worktree := filepath.Join(w.root, "person")
+	w.run(repo, "git", "worktree", "add", "-q", worktree, "forma/build-1")
+	w.write("person/broken.txt", "x\n")
+	w.run(worktree, "git", "add", "broken.txt")
+	w.run(worktree, "git", "commit", "-q", "-m", "by hand")
+	w.run(repo, "git", "worktree", "remove", worktree)
+	refs := w.refsOf(repo)
+	term = w.begin(repo)
+	says(t, term, "Review what is built of desk", "test ! -e broken.txt", "run on this machine as you")
+	approve(term)
+	finished(t, term, "Reviewed what was built.")
+	says(t, term, "the branch is not ready to merge: an eval does not pass on the final code", "1 fail")
+	if got := w.result(repo).Review; !got.Reviewed || got.Ready {
+		t.Fatalf("%+v", got)
+	}
+	if w.refsOf(repo) != refs {
+		t.Error("the review wrote a ref")
+	}
+	w.noWorktrees(repo)
+}
+
+// Nothing is reviewed, and nothing paid for it, while the results of the evals
+// are not recorded: the next lgs build records them and reviews.
+func TestNoReviewWhileTheResultsAreNotRecorded(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	_, repo := w.shelf(part{name: "model"})
+	w.wrapReview()
+	w.write("hook-forma", "if [ \"$1\" = results ] && [ \"$2\" != -h ] && [ -f '"+w.root+"/broken' ]; then echo 'forma broke' >&2; exit 1; fi\n")
+	w.write("broken", "")
+	// A full build, then a review alone.
+	for _, want := range []string{"Built: shelf.model", "Built, not reviewed. Nothing was built now."} {
+		term := w.begin(repo)
+		approve(term)
+		finished(t, term, want)
+		says(t, term, "The results were not recorded", "forma broke", "Not reviewed: the results of the evals were not recorded")
+		if got := w.result(repo).Review; got.Reviewed || got.Ready || w.reviews() != 0 {
+			t.Fatalf("%d turns, %+v", w.reviews(), got)
+		}
+	}
+	if err := os.Remove(filepath.Join(w.root, "broken")); err != nil {
+		t.Fatal(err)
+	}
+	term := w.begin(repo)
+	approve(term)
+	finished(t, term, "Reviewed what was built.")
+	says(t, term, "Review: no blocking finding.", "1 pass")
+	if got := w.result(repo).Review; !got.Ready || w.reviews() == 0 {
+		t.Fatalf("%d turns, %+v", w.reviews(), got)
+	}
 }

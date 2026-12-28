@@ -290,7 +290,7 @@ func TestWhatIsRefusedForTheLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	refusedAs(t, got, "limit")
-	if why := got["why"].(string); !strings.Contains(why, "--max-cost") || !strings.Contains(why, "3 units") {
+	if why := got["why"].(string); !strings.Contains(why, "--max-cost that works is 1.05") {
 		t.Fatal(why)
 	}
 }
@@ -307,7 +307,7 @@ func TestACommandThatCouldHideIsShownQuoted(t *testing.T) {
 func TestStagesOfManyWaves(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ waves, wide, stages, children int }{
-		{15, 4, 15, 60}, {16, 4, 16, 48}, {20, 5, 20, 60}, {1, 225, 1, 60}, {61, 2, 41, 41},
+		{15, 4, 15, 45}, {16, 4, 16, 48}, {20, 5, 20, 40}, {1, 225, 1, 48}, {61, 2, 41, 41},
 	} {
 		var waves [][]*Unit
 		for w := range c.waves {

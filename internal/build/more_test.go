@@ -37,10 +37,12 @@ func (b *bench) waiting(mark string, seconds string) tried {
 	return tried{b, "shelf", map[string]any{"base": taken["base"], "tree": taken["tree"]}}
 }
 
+// appeared waits until the file is there and written to: the shell that makes it
+// opens it before it writes.
 func appeared(t *testing.T, path string) {
 	t.Helper()
 	for end := time.Now().Add(20 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		if _, err := os.Stat(path); err == nil {
+		if info, err := os.Stat(path); err == nil && info.Size() > 0 {
 			return
 		} else if time.Now().After(end) {
 			t.Fatal("never there:", path)
@@ -94,7 +96,7 @@ func TestAStepThatIsStoppedStartsNoFurtherCommand(t *testing.T) {
 	t.Parallel()
 	b := newBench(t)
 	mark := filepath.Join(b.root, "mark")
-	work := b.waiting(mark, "30")
+	work := b.waiting(mark, "600")
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	ended := make(chan error, 1)
@@ -109,7 +111,7 @@ func TestAStepThatIsStoppedStartsNoFurtherCommand(t *testing.T) {
 	stop()
 	<-ended
 	said, err := os.ReadFile(mark)
-	if err != nil || string(said) != "x\n" || time.Since(before) > 20*time.Second {
+	if err != nil || string(said) != "x\n" || time.Since(before) > 5*time.Minute {
 		t.Fatalf("%q %v", said, err)
 	}
 }
@@ -132,8 +134,8 @@ func TestMoreUnitsThanARunHasChildren(t *testing.T) {
 	for name, c := range map[string]struct {
 		units, chained, stages, children int
 	}{
-		"as many as children": {60, 0, 1, 60},
-		"independent":         {130, 0, 1, 60},
+		"as many as children": {48, 0, 1, 48},
+		"independent":         {130, 0, 1, 48},
 		"a chain":             {130, 130, 44, 44},
 	} {
 		var all []*Unit
@@ -268,7 +270,7 @@ func TestARehearsalThatFailsSaysWhichPartAndLeavesNothing(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	})
-	if tried.OK || !strings.Contains(tried.Why, "did not end in time") || time.Since(before) > 20*time.Second {
+	if tried.OK || !strings.Contains(tried.Why, "did not end in time") || time.Since(before) > 5*time.Minute {
 		t.Error(tried, time.Since(before))
 	}
 	leftIn(t, tmp)

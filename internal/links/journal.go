@@ -83,6 +83,7 @@ func (t Tools) transact(ctx context.Context, p Project, asked any, made done, ch
 	for _, x := range append(slices.Clone(made.Removed), made.Moved...) {
 		tx.j.Nodes = append(tx.j.Nodes, x.Node)
 	}
+	tx.j.Nodes = append(tx.j.Nodes, made.Nodes...)
 	before, err := files(ctx, p.Folder, "--cached", "--others")
 	if err != nil {
 		return err
@@ -187,9 +188,9 @@ func branch(ctx context.Context, p Project) string {
 }
 
 // The messages of the commits a change makes, beside forma's of the proposal:
-// forma's for a link, and the two of this package.
+// forma's for a link, and those of this package.
 var ourMessage = regexp.MustCompile(`^(Link .+ to .+ of .+|Move a link record|Move [0-9]+ link records|` +
-	`Remove the broken link of .+ to .+|` + catchUpMessage + `)$`)
+	`Remove the broken link of .+ to .+|` + catchUpMessage + `|` + answersMessage + `)$`)
 
 // forma's commit of a proposal of this package, for a journal that does not
 // name it.
@@ -365,8 +366,10 @@ func (j journal) restore(ctx context.Context, later bool) (done restored, err er
 func (j journal) checkout(ctx context.Context, added, committed []string, all bool) error {
 	touched := []string{graph}
 	if !all {
-		touched = committed
-		for _, node := range slices.Concat(j.Nodes, added) {
+		nodes := slices.Concat(j.Nodes, added)
+		// git clean leaves the empty folder of a file it is given beside it.
+		touched = slices.DeleteFunc(slices.Clone(committed), func(f string) bool { return slices.Contains(nodes, nodeOf(f)) })
+		for _, node := range nodes {
 			touched = append(touched, graph+"/"+node)
 		}
 	}
@@ -415,7 +418,8 @@ func (j journal) remove(ctx context.Context, added []string) error {
 // when its process was killed. It returns what to tell the person, "" when
 // there was nothing to put back, and waits for a change that still runs.
 func (t Tools) Recover(ctx context.Context, id string) (string, error) {
-	if _, err := os.Stat(t.journalFile(id)); errors.Is(err, fs.ErrNotExist) {
+	_, half := os.Stat(t.journalFile(id))
+	if _, owed := os.Stat(t.owedFile(id)); errors.Is(half, fs.ErrNotExist) && errors.Is(owed, fs.ErrNotExist) {
 		return "", nil
 	}
 	var note string
@@ -426,8 +430,48 @@ func (t Tools) Recover(ctx context.Context, id string) (string, error) {
 	return note, err
 }
 
+// RecoverAll is Recover for every project that a change left half made. A
+// project that cannot be read as it is cannot be named either.
+func (t Tools) RecoverAll(ctx context.Context) (notes []string, err error) {
+	left, err := filepath.Glob(filepath.Join(filepath.Dir(t.journalFile("")), "*.json"))
+	if err != nil {
+		return nil, err
+	}
+	for _, file := range left {
+		var j journal
+		data, failed := os.ReadFile(file)
+		if errors.Is(failed, fs.ErrNotExist) {
+			continue // its change ended meanwhile
+		}
+		if failed == nil {
+			failed = json.Unmarshal(data, &j)
+		}
+		note := ""
+		if failed == nil {
+			note, failed = t.Recover(ctx, j.Project.ID)
+		}
+		if note != "" {
+			notes = append(notes, note)
+		}
+		err = errors.Join(err, failed)
+	}
+	return notes, err
+}
+
 // recovered is Recover under exclusive.
 func (t Tools) recovered(ctx context.Context, id string) (string, error) {
+	note, err := t.putBack(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	wrote, err := t.writeOwed(ctx, id)
+	if wrote && note == "" {
+		note = "the specs that a change to the design left unwritten are written now"
+	}
+	return note, err
+}
+
+func (t Tools) putBack(ctx context.Context, id string) (string, error) {
 	file := t.journalFile(id)
 	data, err := os.ReadFile(file)
 	if errors.Is(err, fs.ErrNotExist) {

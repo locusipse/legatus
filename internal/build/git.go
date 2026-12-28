@@ -2,6 +2,7 @@ package build
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -105,6 +106,8 @@ const (
 	evalTrailer = "Forma-Eval: "
 	treeTrailer = "Forma-Tree: "
 	readTrailer = "Forma-Judged: " // a quoted name of a file the judge was given
+	// A quoted title of a finding the commit answers. forma reads past it.
+	findingTrailer = "Forma-Finding: "
 )
 
 // Tree is the tree of a commit.
@@ -321,8 +324,9 @@ func (r Repo) Move(branch, to, from string) error {
 
 // Message is the message of the commit that holds a unit that passed. An empty
 // change is committed too: the commit is what says the unit is built. tree is
-// the tree the commit is made of, and read what the judge was given.
-func Message(u *Unit, results []Result, tree string, read []string) string {
+// the tree the commit is made of, read what the judge was given, and findings
+// the titles of the findings of a review that a patch answers.
+func Message(u *Unit, results []Result, tree string, read, findings []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Build: %s\n\n%s%s\n%s%s\n%s%s\n", u.Unit, unitTrailer, u.ID, keyTrailer, u.Key, treeTrailer, tree)
 	for _, r := range results {
@@ -331,5 +335,25 @@ func Message(u *Unit, results []Result, tree string, read []string) string {
 	for _, name := range slices.Compact(slices.Sorted(slices.Values(read))) {
 		fmt.Fprintf(&b, "%s%s\n", readTrailer, strconv.Quote(name))
 	}
+	for _, title := range findings {
+		// Quoted, it is one line, whatever a model wrote.
+		fmt.Fprintf(&b, "%s%s\n", findingTrailer, strconv.Quote(tool.Line(title, maxTitle)))
+	}
 	return b.String()
+}
+
+// answers reports whether a commit answers a finding of a review, and each of
+// the titles that are given.
+func answers(ctx context.Context, dir, commit string, titles ...string) (bool, error) {
+	content, err := tool.GitRead(ctx, dir, nil, "--no-replace-objects", "cat-file", "commit", commit)
+	if err != nil {
+		return false, fmt.Errorf("read %s: git cat-file: %w", tool.Quoted(dir), err)
+	}
+	message := string(content) + "\n"
+	for _, title := range titles {
+		if !strings.Contains(message, "\n"+findingTrailer+strconv.Quote(tool.Line(title, maxTitle))+"\n") {
+			return false, nil
+		}
+	}
+	return strings.Contains(message, "\n"+findingTrailer), nil
 }

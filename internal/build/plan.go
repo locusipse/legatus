@@ -47,7 +47,8 @@ var (
 	}()
 )
 
-const mostChildren = 60
+// The rest of a run's child runs are for its reviews and the rounds of fixing.
+const mostChildren = 48
 
 type planRepository struct {
 	Name string `json:"name"`
@@ -84,9 +85,85 @@ type Planned struct {
 	// The units whose commands the question lists: the only ones whose commands
 	// the build runs again at the end.
 	Only []string `json:"only,omitempty"`
+	// The review that follows; ReviewOnly is that nothing is built before it.
+	Review     *planReview `json:"review,omitempty"`
+	ReviewOnly bool        `json:"review_only,omitempty"`
+	// The units that require one whose patch was not followed up, and that one,
+	// in waves: what the run does before anything is reviewed.
+	Pending [][]fixUnit `json:"pending,omitempty"`
+	// The commit of each repository that a review alone would read.
+	Tips map[string]string `json:"tips,omitempty"`
+	// The commit a build's branch starts from where a repository has none yet:
+	// that of every repository a fix may be committed to.
+	Bases map[string]string `json:"bases,omitempty"`
+}
+
+// Recorded is what is kept of a review whose branches are as it read them.
+type Recorded struct {
+	Graph    string            `json:"graph"`
+	Tips     map[string]string `json:"tips"`
+	Findings []Finding         `json:"findings"`
+	// Whether an eval did not pass, or was not known to, on the final code.
+	EvalsOpen bool `json:"evals_open"`
+	// The key of each unit as it was read: a unit with another has changed.
+	Keys map[string]string `json:"keys,omitempty"`
+	// The commit each repository stood at, also one the review read nothing of,
+	// as one that was merged: what comes after it is new to the review.
+	Seen map[string]string `json:"seen,omitempty"`
+	// The names of what waited in Forma.
+	Waits []string `json:"waits,omitempty"`
+	// Those of them that were not decided: the change of the others was not made.
+	Open []string `json:"open,omitempty"`
+	// How many blocking findings there were beside those kept here.
+	Cut int `json:"cut,omitempty"`
+}
+
+func (x *step) bases() map[string]string {
+	out := map[string]string{}
+	for _, r := range x.u.Repositories {
+		if r.Base != "" {
+			out[r.Name] = r.Base
+		}
+	}
+	return out
+}
+
+// roundSaid is what the question says of fixing, with the typical cost of one
+// round.
+func roundSaid(patch, review float64) string {
+	return fmt.Sprintf("Blocking findings on a unit's code are patched and reviewed again: at most %d rounds. "+
+		"A round is typically %.2f USD.", fixRounds, patch+review)
+}
+
+// neverReady says why a review of this plan cannot end in ready, or "".
+func (x *step) neverReady(unmerged []Span, notAgain int) (string, error) {
+	why, err := (&reviewing{ctx: x.ctx, a: x.u, spans: unmerged}).standing()
+	if err != nil {
+		return "", err
+	}
+	if notAgain > 0 {
+		why = append(why, fmt.Sprintf("the evals of %s outside the node are not run", count(notAgain, "unit")))
+	}
+	if len(why) == 0 {
+		return "", nil
+	}
+	return " The review cannot end in ready: " + strings.Join(why, "; ") + ".", nil
 }
 
 func refusal(kind, why string) (any, error) { return Planned{Refused: kind, Why: why}, nil }
+
+// owes is what the branches owe after the review the run was given.
+func (x *step) owes(unmerged []Span) (Owed, error) {
+	prior := x.in.Prior
+	if x.in.Recorded != nil {
+		prior = x.in.Recorded
+	}
+	asked, err := x.t.links().Decided(x.ctx, x.u.project())
+	if err != nil {
+		return Owed{}, err
+	}
+	return x.u.Owes(x.ctx, prior, unmerged, x.in.Did, asked)
+}
 
 // plan says what a build would do.
 func (x *step) plan() (any, error) {
@@ -158,16 +235,35 @@ func (x *step) plan() (any, error) {
 	}
 	branch := BranchPrefix + strconv.Itoa(last+1)
 
+	// What is already on a build's branch, which the review reads with what this
+	// build adds.
+	unmerged, err := x.u.Unmerged(x.ctx)
+	if err != nil {
+		return nil, err
+	}
+	standing, err := onBranch(x.ctx, x.u.Repositories, x.all, unmerged)
+	if err != nil {
+		return nil, err
+	}
 	if len(todo) == 0 {
-		return Planned{Nothing: true, Summary: nothingToBuild(len(done))}, nil
+		if len(standing) == 0 {
+			summary := nothingToBuild(len(done))
+			if len(unmerged) > 0 {
+				summary += " " + NoUnit(unmerged)
+			}
+			return Planned{Nothing: true, Summary: summary}, nil
+		}
+		return x.reviewOnly(len(done), unmerged, standing, again, branch)
 	}
 	Order(todo)
 	waves := Waves(todo)
 	summary := x.summary(waves, again, 0, reasons, repositories, branch, done)
+	notAgain := 0
 	if len(summary) > maxPlanSummary && x.in.Node != "" {
 		// A part is shorter only when the rest is not run again.
 		part := slices.DeleteFunc(slices.Clone(again), func(u *Unit) bool { return !slices.Contains(x.u.Selected, u.Unit) })
-		summary = x.summary(waves, part, len(again)-len(part), reasons, repositories, branch, done)
+		notAgain = len(again) - len(part)
+		summary = x.summary(waves, part, notAgain, reasons, repositories, branch, done)
 		again = part
 	}
 	if len(summary) > maxPlanSummary {
@@ -177,20 +273,217 @@ func (x *step) plan() (any, error) {
 	for _, u := range slices.Concat(todo, again) {
 		only = append(only, u.Unit)
 	}
-	estimate, err := x.estimate(todo)
+	estimate, review, err := x.estimate(todo, unmerged, standing)
 	if err != nil {
 		return nil, err
 	}
 	limit := x.in.MaxUSD
-	cost := fmt.Sprintf("The models are estimated to cost %.2f USD, and may cost at most %.2f USD in all: a unit is tried 3 times at most, and one turn costs at most 1 USD. %s",
-		estimate, limit, howEstimated)
-	if estimate > limit {
-		cost += " The estimate is over the limit, so the build would stop before its end: --max-cost sets the limit."
+	cost := fmt.Sprintf("The models are estimated to cost %.2f USD, the review included, and may cost at most %.2f USD in all: "+
+		"a unit is tried 3 times at most, and one turn costs at most 1 USD. %s", estimate+review, limit, howEstimated)
+	most := min(reviewMostUSD, limit)
+	cost += fmt.Sprintf(" The review: typically %.2f USD, at most %.2f; %.2f USD is held back for it.", review, most, reviewHoldUSD)
+	patch := estimate / float64(len(todo))
+	cost += " " + roundSaid(patch, review)
+	never, err := x.neverReady(unmerged, notAgain)
+	if err != nil {
+		return nil, err
 	}
+	cost += never
+	if left := limit - reviewHoldUSD; estimate > left+1e-9 {
+		cost += fmt.Sprintf(" The units are estimated to cost more than the %.2f USD left for them: those the money does not reach "+
+			"are built by the next lgs build.", left)
+	}
+	owed, err := x.owes(unmerged)
+	if err != nil {
+		return nil, err
+	}
+	pending := x.pending(owed)
+	cost += followUp(pending) + triedBefore(owed.patchable())
 	return Planned{
 		Summary: summary, Cost: cost + "\n\nApprove to start.", Graph: x.u.Graph, Branch: branch,
 		Repositories: repositories, Stages: x.stages(waves), Only: only,
+		Review: reviewPlan(most, review), Bases: x.bases(), Pending: pending,
 	}, nil
+}
+
+// commands are those of the evals of built units that the last step of a build
+// runs again, as the question lists them.
+func (x *step) commands(units []*Unit) []string {
+	there := map[string]bool{}
+	for _, u := range x.all {
+		there[u.Unit] = u.Built.holds()
+	}
+	var out []string
+	for _, u := range units {
+		for _, e := range slices.Concat(u.Evals, u.Shared) {
+			if slices.ContainsFunc(e.Needs, func(name string) bool { return !there[name] }) {
+				continue
+			}
+			for _, argv := range e.Commands {
+				if c := "  " + shown(argv); !slices.Contains(out, c) {
+					out = append(out, c)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// reviewOnly is the plan of a build with nothing to build: the last step of a
+// build, on the branches as they are, then the review, or what is left to do
+// after a recorded one: fixing what it found, or saying its verdict again with
+// the evals as they are now. again are the units whose evals that step runs.
+func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, branch string) (any, error) {
+	recorded := x.in.Recorded
+	if recorded != nil && (recorded.Graph != x.u.Graph || !maps.Equal(recorded.Tips, Tips(unmerged))) {
+		return refusal("graph-changed", "the design or a build's branch changed since its review was read: run lgs build again")
+	}
+	owed, err := x.owes(unmerged)
+	if err != nil {
+		return nil, err
+	}
+	fix := recorded != nil && owed.Patchable()
+	pending := x.pending(owed)
+	if why := tooLow(x.in.MaxUSD, "patches"); (fix || pending != nil) && why != "" {
+		return refusal("limit", why)
+	}
+	diff, specs, evals, err := x.sizes(unmerged, units)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, u := range units {
+		names = append(names, u.Unit)
+	}
+	first := "Review what is built of %s. %s"
+	switch {
+	case fix:
+		first = "Fix what the review of %s found. %s"
+	case recorded != nil && pending != nil:
+		first = "Check what requires a patched unit of %s. %s"
+	case recorded != nil:
+		first = "Check the evals of %s again. %s"
+	}
+	lines := []string{fmt.Sprintf(first, x.u.Project.Name, nothingToBuild(built)), ""}
+	var repositories []planRepository
+	for _, s := range unmerged {
+		for _, r := range x.u.Repositories {
+			if r.Name == s.Repository {
+				repositories = append(repositories, planRepository{r.Name, r.Path, r.Base, r.From, r.Left})
+				lines = append(lines, fmt.Sprintf("%s: %s, from %s to %s.", r.Name, r.From, s.From[:12], s.Tip[:12]))
+			}
+		}
+	}
+	lines = append(lines, "", fmt.Sprintf("On those branches: %s.", cut(strings.Join(names, ", "), maxListing)))
+	if fix {
+		lines = append(lines, "", "To be patched:")
+		for _, f := range owed.patchable() {
+			// Only of a unit whose commands the run has: the others stay.
+			if slices.ContainsFunc(again, func(u *Unit) bool { return u.Unit == f.Units[0] }) {
+				line := fmt.Sprintf("  %s: %s", f.Units[0], tool.Quoted(f.Title))
+				if f.Left != "" {
+					line += " (tried before: " + tool.Line(f.Left, maxSaid) + ")"
+				}
+				lines = append(lines, line)
+			}
+		}
+		lines = append(lines, "A fix is committed to a new branch "+branch+", made only when there is one. Your checkout is not touched.")
+	}
+	lines = append(lines, "", "First the evals are checked as at the end of a build, and their results recorded; this calls no model.")
+	question := func(again []*Unit) string {
+		all := slices.Clone(lines)
+		if commands := x.commands(again); len(commands) > 0 {
+			all = append(append(all, "These commands of the evals run on this machine as you, with no sandbox, on code a model wrote:"), commands...)
+		} else {
+			all = append(all, "No eval names a command.")
+		}
+		last := "Then a reviewer that wrote none of it reads the difference and the specs. It changes nothing and runs nothing."
+		switch {
+		case fix:
+			last = "The recorded review is not made again: its findings are patched first."
+		case recorded != nil:
+			last = "No reviewer and no model is called: the verdict follows from the recorded findings, what was decided of them in Forma and the new results."
+		}
+		return strings.Join(append(all, "", last), "\n")
+	}
+	summary, notAgain := question(again), 0
+	if len(summary) > maxPlanSummary && x.in.Node != "" {
+		part := slices.DeleteFunc(slices.Clone(again), func(u *Unit) bool { return !slices.Contains(x.u.Selected, u.Unit) })
+		again, notAgain = part, len(again)-len(part)
+		summary = question(again)
+	}
+	if len(summary) > maxPlanSummary {
+		return refusal("too-large", "the question cannot show every command of the evals: name a smaller node, as in 'lgs build <node>'")
+	}
+	var only []string
+	for _, u := range again {
+		only = append(only, u.Unit)
+	}
+	typical, most := reviewEstimate(diff, specs, evals, len(units)), min(reviewMostUSD, x.in.MaxUSD)
+	never, err := x.neverReady(unmerged, notAgain)
+	if err != nil {
+		return nil, err
+	}
+	n := max(1, len(units))
+	patch := patchEstimate(specs/n, maxListing, diff/n, true)
+	cost := fmt.Sprintf("The review: typically %.2f USD, at most %.2f. "+
+		"Typical is its difference, specs and evals read once and a second look at one finding, at 3 USD a million tokens read and 15 a million written. %s",
+		typical, most, roundSaid(patch, typical))
+	switch {
+	case fix:
+		cost = fmt.Sprintf("%s The models may cost at most %.2f USD in all.", roundSaid(patch, typical), x.in.MaxUSD)
+	case recorded != nil && pending != nil:
+		cost = fmt.Sprintf("The check calls a model, and what it commits is reviewed: at most %.2f USD in all.", x.in.MaxUSD)
+	case recorded != nil:
+		cost = "No model is called, and nothing is paid."
+	case typical > x.in.MaxUSD:
+		cost += " The typical cost is over the limit, so there would be no review: --max-cost sets the limit."
+	}
+	// A recorded review that is fixed from lists them above.
+	tried := ""
+	if !fix {
+		tried = triedBefore(owed.patchable())
+	}
+	planned := reviewPlan(most, typical)
+	planned.Again, planned.Fix = recorded != nil, fix
+	return Planned{
+		Summary: summary, Cost: cost + never + followUp(pending) + tried + "\n\nApprove to start.", Graph: x.u.Graph, Branch: branch,
+		Repositories: repositories, Only: only, Review: planned, ReviewOnly: true, Bases: x.bases(), Pending: pending, Tips: Tips(unmerged),
+	}, nil
+}
+
+// sizes is the bytes of the difference, the specs and the evals that a review
+// of units would read.
+func (x *step) sizes(unmerged []Span, units []*Unit) (diff, specs, evals int, err error) {
+	var names []string
+	for _, u := range units {
+		names = append(names, u.Unit)
+	}
+	answer, err := x.t.Units(x.ctx, x.in.Project, "", nil, names...)
+	switch {
+	case err != nil:
+		return 0, 0, 0, err
+	case answer.Refused != "":
+		return 0, 0, 0, fmt.Errorf("the specs of the units cannot be read: %s", answer.Why)
+	case answer.Graph != x.u.Graph:
+		return 0, 0, 0, errChanged
+	}
+	for _, u := range answer.Units {
+		if slices.Contains(names, u.Unit) {
+			specs += len(u.Spec)
+			for _, e := range u.Evals {
+				evals += evalSize(e)
+			}
+		}
+	}
+	r := &reviewing{ctx: x.ctx, a: x.u, spans: unmerged}
+	room := reviewDiff
+	for _, s := range unmerged {
+		if _, err := r.difference(s, &reviewedRepository{}, &room, maxListing); err != nil {
+			return 0, 0, 0, err
+		}
+	}
+	return reviewDiff - room, specs, evals, nil
 }
 
 // base is the commit a build of a repository starts from.
@@ -252,23 +545,28 @@ const howEstimated = "An estimate, not a price: for each unit one turn of its bu
 
 // estimate is what the models of the units are expected to cost: each turn
 // counted with the unit's spec, the repository's file names and up to 60 KB of
-// the files where the unit goes.
-func (x *step) estimate(todo []*Unit) (float64, error) {
+// the files where the unit goes. And what one review of the branch is expected
+// to cost, with each unit to build taken to add what a turn writes.
+func (x *step) estimate(todo []*Unit, unmerged []Span, standing []*Unit) (units, review float64, err error) {
 	sizes := map[string][2]int{} // of the names and of the files, by repository and path
 	usd := 0.0
 	names := []string{}
 	for _, u := range todo {
 		names = append(names, u.Unit)
 	}
+	diff, specsStanding, evals, err := x.sizes(unmerged, standing)
+	if err != nil {
+		return 0, 0, err
+	}
 	// One call, however many units there are.
 	answer, err := x.t.Units(x.ctx, x.in.Project, "", nil, names...)
 	switch {
 	case err != nil:
-		return 0, err
+		return 0, 0, err
 	case answer.Refused != "":
-		return 0, fmt.Errorf("the specs of the units cannot be read: %s", answer.Why)
+		return 0, 0, fmt.Errorf("the specs of the units cannot be read: %s", answer.Why)
 	case answer.Graph != x.u.Graph:
-		return 0, errChanged
+		return 0, 0, errChanged
 	}
 	specs := map[string]int{}
 	for _, u := range answer.Units {
@@ -281,7 +579,7 @@ func (x *step) estimate(todo []*Unit) (float64, error) {
 		if !known {
 			repo, _ := x.repo(u.Repository)
 			if size, err = files(x.ctx, repo.Dir, x.base(u.Repository), u.Path); err != nil {
-				return 0, err
+				return 0, 0, err
 			}
 			sizes[key] = size
 		}
@@ -290,8 +588,13 @@ func (x *step) estimate(todo []*Unit) (float64, error) {
 			turns++
 		}
 		usd += float64(turns) * price.Turn(spec+min(size[0], maxListing)+min(size[1], maxOpened))
+		diff += price.WriteTokens * price.BytesPerToken
+		specsStanding += spec
+		for _, e := range u.Evals {
+			evals += evalSize(e)
+		}
 	}
-	return math.Ceil(usd*100) / 100, nil
+	return math.Ceil(usd*100) / 100, reviewEstimate(diff, specsStanding, evals, len(todo)+len(standing)), nil
 }
 
 // files is the bytes of the names of a repository's files at a commit, and of

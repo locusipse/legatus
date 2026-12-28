@@ -20,6 +20,8 @@ type done struct {
 	// Removed are the links the change took away, Moved the records it wrote.
 	Removed []linked `json:"removed,omitempty"`
 	Moved   []linked `json:"moved,omitempty"`
+	// Nodes are others that it edits.
+	Nodes []string `json:"nodes,omitempty"`
 }
 
 type linked struct {

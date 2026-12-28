@@ -52,6 +52,7 @@ type engineRun struct {
 	Root       string          `json:"root_run_id"`
 	Status     string          `json:"status"`
 	Input      json.RawMessage `json:"input"`
+	Result     json.RawMessage `json:"result"`
 	Created    time.Time       `json:"created_at"`
 }
 
@@ -79,47 +80,22 @@ func (c *Client) Runs(ctx context.Context) (Listing, error) {
 			return Listing{}, fail(ExitOld, "the running Centurion daemon cannot list runs; run 'lgs stop centurion', then 'lgs update'")
 		}
 	}
-	unknown := fail(ExitOld, "this Centurion answers in a way lgs does not know; run 'lgs update'")
-	raw, err := dc.call(ctx, "bundle.list", map[string]any{}, nil)
+	names, err := definitions(ctx, dc)
 	if err != nil {
 		return Listing{}, err
-	}
-	var bundles struct {
-		Bundles []struct {
-			Name       string `json:"name"`
-			Definition string `json:"definition_id"`
-		} `json:"bundles"`
-	}
-	if json.Unmarshal(raw, &bundles) != nil || bundles.Bundles == nil {
-		return Listing{}, unknown
-	}
-	names := map[string]string{}
-	for _, b := range bundles.Bundles {
-		// An older daemon gives no definition, and no run could be named.
-		if b.Definition == "" {
-			return Listing{}, unknown
-		}
-		names[b.Definition] = b.Name
 	}
 	var all []engineRun
 	args := map[string]any{"status": "live", "limit": listPage}
 	for {
-		raw, err := dc.call(ctx, "run.list", args, nil)
+		runs, next, err := page(ctx, dc, args)
 		if err != nil {
 			return Listing{}, err
 		}
-		var page struct {
-			Runs []engineRun `json:"runs"`
-			Next *string     `json:"next"`
-		}
-		if json.Unmarshal(raw, &page) != nil || page.Runs == nil {
-			return Listing{}, unknown
-		}
-		all = append(all, page.Runs...)
-		if page.Next == nil || *page.Next == args["after"] {
+		all = append(all, runs...)
+		if next == nil || *next == args["after"] {
 			break
 		}
-		args["after"] = *page.Next
+		args["after"] = *next
 	}
 	// A retired bundle is not listed: the home's records may still name its
 	// runs.
@@ -147,24 +123,33 @@ func (c *Client) recorded() map[string]string {
 // unserved reads the runs with the centurion command, which names no
 // workflow: only those the Legatus home recorded are named.
 func (c *Client) unserved(ctx context.Context, d *daemon) (Listing, error) {
-	centurion, err := c.find("centurion")
+	all, err := c.unservedRuns(ctx, d)
 	if err != nil {
 		return Listing{}, err
-	}
-	out, err := c.command(ctx, centurion, "--database", d.database, "--daemon", "never", "--json", "run", "list")
-	if err != nil {
-		return Listing{}, fail(ExitFailed, "centurion run list failed: %v", err)
-	}
-	var all []engineRun
-	// No run is [], so null is no list.
-	if json.Unmarshal(out, &all) != nil || all == nil {
-		return Listing{}, fail(ExitOld, "this Centurion answers in a way lgs does not know; run 'lgs update'")
 	}
 	recorded := c.recorded()
 	return list(all, func(r engineRun) (string, bool) {
 		name, ok := recorded[r.ID]
 		return name, ok
 	}), nil
+}
+
+// unservedRuns has the centurion command read the runs, with flags of its list.
+func (c *Client) unservedRuns(ctx context.Context, d *daemon, flags ...string) ([]engineRun, error) {
+	centurion, err := c.find("centurion")
+	if err != nil {
+		return nil, err
+	}
+	out, err := c.command(ctx, centurion, append([]string{"--database", d.database, "--daemon", "never", "--json", "run", "list"}, flags...)...)
+	if err != nil {
+		return nil, fail(ExitFailed, "centurion run list failed: %v", err)
+	}
+	var all []engineRun
+	// No run is [], so null is no list.
+	if json.Unmarshal(out, &all) != nil || all == nil {
+		return nil, fail(ExitOld, "this Centurion answers in a way lgs does not know; run 'lgs update'")
+	}
+	return all, nil
 }
 
 // list makes the listing of the runs: one line for a run and all it started.
@@ -204,6 +189,130 @@ func list(all []engineRun, name func(engineRun) (string, bool)) Listing {
 		return b.Created.Compare(a.Created)
 	})
 	return l
+}
+
+// Latest gives the result of each completed run of a workflow, the newest
+// first, until found says that it was the one. It starts no daemon: with none
+// running, the runs this home recorded are read.
+func (c *Client) Latest(ctx context.Context, workflow string, found func(result json.RawMessage) bool) error {
+	d, err := c.daemon()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(d.database); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if dc, err := dial(ctx, d.socket(), d.client); err == nil {
+		dc.Close()
+		return c.Completed(ctx, workflow, found)
+	} else if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	all, err := c.unservedRuns(ctx, d, "--all")
+	if err != nil {
+		return err
+	}
+	slices.SortStableFunc(all, func(a, b engineRun) int { return b.Created.Compare(a.Created) })
+	recorded := c.recorded()
+	for _, r := range all {
+		if r.Status == "completed" && recorded[r.ID] == workflow && found(r.Result) {
+			return nil
+		}
+	}
+	return nil
+}
+
+// completedPage is how many ended runs are asked for at once: each comes with
+// its input and result, and an answer is one frame.
+const completedPage = 50
+
+// Completed gives the result of each completed run of a workflow, as the run
+// has it, the newest first, until found says that it was the one. Where
+// nothing was ever run it starts no daemon.
+func (c *Client) Completed(ctx context.Context, workflow string, found func(result json.RawMessage) bool) error {
+	d, err := c.daemon()
+	if err != nil {
+		return err
+	}
+	dc, err := dial(ctx, d.socket(), d.client)
+	if err != nil {
+		if _, serr := os.Stat(d.database); errors.Is(serr, fs.ErrNotExist) {
+			return nil
+		}
+		if dc, err = d.connect(ctx); err != nil {
+			return err
+		}
+	}
+	defer dc.Close()
+	for _, op := range listOps {
+		if !slices.Contains(dc.ops, op) {
+			return fail(ExitOld, "the running Centurion daemon cannot list runs; run 'lgs stop centurion', then 'lgs update'")
+		}
+	}
+	names, err := definitions(ctx, dc)
+	if err != nil {
+		return err
+	}
+	args := map[string]any{"status": "completed", "limit": completedPage}
+	for {
+		runs, next, err := page(ctx, dc, args)
+		if err != nil {
+			return err
+		}
+		for _, r := range runs {
+			if names[r.Definition] == workflow && found(r.Result) {
+				return nil
+			}
+		}
+		if next == nil || *next == args["after"] {
+			return nil
+		}
+		args["after"] = *next
+	}
+}
+
+var errUnknown = fail(ExitOld, "this Centurion answers in a way lgs does not know; run 'lgs update'")
+
+// definitions names the workflow of each definition that bundle.list gives.
+func definitions(ctx context.Context, dc *conn) (map[string]string, error) {
+	raw, err := dc.call(ctx, "bundle.list", map[string]any{}, nil)
+	if err != nil {
+		return nil, err
+	}
+	var bundles struct {
+		Bundles []struct {
+			Name       string `json:"name"`
+			Definition string `json:"definition_id"`
+		} `json:"bundles"`
+	}
+	if json.Unmarshal(raw, &bundles) != nil || bundles.Bundles == nil {
+		return nil, errUnknown
+	}
+	names := map[string]string{}
+	for _, b := range bundles.Bundles {
+		// An older daemon gives no definition, and no run could be named.
+		if b.Definition == "" {
+			return nil, errUnknown
+		}
+		names[b.Definition] = b.Name
+	}
+	return names, nil
+}
+
+// page is one page of run.list, and the cursor of the next.
+func page(ctx context.Context, dc *conn, args map[string]any) ([]engineRun, *string, error) {
+	raw, err := dc.call(ctx, "run.list", args, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	var p struct {
+		Runs []engineRun `json:"runs"`
+		Next *string     `json:"next"`
+	}
+	if json.Unmarshal(raw, &p) != nil || p.Runs == nil {
+		return nil, nil, errUnknown
+	}
+	return p.Runs, p.Next, nil
 }
 
 // StartDaemon starts Centurion's daemon when none serves. A daemon goes on
