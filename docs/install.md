@@ -7,11 +7,12 @@
 | Path | Holds | Removed by uninstall |
 |---|---|---|
 | `bin/lgs` | The program | yes |
-| `bin/<name>` | One launcher per program: a shell script that sets the tool's home (Forma's also says which Centurion to start; Planar's and Planar Explorer's name each other and the programs they run) and runs the program of the current release | yes, if unchanged |
+| `bin/<name>` | One launcher per program: a shell script that sets the tool's home (Forma's and Planar's also name the install's Centurion and Planar Explorer as installed defaults, which their settings override; Planar Explorer's names the programs it runs) and runs the program of the current release | yes, if unchanged |
 | `share/<name>/` | Copies of the components' `share/` entries, such as Centurion's plugin, and Legatus's workflows and the licences of the third-party code in `lgs` | yes |
 | `current` | Link to `versions/<release>` | yes |
 | `versions/` | The current release and the one before it, so going back needs no download | yes |
 | `manifest.json` | What is installed: release, source, components, checksums | yes |
+| `config.toml` | What you set for `lgs` itself ([settings](settings.md)) | **no** |
 | `run/` | Control sockets of running viewers | yes |
 | `work/` | Which run does which piece of work, and under `work/builds/` the worktrees of builds that are under way or were cut off ([running work](running.md)) | yes |
 | `.lock` | Held by install, update and uninstall | yes |
