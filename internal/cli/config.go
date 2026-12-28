@@ -424,11 +424,11 @@ func (a *app) unsetOwn(name string) error {
 		fmt.Fprintf(a.stdout, "%s is not set in %s; nothing was changed\n", name, filepath.Join(dir, config.FileName))
 		return nil
 	}
-	path, err := a.make(change, "Return it to its default?", "unset", self, name)
+	path, err := a.make(change, fmt.Sprintf("Remove the line %q, with any comment on it?", change.Line), "unset", self, name)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.stdout, "unset %s in %s\n", name, path)
+	fmt.Fprintf(a.stdout, "unset %s in %s\nremoved the line, with any comment on it: %s\n", name, path, cell(change.Line))
 	return nil
 }
 

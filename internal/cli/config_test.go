@@ -280,8 +280,9 @@ func TestConfigUnsetOwnSettings(t *testing.T) {
 		t.Errorf("nobody: exit %d %q", code, errw)
 	}
 	s.person("yes\n")
-	if code, _, errw := s.run("config", "unset", "lgs", "build.max_cost"); code != ExitOK {
-		t.Fatalf("exit %d %q", code, errw)
+	code, out, errw = s.run("config", "unset", "lgs", "build.max_cost")
+	if code != ExitOK || !strings.Contains(errw, "with any comment on it?") || !strings.Contains(out, "max_cost = 3 # low") {
+		t.Fatalf("exit %d %q %q", code, out, errw)
 	}
 	if data, _ := os.ReadFile(file); string(data) != "# kept\n[build]\n[here]\nmax_cost = 4\n" {
 		t.Errorf("file %q", data)

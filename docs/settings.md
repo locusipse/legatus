@@ -44,6 +44,7 @@ the file and the line: nothing is then read from the file or written to it.
 know; of two at once, the second waits for the first. A `config.toml` that is a
 link is written where it leads, and a link that leads nowhere is refused. To
 return a setting to its default, use `lgs config unset` or remove its line.
+`unset` removes a comment on that line too, and shows the line it removes.
 
 | Name | Is | Default | Allowed (USD) | Widens |
 |---|---|---|---|---|
