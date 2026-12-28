@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -39,7 +40,7 @@ const (
 // How a finding stands that was asked before.
 const (
 	standsDown    = "turned down"
-	standsOpen    = "open"
+	standsOpen    = "open" // nothing is decided yet
 	standsDecided = "decided"
 )
 
@@ -149,41 +150,80 @@ func (a Answer) project() links.Project {
 }
 
 // askedName is the name a finding is asked by. Two may have one title, so it is
-// of all their words.
-func (f Finding) askedName(keys map[string]string) string {
-	return links.AskedName(f.Title, f.Detail, keys)
+// of all their words. When something of that name was decided and does not hold
+// any more, it is asked by another.
+func (f Finding) askedName(keys map[string]string, asked []links.Asked) string {
+	keys = maps.Clone(keys)
+	name := links.AskedName(f.Title, f.Detail, keys)
+	for _, a := range asked {
+		if a.Name == name && !a.Waits() {
+			keys[""] = a.ID
+			name = links.AskedName(f.Title, f.Detail, keys)
+		}
+	}
+	return name
 }
 
-// stands says how a finding stands that was asked before: the reviewer names
-// what it repeats, or it is the same finding, and in both cases it counts only
-// for the same units whose specs are what they were when it was asked. Forma's
-// key of a unit says so, and the name of what was asked holds those keys.
+// held are the units that a blocking finding about the design names: they are
+// not patched before the person decided, also not for their code. A finding that
+// names no unit holds back none.
+func held(findings []Finding) map[string]bool {
+	out := map[string]bool{}
+	for _, f := range findings {
+		if designed(f) {
+			for _, name := range f.Units {
+				out[name] = true
+			}
+		}
+	}
+	return out
+}
+
+// patchable are the findings that a run may patch while units are held.
+func patchable(findings []Finding, held map[string]bool) (out []Finding) {
+	for _, f := range findings {
+		if fixable(f) && !held[f.Units[0]] {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// stands says how a finding about the design stands that was asked before: the
+// reviewer names what it repeats, or it is the same finding. It counts only for
+// the same units, and only while their specs are what they were: when it was
+// decided, or, while it is open, when it was asked. A decision about the design
+// says nothing of code that breaks it.
 func (f Finding) stands(units []*Unit, asked []links.Asked) Finding {
 	if !f.Blocking {
-		return f
+		return f // it may be one that was turned down
 	}
-	keys := keysOf(units, f.about())
-	name := f.askedName(keys)
 	f.Standing = ""
-	if len(keys) == 0 {
+	keys := keysOf(units, f.about())
+	if !designed(f) || len(keys) == 0 {
 		return f
 	}
-	if !fixable(f) {
-		f.Asked = name
-	}
+	now := links.UnitsDigest(keys)
+	name := f.askedName(keys, asked)
+	f.Asked = name
 	for _, a := range asked {
-		if a.Units() != links.UnitsDigest(keys) || a.Name != name && a.Name != f.Repeats {
+		about := len(a.About) == len(keys) && !slices.ContainsFunc(a.About, func(name string) bool { return keys[name] == "" })
+		if !about || a.Name != f.Repeats && !a.Says(f.Title, f.Detail) {
 			continue
 		}
+		same := len(a.Changed) == 0
+		if a.Open() {
+			same = a.Name == name || a.Units() == now
+		}
 		switch {
+		case !same:
 		case a.TurnedDown():
 			f.Blocking, f.Standing, f.Asked, f.Draft = false, standsDown, a.Name, nil
 			if f.Said = tool.Line(a.Notes, maxSaid); f.Said == "" {
 				f.Said = a.Answer
 			}
 			return f
-		case fixable(f):
-		case a.Open():
+		case a.Waits():
 			f.Standing, f.Asked = standsOpen, a.Name
 		case a.Unfollowed():
 			f.Standing, f.Asked = standsDecided, a.Name
@@ -213,7 +253,7 @@ func (r *reviewing) decisions() []decided {
 		switch {
 		case a.TurnedDown():
 			d.Status, d.Notes = standsDown, tool.Line(a.Notes, maxSaid)
-		case !a.Open() && !a.Unfollowed():
+		case !a.Waits() && !a.Unfollowed():
 			continue // the design says it now
 		}
 		if size += len(d.Text) + len(d.Notes) + len(d.Name); len(out) == maxDecided || size > maxDecidedAll {
@@ -252,9 +292,11 @@ func (x *step) reviewSort() (any, error) {
 				f.About = append(f.About, u.Unit)
 			}
 		}
-		f = f.stands(r.a.Units, r.asked)
+		if now := f.stands(r.a.Units, r.asked); now.Standing != standsDown || !f.quotes(specs) {
+			f = now
+		} // else the second look says whether it is the code that breaks the line
 		findings = append(findings, f)
-		if !designed(f) || f.Standing != "" || slices.ContainsFunc(open, f.same) {
+		if !designed(f) || f.Standing != "" || slices.ContainsFunc(open, func(o Finding) bool { return o.Blocking && f.same(o) }) {
 			continue
 		}
 		if len(looks) == maxChecked {
@@ -268,6 +310,14 @@ func (x *step) reviewSort() (any, error) {
 		looks = append(looks, look{len(findings) - 1, task, r.shows(f)})
 	}
 	return map[string]any{"findings": findings, "looks": looks, "looks_left": more, "turns": checkTurns}, nil
+}
+
+// quotes reports whether a finding between units quotes a line of one's spec.
+func (f Finding) quotes(specs map[string]string) bool {
+	return f.Kind == KindBetween && slices.ContainsFunc(f.Units, func(name string) bool {
+		_, found := quoted(specs[name], f.Quote)
+		return found
+	})
 }
 
 func (r *reviewing) specs() map[string]string {
@@ -483,11 +533,12 @@ func (x *step) steer() (any, error) {
 		names[name] = true
 	}
 	for _, f := range x.in.Findings {
-		if f.Asked != "" {
-			names[f.Asked] = true
-		}
 		of := keys(f)
-		if !designed(f) || f.Standing != "" || len(of) == 0 {
+		if !designed(f) || f.Asked == "" || len(of) == 0 {
+			continue
+		}
+		names[f.Asked] = true
+		if f.Standing != "" {
 			continue
 		}
 		var ids []string
@@ -496,9 +547,7 @@ func (x *step) steer() (any, error) {
 				ids = append(ids, u.ID)
 			}
 		}
-		name := f.askedName(of)
-		names[name] = true
-		all = append(all, f.asking(name, x.u.Project.Name, ids))
+		all = append(all, f.asking(f.Asked, x.u.Project.Name, ids))
 	}
 	why := ""
 	if len(all) > 0 {
@@ -510,22 +559,29 @@ func (x *step) steer() (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	waiting := []Waiting{}
+	waiting, decided := []Waiting{}, []string{}
 	for _, a := range there {
-		if !a.Open() || !names[a.Name] {
-			continue
+		switch {
+		case !names[a.Name]:
+		case a.Waits():
+			waiting = append(waiting, waits(a, x.u.Project.Folder))
+		default: // since the review, or before it with its change not made
+			decided = append(decided, a.Name)
 		}
-		waiting = append(waiting, waits(a, x.u.Project.Folder))
 	}
-	return map[string]any{"waiting": waiting, "why": why, "folder": x.u.Project.Folder}, nil
+	return map[string]any{"waiting": waiting, "decided": decided, "why": why, "folder": x.u.Project.Folder}, nil
 }
 
-// waits words how to decide what is open.
+// waits words how to decide what is not decided.
 func waits(a links.Asked, folder string) Waiting {
 	says, _, _ := strings.Cut(strings.TrimSpace(a.Text), "\n")
 	at := shellWord(folder)
 	w := Waiting{Name: a.Name, Kind: a.Kind, Units: a.About, Says: tool.Line(says, maxQuestion),
 		How: []string{"lgs forma record --answer '<option>' " + at + " " + a.Name + " answered"}}
+	if a.Undecided() {
+		w.How = append([]string{"it was answered without an option, which decides nothing, and Forma answers no question twice"},
+			a.ByHand(folder, "<option>")...)
+	}
 	if a.Kind == links.Proposed {
 		w.How = []string{"lgs forma record " + at + " " + a.Name + " accepted", "lgs forma record --notes '<why>' " + at + " " + a.Name + " rejected"}
 	}
@@ -564,8 +620,34 @@ func (x *step) answers() (any, error) {
 	for _, q := range a.Questions {
 		questions = append(questions, answered{q.Name, tool.Line(q.Text, maxFound+maxQuestion), tool.Line(q.Answer, maxOption), q.About})
 	}
-	return map[string]any{"questions": len(questions), "digest": a.Digest, "label": a.Label,
-		"task": map[string]any{"questions": questions, "nodes": a.Nodes}}, nil
+	task := map[string]any{"questions": questions, "nodes": a.Nodes}
+	if len(a.LeftOut) > 0 {
+		task["nodes_left_out"] = a.LeftOut
+	}
+	return map[string]any{"questions": len(questions), "digest": a.Digest, "label": a.Label, "task": task,
+		"by_hand": byHand(a.Questions, a.Project.Folder)}, nil
+}
+
+// byHand says how a person settles answers that no draft follows, or that they
+// regret.
+func byHand(questions []links.Asked, folder string) string {
+	out := []string{"To settle it by hand instead:"}
+	for _, q := range questions {
+		out = append(out, "  "+q.Name+": to turn the finding down after all, "+strings.Join(q.ByHand(folder, links.LeaveDesign), "; "))
+	}
+	return strings.Join(out, "\n")
+}
+
+// Undecided says of each question that was answered without an option how to
+// decide it.
+func Undecided(asked []links.Asked, folder string) (out []string) {
+	for _, a := range asked {
+		if a.Undecided() {
+			out = append(out, a.Name+" was answered without an option, which decides nothing, and Forma answers no question twice: "+
+				strings.Join(a.ByHand(folder, "<option>"), "; "))
+		}
+	}
+	return out
 }
 
 // selected are the units of the node of the step, nil for all of the project.
@@ -611,18 +693,17 @@ func (t Tools) RecoverAll(ctx context.Context) ([]string, error) { return t.link
 
 // Asked is what lgs asked of the project of the answer.
 func (t Tools) Asked(ctx context.Context, a Answer) ([]links.Asked, error) {
-	return t.links().Asked(ctx, a.project())
+	return t.links().Decided(ctx, a.project())
 }
 
-// Unfollowed are the answered questions about the units selected whose change
-// is not made, and what one turn that drafts it typically costs.
-func (t Tools) Unfollowed(a Answer, node string, asked []links.Asked) (n int) {
-	for _, q := range asked {
-		if q.Unfollowed() && (node == "" || slices.ContainsFunc(q.About, func(u string) bool { return slices.Contains(a.Selected, u) })) {
-			n++
-		}
+// Unfollowed is how many answered questions about the units selected wait for
+// their change.
+func (a Answer) Unfollowed(node string, asked []links.Asked) int {
+	units := a.Selected
+	if node == "" {
+		units = nil
 	}
-	return n
+	return len(links.Unfollowed(asked, units))
 }
 
 // The limits of drafting the change that follows from answers, as

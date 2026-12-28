@@ -190,15 +190,15 @@ func Step(plan string, args []string, in io.Reader, out io.Writer) error {
 			}
 		}
 		answer = map[string]any{"findings": none, "not_shown": none, "lines": none, "ready": true, "why": "",
-			"units": none, "fix": fix, "waits": none, "evals_open": false}
+			"units": none, "fix": fix, "waits": none, "cut": 0, "evals_open": false}
 	case "build-steer":
-		answer = map[string]any{"why": "", "folder": "", "waiting": []any{map[string]any{"name": "stand-in", "kind": "question",
+		answer = map[string]any{"why": "", "folder": "", "decided": []string{"stand-in"}, "waiting": []any{map[string]any{"name": "stand-in", "kind": "question",
 			"units": none, "says": "", "how": none}}}
 	case "build-answers":
 		// Answered questions are there once, and followed after that.
 		answer = map[string]any{"questions": 0}
 		if x.Round == 1 {
-			answer = map[string]any{"questions": 1, "digest": "stand-in", "task": map[string]any{"questions": none, "nodes": none}}
+			answer = map[string]any{"questions": 1, "digest": "stand-in", "by_hand": "", "task": map[string]any{"questions": none, "nodes": none}}
 		}
 	case "build-draft":
 		answer = map[string]any{"ok": true, "refused": "", "stale": false, "summary": "stand-in"}

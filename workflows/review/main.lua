@@ -20,7 +20,8 @@
 -- unit workflow did to units. With input "again": {"read",
 -- "unopened"} no model is called: the findings of "prior" stand, and the verdict
 -- follows from them and the results as they are now; with other commits than the
--- "tips" it read there is no review. The result also has "keys", "seen", "fix": the
+-- "tips" it read there is no review. The result also has "keys", "seen", "cut": how
+-- many blocking findings there were beside those of "findings", "fix": the
 -- units a round of fixing would work on, and "findings": all that is owed.
 --
 -- With input {"turn": {"task", "budget_usd", "second"}} it takes that one model
@@ -341,7 +342,7 @@ local spans = json.array(scope.scope)
 local prior = nil
 if input.prior then
   prior = { findings = listed_findings(input.prior.findings or {}), tips = input.prior.tips or {},
-    keys = input.prior.keys or {}, seen = input.prior.seen }
+    keys = input.prior.keys or {}, seen = input.prior.seen, cut = input.prior.cut }
 end
 -- A verdict is said again only of the commits it is of.
 if input.again then
@@ -482,5 +483,5 @@ return ended({
   not_shown = json.array(settled.not_shown), lines = json.array(settled.lines),
   graph = input.graph, scope = spans, read = read, unopened = unopened, units = json.array(settled.units),
   fix = listed_fix(settled.fix), evals_open = settled.evals_open, keys = settled.keys, seen = settled.seen,
-  waits = json.array(settled.waits),
+  waits = json.array(settled.waits), cut = settled.cut,
 })

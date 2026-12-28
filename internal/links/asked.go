@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -45,8 +46,11 @@ func AskedName(title, detail string, keys map[string]string) string {
 	if words == "" {
 		words = "finding"
 	}
-	return words + "-" + UnitsDigest(keys) + "-" + digest([]string{title, detail})[:8]
+	return words + "-" + UnitsDigest(keys) + "-" + words8(title, detail)
 }
+
+// words8 names the words of a finding.
+func words8(title, detail string) string { return digest([]string{title, detail})[:8] }
 
 // UnitsDigest names units as they are now, by the key Forma gives each.
 func UnitsDigest(keys map[string]string) string { return digest(keys)[:8] }
@@ -67,6 +71,9 @@ type Asked struct {
 	// Followed is of an answered question: a decision cites it, so the change
 	// that follows from the answer is made.
 	Followed bool `json:"followed"`
+	// Changed are the units it is about whose specs are others now than when it
+	// was decided. Only Decided fills it in.
+	Changed []string `json:"changed"`
 }
 
 // The kinds.
@@ -78,22 +85,47 @@ const (
 // Open reports whether the person has not decided.
 func (a Asked) Open() bool { return a.Status == "open" }
 
-// TurnedDown reports whether the person left the design as it is. An answer
-// that names no option leaves it so too.
+// TurnedDown reports whether the person left the design as it is: only the
+// option that says so does, and the rejection of a change.
 func (a Asked) TurnedDown() bool {
-	return a.Status == "rejected" || a.Status == "answered" && (a.Answer == LeaveDesign || a.Answer == "")
+	return a.Status == "rejected" || a.Status == "answered" && a.Answer == LeaveDesign
 }
 
 // Unfollowed reports whether the person chose to change the design, and the
 // change is not made.
-func (a Asked) Unfollowed() bool { return a.Status == "answered" && !a.TurnedDown() && !a.Followed }
+func (a Asked) Unfollowed() bool {
+	return a.Status == "answered" && a.Answer != "" && a.Answer != LeaveDesign && !a.Followed
+}
+
+// Undecided reports whether a question was answered without an option: Forma
+// allows it, and answers no question twice. It says nothing until a decision
+// cites the question or the option is written into it.
+func (a Asked) Undecided() bool { return a.Status == "answered" && a.Answer == "" && !a.Followed }
+
+// Waits reports whether nothing is decided yet.
+func (a Asked) Waits() bool { return a.Open() || a.Undecided() }
+
+// ByHand words how a person settles a question that no command of forma's
+// answers any more, in the files of the project's folder. option is what they
+// write as its answer.
+func (a Asked) ByHand(folder, option string) []string {
+	return []string{
+		fmt.Sprintf(`write "answer": %q in %s, format it with 'lgs forma fmt' and commit it`, option, filepath.Join(folder, graph, a.ID, "node.json")),
+		fmt.Sprintf(`or make the change of the design yourself, with a decision whose "cites" holds {"ref": %q}, and commit it with its specs`, a.ID),
+	}
+}
 
 // Units is the digest of the units it is about, as they were when it was
 // asked.
 func (a Asked) Units() string { return askedName.FindStringSubmatch(a.Name)[1] }
 
+// Says reports whether it was asked in these words of a finding.
+func (a Asked) Says(title, detail string) bool {
+	return strings.HasSuffix(a.Name, "-"+words8(title, detail))
+}
+
 // Asked lists what lgs asked of a project, in the order of Forma's IDs, which
-// is that of time.
+// is that of time. Changed is not filled in.
 func (t Tools) Asked(ctx context.Context, p Project) ([]Asked, error) {
 	var all struct {
 		Nodes []struct {
@@ -106,7 +138,6 @@ func (t Tools) Asked(ctx context.Context, p Project) ([]Asked, error) {
 		return nil, err
 	}
 	out := []Asked{}
-	unfollowed := false
 	for _, n := range all.Nodes {
 		if n.Kind != Question && n.Kind != Proposed || !askedName.MatchString(n.Name) {
 			continue
@@ -134,16 +165,118 @@ func (t Tools) Asked(ctx context.Context, p Project) ([]Asked, error) {
 		for _, x := range r.Records[0].About {
 			a.About, a.Nodes = append(a.About, x.Name), append(a.Nodes, x.ID)
 		}
-		unfollowed = unfollowed || a.Unfollowed()
 		out = append(out, a)
 	}
 	slices.SortFunc(out, func(a, b Asked) int { return strings.Compare(a.after(), b.after()) })
-	if !unfollowed {
-		return out, nil
+	if slices.ContainsFunc(out, func(a Asked) bool { return a.Unfollowed() || a.Undecided() }) {
+		cited, err := t.cited(ctx, p)
+		if err != nil {
+			return out, err
+		}
+		for i := range out {
+			out[i].Followed = cited[out[i].ID]
+		}
 	}
-	cited, err := t.cited(ctx, p)
-	for i := range out {
-		out[i].Followed = cited[out[i].ID]
+	return out, nil
+}
+
+// Decided is Asked with Changed, which takes a copy of the project and more
+// calls of forma when something was decided.
+func (t Tools) Decided(ctx context.Context, p Project) ([]Asked, error) {
+	out, err := t.Asked(ctx, p)
+	if err != nil {
+		return out, err
+	}
+	return out, t.changedSince(ctx, p, out)
+}
+
+// changedSince says of what was decided which of its units have other specs now.
+// git has the commit that recorded the decision, and forma says what differs
+// between the design there and now.
+func (t Tools) changedSince(ctx context.Context, p Project, all []Asked) error {
+	counts := func(a Asked) bool { return a.TurnedDown() || a.Unfollowed() || a.Undecided() }
+	if !slices.ContainsFunc(all, counts) {
+		return nil
+	}
+	return t.copied(ctx, p, func(folder string) error {
+		stale := map[string][]string{} // by commit
+		for i, a := range all {
+			if !counts(a) {
+				continue
+			}
+			at, err := t.decidedAt(ctx, p, folder, a)
+			if err != nil {
+				return err
+			}
+			if at == "" {
+				continue // it is not committed, so nothing came after it
+			}
+			units, known := stale[at]
+			if !known {
+				if units, err = t.stale(ctx, p, folder, at); ctx.Err() != nil {
+					return ctx.Err()
+				} else if err != nil {
+					units = nil
+				}
+				stale[at] = units
+			}
+			all[i].Changed = slices.DeleteFunc(slices.Clone(a.About), func(name string) bool {
+				// A design that this forma cannot read is not known to be the same.
+				return units != nil && !slices.Contains(units, name)
+			})
+		}
+		return nil
+	})
+}
+
+// decidedAt is the commit that recorded what was decided, or "" when it is not
+// committed. folder is a copy of p, whose files it changes.
+func (t Tools) decidedAt(ctx context.Context, p Project, folder string, a Asked) (string, error) {
+	paths := literal([]string{graph + "/" + a.ID})
+	left, err := git(ctx, p.Folder, append([]string{"status", "--porcelain", "--ignored", "--untracked-files=all", "--"}, paths...)...)
+	if err != nil || left != "" {
+		return "", err
+	}
+	list, err := git(ctx, p.Folder, append([]string{"log", "--format=%H", "--"}, paths...)...)
+	if err != nil {
+		return "", err
+	}
+	at := ""
+	for _, commit := range strings.Fields(list) {
+		if at != "" { // the newest holds what is there now
+			var r struct{ Records []Asked }
+			if err := t.show(ctx, folder, commit); err != nil {
+				return "", err
+			}
+			if t.ask(ctx, &r, "query", folder, "record", a.ID) != nil || len(r.Records) != 1 || r.Records[0].Status != a.Status || r.Records[0].Answer != a.Answer {
+				break
+			}
+		}
+		at = commit
+	}
+	return at, ctx.Err()
+}
+
+// show puts a copy at a commit.
+func (t Tools) show(ctx context.Context, folder, commit string) error {
+	_, err := git(ctx, folder, "checkout", "--quiet", "--force", "--detach", commit)
+	return err
+}
+
+// stale are the units that have other specs in p than at a commit.
+func (t Tools) stale(ctx context.Context, p Project, folder, commit string) ([]string, error) {
+	if err := t.show(ctx, folder, commit); err != nil {
+		return nil, err
+	}
+	var r struct {
+		Units []struct {
+			Name string `json:"name"`
+		} `json:"units"`
+	}
+	out := []string{}
+	err := t.ask(ctx, &r, "impact", "--json", p.Folder, folder)
+	for _, u := range r.Units {
+		out = append(out, u.Name)
 	}
 	return out, err
 }
@@ -179,10 +312,10 @@ func (t Tools) cited(ctx context.Context, p Project) (map[string]bool, error) {
 	})
 }
 
-// NodesOf reads what a change set may write of the nodes, none of one that is
+// NodesOf reads what a change set may write of the nodes. It fails when one is
 // too large for a model turn.
 func (t Tools) NodesOf(ctx context.Context, p Project, ids []string) ([]UsedBy, error) {
-	return t.usedBy(ctx, p, ids)
+	return whole(t.usedBy(ctx, p, ids, math.MaxInt))
 }
 
 // An Asking is what is to be asked of the person about a finding.
@@ -208,7 +341,12 @@ func (t Tools) Ask(ctx context.Context, p Project, all []Asking) error {
 		if err != nil {
 			return err
 		}
+		done := map[string]bool{}
 		for _, x := range all {
+			if done[x.Name] {
+				continue // two findings in the same words of the same units
+			}
+			done[x.Name] = true
 			if i := slices.IndexFunc(there, func(a Asked) bool { return a.Name == x.Name }); i >= 0 {
 				// It may be there and not committed, when an earlier try was cut
 				// short. Once it is decided, what is not committed is the person's.
@@ -264,7 +402,7 @@ func (t Tools) change(ctx context.Context, p Project, x Asking) (id string, err 
 			if err != nil {
 				return err
 			}
-			nodes, err := t.usedBy(ctx, p, x.About)
+			nodes, err := t.NodesOf(ctx, p, x.About)
 			if err != nil {
 				return err
 			}

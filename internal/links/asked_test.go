@@ -19,6 +19,11 @@ func TestTheNameOfWhatIsAsked(t *testing.T) {
 	if (Asked{Name: name}).Units() != UnitsDigest(now) {
 		t.Error("the name does not hold its units")
 	}
+	// Asked at other specs, it says the same.
+	later := Asked{Name: AskedName("The clock's \"hour\" differs: 0 to 23, or 1 to 12, nobody says", "one", map[string]string{"a": "9"})}
+	if !later.Says("The clock's \"hour\" differs: 0 to 23, or 1 to 12, nobody says", "one") || later.Says("The clock's \"hour\" differs: 0 to 23, or 1 to 12, nobody says", "two") {
+		t.Error("the name does not hold its words")
+	}
 	for why, other := range map[string]string{
 		"a changed spec": AskedName("The clock's \"hour\" differs: 0 to 23, or 1 to 12, nobody says", "one", map[string]string{"a": "1", "b": "3"}),
 		"another detail": AskedName("The clock's \"hour\" differs: 0 to 23, or 1 to 12, nobody says", "two", now),
@@ -37,18 +42,20 @@ func TestTheNameOfWhatIsAsked(t *testing.T) {
 
 func TestWhatAnAnswerMeans(t *testing.T) {
 	for name, c := range map[string]struct {
-		a                      Asked
-		open, down, unfollowed bool
+		a                                 Asked
+		open, down, unfollowed, undecided bool
 	}{
-		"open":              {Asked{Status: "open"}, true, false, false},
-		"left as it is":     {Asked{Status: "answered", Answer: LeaveDesign}, false, true, false},
-		"rejected":          {Asked{Kind: Proposed, Status: "rejected"}, false, true, false},
-		"accepted":          {Asked{Kind: Proposed, Status: "accepted"}, false, false, false},
-		"answered":          {Asked{Status: "answered", Answer: "Say so."}, false, false, true},
-		"answered and made": {Asked{Status: "answered", Answer: "Say so.", Followed: true}, false, false, false},
+		"open":              {Asked{Status: "open"}, true, false, false, false},
+		"left as it is":     {Asked{Status: "answered", Answer: LeaveDesign}, false, true, false, false},
+		"rejected":          {Asked{Kind: Proposed, Status: "rejected"}, false, true, false, false},
+		"accepted":          {Asked{Kind: Proposed, Status: "accepted"}, false, false, false, false},
+		"answered":          {Asked{Status: "answered", Answer: "Say so."}, false, false, true, false},
+		"answered and made": {Asked{Status: "answered", Answer: "Say so.", Followed: true}, false, false, false, false},
+		"with no option":    {Asked{Status: "answered"}, false, false, false, true},
+		"no option, cited":  {Asked{Status: "answered", Followed: true}, false, false, false, false},
 	} {
-		if c.a.Open() != c.open || c.a.TurnedDown() != c.down || c.a.Unfollowed() != c.unfollowed {
-			t.Errorf("%s: open %v, turned down %v, unfollowed %v", name, c.a.Open(), c.a.TurnedDown(), c.a.Unfollowed())
+		if c.a.Open() != c.open || c.a.TurnedDown() != c.down || c.a.Unfollowed() != c.unfollowed || c.a.Undecided() != c.undecided || c.a.Waits() != (c.open || c.undecided) {
+			t.Errorf("%s: open %v, turned down %v, unfollowed %v, undecided %v", name, c.a.Open(), c.a.TurnedDown(), c.a.Unfollowed(), c.a.Undecided())
 		}
 	}
 }

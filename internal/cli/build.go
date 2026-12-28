@@ -178,7 +178,10 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		return err
 	}
 	// An answer whose change is not made comes first: what is built follows it.
-	drafts := t.Unfollowed(answer, node, asked)
+	drafts := answer.Unfollowed(node, asked)
+	for _, line := range build.Undecided(asked, p.Folder) {
+		a.say("%s", line)
+	}
 	if drafts > 0 {
 		req.Limit = fmt.Sprintf("the models cost at most %.2f USD in all; %s; planning and the rehearsal call none, and nothing is built before you approve",
 			max, build.DraftCost(drafts, max))
@@ -236,7 +239,13 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		// Something is left to do: fixing, checking the evals again, asking what
 		// was not asked, saying the verdict without what was turned down, or what
 		// requires a patched unit.
-		if prior.Fixable() || prior.EvalsOpen || owed.Changes(prior.Recorded) {
+		// What a review found and did not keep is found again by another, and by
+		// nothing else: without it the branch is never called ready.
+		if prior.Cut > 0 && !owed.Blocks() {
+			a.say("the last review found more than is kept: the branch is reviewed again")
+			break
+		}
+		if owed.Patchable() || prior.EvalsOpen || owed.Changes(prior.Recorded) {
 			recorded = prior
 			break
 		}

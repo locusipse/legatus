@@ -143,7 +143,7 @@ func (t Tools) Behind(ctx context.Context, ref string) (Behind, error) {
 		return out, err
 	}
 	if len(used) > 0 {
-		if out.Nodes, err = t.usedBy(ctx, out.Project, used); err != nil {
+		if out.Nodes, err = t.NodesOf(ctx, out.Project, used); err != nil {
 			return out, err
 		}
 	}
@@ -166,11 +166,23 @@ func (t Tools) copied(ctx context.Context, p Project, f func(folder string) erro
 	return f(folder)
 }
 
-// usedBy reads the manifests of the nodes. forma shows them beside a drop, so
-// the drop is made in a copy.
-func (t Tools) usedBy(ctx context.Context, p Project, ids []string) ([]UsedBy, error) {
-	out := []UsedBy{}
-	err := t.copied(ctx, p, func(folder string) error {
+// maxNode is what a model turn is given of one node, in bytes.
+const maxNode = 20000
+
+// whole takes what usedBy read when it is all.
+func whole(nodes []UsedBy, left []string, err error) ([]UsedBy, error) {
+	if err == nil && len(left) > 0 {
+		err = fmt.Errorf("the node %s is too large for one model turn", quoted(left[0]))
+	}
+	return nodes, err
+}
+
+// usedBy reads the manifests of the nodes that fit in a model turn, room bytes
+// of them in all, and names those that do not. forma shows them beside a drop, so the drop is made in a
+// copy.
+func (t Tools) usedBy(ctx context.Context, p Project, ids []string, room int) (out []UsedBy, left []string, err error) {
+	out = []UsedBy{}
+	err = t.copied(ctx, p, func(folder string) error {
 		d, err := t.drop(ctx, folder, "lgs reads the graph.")
 		if err != nil {
 			return err
@@ -193,14 +205,17 @@ func (t Tools) usedBy(ctx context.Context, p Project, ids []string) ([]UsedBy, e
 			if err != nil {
 				return err
 			}
-			if len(m)+len(n.Text) > 20000 {
-				return fmt.Errorf("the node %s is too large for one model turn", quoted(n.Name))
+			if size := len(m) + len(n.Text); size > min(maxNode, room) {
+				left = append(left, n.Name)
+				continue
+			} else {
+				room -= size
 			}
 			out = append(out, UsedBy{n.ID, n.Name, string(m), n.Text})
 		}
 		return nil
 	})
-	return out, err
+	return out, left, err
 }
 
 // Draft is a change set of a catch-up, as a model gives it: the manifest of

@@ -6,6 +6,7 @@ package links
 // answer was followed.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,8 +21,11 @@ import (
 )
 
 // maxAnswers is how many answers one draft follows; the others are the next
-// one's.
-const maxAnswers = 5
+// one's. maxNodes is what it is given of their nodes, in bytes.
+const (
+	maxAnswers = 5
+	maxNodes   = 100000
+)
 
 const answersMessage = "Follow the answers to the questions of a build"
 
@@ -32,18 +36,19 @@ type Answers struct {
 	Project   Project  `json:"project"`
 	Questions []Asked  `json:"questions"`
 	Nodes     []UsedBy `json:"nodes"`
+	LeftOut   []string `json:"left_out"` // the nodes that are too large for the draft
 	Digest    string   `json:"digest"`
 }
 
-// Unfollowed are the answered questions about the units, all of the project's
-// when units is nil, whose change is not made: the oldest first, as many as one
-// draft follows.
-func (t Tools) Unfollowed(ctx context.Context, p Project, units []string) ([]Asked, error) {
-	all, err := t.Asked(ctx, p)
-	out := slices.DeleteFunc(all, func(a Asked) bool {
-		return !a.Unfollowed() || units != nil && !slices.ContainsFunc(a.About, func(name string) bool { return slices.Contains(units, name) })
-	})
-	return out[:min(len(out), maxAnswers)], err
+// Unfollowed are the answered questions about the units, all of them when units
+// is nil, whose change is not made, the oldest first.
+func Unfollowed(all []Asked, units []string) (out []Asked) {
+	for _, a := range all {
+		if a.Unfollowed() && (units == nil || slices.ContainsFunc(a.About, func(name string) bool { return slices.Contains(units, name) })) {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // Answers reads what a draft is made from.
@@ -54,9 +59,15 @@ func (t Tools) Answers(ctx context.Context, ref string, units []string) (Answers
 		return out, err
 	}
 	out.Project, out.Label = p, quoted(p.Name)
-	if out.Questions, err = t.Unfollowed(ctx, p, units); err != nil || len(out.Questions) == 0 {
+	all, err := t.Asked(ctx, p)
+	if err != nil {
 		return out, err
 	}
+	all = Unfollowed(all, units)
+	if len(all) == 0 {
+		return out, nil
+	}
+	out.Questions = all[:min(len(all), maxAnswers)]
 	if err := clean(ctx, p); err != nil {
 		return out, err
 	}
@@ -64,7 +75,7 @@ func (t Tools) Answers(ctx context.Context, ref string, units []string) (Answers
 	for _, q := range out.Questions {
 		ids = append(ids, q.Nodes...)
 	}
-	if out.Nodes, err = t.usedBy(ctx, p, ids); err != nil {
+	if out.Nodes, out.LeftOut, err = t.usedBy(ctx, p, ids, maxNodes); err != nil {
 		return out, err
 	}
 	out.Digest = digest(out)
@@ -128,6 +139,9 @@ func (a Answers) summary(x AnswerDraft, rows []string) string {
 	} else {
 		fmt.Fprintf(&s, "Edits, drafted by a model and checked by forma:\n%s\n", strings.Join(rows, "\n"))
 	}
+	if len(a.LeftOut) > 0 {
+		fmt.Fprintf(&s, "Too large for a model, so it was not shown them and does not edit them: %s\n", line(strings.Join(a.LeftOut, ", "), 2000))
+	}
 	fmt.Fprintf(&s, "Why, in the model's words: %s\n", line(x.Why, 2000))
 	fmt.Fprintf(&s, "\nWhat will change, in %s only: this change set is accepted and committed, and the specs are written again.\n"+
 		"The units it touches are then built again.\n", a.Project.Folder)
@@ -148,7 +162,12 @@ func (t Tools) checkAnswers(ctx context.Context, x AnswerDraft) (Answers, []Edit
 	if err != nil {
 		return a, nil, Checked{Refused: err.Error()}, nil
 	}
+	var mine error
 	err = t.copied(ctx, a.Project, func(folder string) error {
+		base, err := head(ctx, Project{Folder: folder})
+		if err != nil {
+			return err
+		}
 		id, _, err := t.follow(ctx, folder, a, x, edits, func(d drop, all []Edit, said []statement) (string, error) {
 			return t.propose(ctx, folder, d, "lgs-"+random(), whyAnswers(x), all, said...)
 		})
@@ -158,8 +177,19 @@ func (t Tools) checkAnswers(ctx context.Context, x AnswerDraft) (Answers, []Edit
 		if _, err := t.forma(ctx, nil, "record", folder, id, "accepted"); err != nil {
 			return err
 		}
-		return t.buildable(ctx, folder, x.Node)
+		if err := t.buildable(ctx, folder, x.Node); err != nil {
+			return err
+		}
+		// Applied, it writes these specs: one that the person changed is theirs.
+		specs, err := specsOf(ctx, folder, base)
+		if err == nil {
+			_, mine, err = specs.theirs(ctx, a.Project)
+		}
+		return err
 	})
+	if err == nil && mine != nil {
+		return a, nil, Checked{Refused: mine.Error(), Stale: true}, nil
+	}
 	if err != nil {
 		return a, nil, Checked{Refused: "forma refuses it: " + line(err.Error(), 2000)}, nil
 	}
@@ -268,7 +298,7 @@ func (t Tools) followAnswers(ctx context.Context, x AnswerDraft) (out Applied, _
 	for _, e := range edits {
 		made.Nodes = append(made.Nodes, e.Node)
 	}
-	if err := t.owe(ctx, a.Project); err != nil {
+	if err := t.owe(a.Project); err != nil {
 		return Applied{Why: "nothing was changed: " + line(err.Error(), 2000)}, nil
 	}
 	err = t.transact(ctx, a.Project, x, made, func(ctx context.Context, tx *transaction) error {
@@ -287,73 +317,130 @@ func (t Tools) followAnswers(ctx context.Context, x AnswerDraft) (out Applied, _
 // generated is the folder of the specs in a project's.
 const generated = "generated"
 
-func unwritten(ctx context.Context, p Project) (string, error) {
-	return git(ctx, p.Folder, "status", "--porcelain", "--untracked-files=all", "--", generated)
-}
-
 // Specs that a change makes old are owed from before it until they are written,
-// so that they are written though the process dies in between.
-type owed struct {
-	// Clean says that every spec was committed, so that what differs after is
-	// forma's and not the person's.
-	Clean bool `json:"clean"`
-}
-
+// so that they are written though the process dies in between. A file says so.
 // The folder is below work/, whose files are the records of runs.
 func (t Tools) owedFile(project string) string {
 	return filepath.Join(t.Home, "work", "specs", digest(project)+".json")
 }
 
-func (t Tools) owe(ctx context.Context, p Project) error {
-	before, err := unwritten(ctx, p)
-	if err != nil {
-		return err
-	}
-	data, err := json.Marshal(owed{Clean: before == ""})
-	if err != nil {
-		return err
-	}
+func (t Tools) owe(p Project) error {
 	file := t.owedFile(p.ID)
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
 	}
-	return atomicfile.Write(file, data, 0o600)
+	return atomicfile.Write(file, []byte("{}"), 0o600)
 }
 
-// writeOwed has forma write the specs of a project that are owed, and commits
-// them unless the person had changed one. It reports whether any was committed.
-func (t Tools) writeOwed(ctx context.Context, id string) (bool, error) {
+// specs are those that forma wrote in a copy of a project's folder, where they
+// differ from the commit it is a copy of. They are staged there.
+type specs struct {
+	folder, base string
+	files        []string
+}
+
+func specsOf(ctx context.Context, folder, base string) (specs, error) {
+	out := specs{folder: folder, base: base}
+	if _, err := git(ctx, folder, "add", "--all"); err != nil {
+		return out, err
+	}
+	list, err := git(ctx, folder, "diff", "--cached", "--name-only", "--no-renames", "-z", base, "--", generated)
+	out.files = split(list)
+	return out, err
+}
+
+// theirs says which of the files differ in the project's folder from its last
+// commit. Those that hold what forma wrote already are given; for any other it
+// answers with an error to show, as it is the person's work.
+func (s specs) theirs(ctx context.Context, p Project) (written []string, mine, err error) {
+	var other []string
+	for _, file := range s.files {
+		left, err := git(ctx, p.Folder, append([]string{"status", "--porcelain", "--ignored", "--untracked-files=all", "--"}, literal([]string{file})...)...)
+		if err != nil {
+			return nil, nil, err
+		}
+		if left == "" {
+			continue
+		}
+		wrote, gone := os.ReadFile(filepath.Join(s.folder, file))
+		there, none := os.ReadFile(filepath.Join(p.Folder, file))
+		if (gone == nil) == (none == nil) && bytes.Equal(wrote, there) {
+			written = append(written, file)
+		} else {
+			other = append(other, file)
+		}
+	}
+	if len(other) > 0 {
+		mine = fmt.Errorf("a change of the design writes %s in %s, and what is there is not committed: commit or restore it, then run the command again",
+			line(strings.Join(other, ", "), 1000), p.Folder)
+	}
+	return written, mine, nil
+}
+
+// writeOwed writes the specs of a project that are owed and commits them. forma
+// writes them in a copy of what is committed, so that nothing else that is in
+// the folder is read, written over or committed. It reports whether any was
+// committed.
+func (t Tools) writeOwed(ctx context.Context, id string) (committed bool, _ error) {
 	file := t.owedFile(id)
-	data, err := os.ReadFile(file)
-	if errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(file); errors.Is(err, fs.ErrNotExist) {
 		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	var o owed
-	if err := json.Unmarshal(data, &o); err != nil {
-		return false, fmt.Errorf("unrecognized record of specs to write, %s: %w", file, err)
 	}
 	p, err := t.project(ctx, id)
 	if err != nil {
 		return false, err
 	}
-	if _, err := t.forma(ctx, nil, "spec", p.Folder); err != nil {
-		return false, err
-	}
-	after, err := unwritten(ctx, p)
+	err = t.copied(ctx, p, func(folder string) error {
+		base, err := head(ctx, Project{Folder: folder})
+		if err != nil {
+			return err
+		}
+		if _, err := t.forma(ctx, nil, "spec", folder); err != nil {
+			return err
+		}
+		specs, err := specsOf(ctx, folder, base)
+		if err != nil || len(specs.files) == 0 {
+			return err
+		}
+		written, mine, err := specs.theirs(ctx, p)
+		if err = errors.Join(err, mine); err != nil {
+			return err
+		}
+		if err := specs.apply(ctx, p, written); err != nil {
+			return err
+		}
+		if _, err := git(ctx, p.Folder, append([]string{"update-index", "--add", "--remove", "--"}, specs.files...)...); err != nil {
+			return err
+		}
+		_, err = git(ctx, p.Folder, append([]string{"commit", "--quiet", "--no-verify", "-m", "Write the specs", "--"}, literal(specs.files)...)...)
+		committed = err == nil
+		return err
+	})
 	if err != nil {
 		return false, err
 	}
-	commits := o.Clean && after != ""
-	if commits {
-		if _, err := git(ctx, p.Folder, "add", "--all", "--", generated); err != nil {
-			return false, err
-		}
-		if _, err := git(ctx, p.Folder, "commit", "--quiet", "--no-verify", "-m", "Write the specs", "--", generated); err != nil {
-			return false, err
-		}
+	return committed, os.Remove(file)
+}
+
+// apply makes the files in the project's folder what they are in the copy, but
+// those that are so already. git refuses all when one was changed meanwhile.
+func (s specs) apply(ctx context.Context, p Project, written []string) error {
+	left := slices.DeleteFunc(slices.Clone(s.files), func(f string) bool { return slices.Contains(written, f) })
+	if len(left) == 0 {
+		return nil
 	}
-	return commits, os.Remove(file)
+	patch, err := os.CreateTemp("", "lgs-specs-*.diff")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(patch.Name())
+	if err := patch.Close(); err != nil {
+		return err
+	}
+	if _, err := git(ctx, s.folder, append([]string{"diff", "--cached", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", "--output=" + patch.Name(), s.base, "--"},
+		literal(left)...)...); err != nil {
+		return err
+	}
+	_, err = git(ctx, p.Folder, "apply", "--index", "--whitespace=nowarn", patch.Name())
+	return err
 }

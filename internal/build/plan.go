@@ -112,10 +112,9 @@ type Recorded struct {
 	Seen map[string]string `json:"seen,omitempty"`
 	// The names of what waited in Forma.
 	Waits []string `json:"waits,omitempty"`
+	// How many blocking findings there were beside those kept here.
+	Cut int `json:"cut,omitempty"`
 }
-
-// Fixable reports whether the review has a finding that is patched.
-func (r Recorded) Fixable() bool { return slices.ContainsFunc(r.Findings, fixable) }
 
 func (x *step) bases() map[string]string {
 	out := map[string]string{}
@@ -157,7 +156,7 @@ func (x *step) owes(unmerged []Span) (Owed, error) {
 	if x.in.Recorded != nil {
 		prior = x.in.Recorded
 	}
-	asked, err := x.t.links().Asked(x.ctx, x.u.project())
+	asked, err := x.t.links().Decided(x.ctx, x.u.project())
 	if err != nil {
 		return Owed{}, err
 	}
@@ -297,7 +296,7 @@ func (x *step) plan() (any, error) {
 		return nil, err
 	}
 	pending := x.pending(owed)
-	cost += followUp(pending) + triedBefore(slices.Concat(owed.Stays, owed.Asked))
+	cost += followUp(pending) + triedBefore(owed.patchable())
 	return Planned{
 		Summary: summary, Cost: cost + "\n\nApprove to start.", Graph: x.u.Graph, Branch: branch,
 		Repositories: repositories, Stages: x.stages(waves), Only: only,
@@ -337,11 +336,11 @@ func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, bran
 	if recorded != nil && (recorded.Graph != x.u.Graph || !maps.Equal(recorded.Tips, Tips(unmerged))) {
 		return refusal("graph-changed", "the design or a build's branch changed since its review was read: run lgs build again")
 	}
-	fix := recorded != nil && recorded.Fixable()
 	owed, err := x.owes(unmerged)
 	if err != nil {
 		return nil, err
 	}
+	fix := recorded != nil && owed.Patchable()
 	pending := x.pending(owed)
 	if why := tooLow(x.in.MaxUSD, "patches"); (fix || pending != nil) && why != "" {
 		return refusal("limit", why)
@@ -376,9 +375,9 @@ func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, bran
 	lines = append(lines, "", fmt.Sprintf("On those branches: %s.", cut(strings.Join(names, ", "), maxListing)))
 	if fix {
 		lines = append(lines, "", "To be patched:")
-		for _, f := range recorded.Findings {
+		for _, f := range owed.patchable() {
 			// Only of a unit whose commands the run has: the others stay.
-			if fixable(f) && slices.ContainsFunc(again, func(u *Unit) bool { return u.Unit == f.Units[0] }) {
+			if slices.ContainsFunc(again, func(u *Unit) bool { return u.Unit == f.Units[0] }) {
 				line := fmt.Sprintf("  %s: %s", f.Units[0], tool.Quoted(f.Title))
 				if f.Left != "" {
 					line += " (tried before: " + tool.Line(f.Left, maxSaid) + ")"
@@ -441,7 +440,7 @@ func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, bran
 	// A recorded review that is fixed from lists them above.
 	tried := ""
 	if !fix {
-		tried = triedBefore(slices.Concat(owed.Stays, owed.Asked))
+		tried = triedBefore(owed.patchable())
 	}
 	planned := reviewPlan(most, typical)
 	planned.Again, planned.Fix = recorded != nil, fix

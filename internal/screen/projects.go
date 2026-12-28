@@ -71,7 +71,7 @@ func (s *Source) decisions(ctx context.Context, forma string, list []links.Proje
 		}
 		l := left{}
 		for _, a := range asked {
-			if a.Open() && slices.Contains(names, a.Name) {
+			if a.Waits() && slices.Contains(names, a.Name) {
 				l.open = append(l.open, a.Name)
 			}
 		}
@@ -304,7 +304,7 @@ func (s *Source) project(l *lines, p links.Project, here, old bool, about string
 		item.Status, item.Tone = "can go on", etui.Attention
 		if n := len(of.open); n > 0 {
 			item.Status = fmt.Sprintf("%d to decide", n)
-			d.WriteString("Its last build waits for you to decide in Forma, which o opens:\n")
+			d.WriteString("Its last build waits for you to decide in Forma, which o opens. b says how to settle one that was answered without an option:\n")
 			for _, name := range of.open {
 				d.WriteString("  " + quoted(name) + "\n")
 			}

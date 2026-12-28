@@ -91,8 +91,9 @@ func TestWhatIsAskedOfAFinding(t *testing.T) {
 	}
 }
 
-// A decision counts for a finding about the same units with the specs they had
-// when it was asked, by the name the reviewer gives or as the same finding.
+// A decision counts for a finding about the design of the same units while their
+// specs are what they were when it was made, by the name the reviewer gives or as
+// the same finding. An open question counts by the specs it was asked at.
 func TestWhatAnEarlierDecisionCountsFor(t *testing.T) {
 	units := []*Unit{{Unit: "clock", Key: "1"}, {Unit: "model", Key: "2"}}
 	type forma struct {
@@ -101,8 +102,9 @@ func TestWhatAnEarlierDecisionCountsFor(t *testing.T) {
 	}
 	name := links.AskedName("They differ", "", map[string]string{"clock": "1", "model": "2"})
 	of := func(units []*Unit, status, answer string) forma {
-		return forma{units, []links.Asked{{Name: name, Kind: links.Question, Status: status, Answer: answer}}}
+		return forma{units, []links.Asked{{ID: "Q-1", Name: name, Kind: links.Question, Status: status, Answer: answer, About: []string{"model", "clock"}}}}
 	}
+	since := func(r forma, names ...string) forma { r.asked[0].Changed = names; return r }
 	down := of(units, "answered", links.LeaveDesign)
 	detailed := differ()
 	detailed.Detail = "At another place."
@@ -112,6 +114,8 @@ func TestWhatAnEarlierDecisionCountsFor(t *testing.T) {
 	repeats.Repeats = name
 	one := repeats
 	one.Units = []string{"clock"}
+	code := Finding{Units: []string{"clock"}, Blocking: true, Kind: KindCode, Title: "It breaks a line", Repeats: "clock-of-one"}
+	ofOne := forma{units, []links.Asked{{Name: "clock-of-one", Status: "answered", Answer: links.LeaveDesign, About: []string{"clock"}}}}
 	changed := []*Unit{{Unit: "clock", Key: "1"}, {Unit: "model", Key: "3"}}
 	for why, c := range map[string]struct {
 		r      forma
@@ -124,13 +128,76 @@ func TestWhatAnEarlierDecisionCountsFor(t *testing.T) {
 		"the same title":      {down, detailed, true, ""},
 		"not said to repeat":  {down, other, true, ""},
 		"of one unit only":    {down, one, true, ""},
-		"a spec that changed": {of(changed, "answered", links.LeaveDesign), repeats, true, ""},
-		"still open":          {of(units, "open", ""), repeats, true, standsOpen},
-		"decided, not made":   {of(units, "answered", "Say it."), repeats, true, standsDecided},
+		"code of the unit":    {ofOne, code, true, ""},
+		"a spec that changed": {since(of(changed, "answered", links.LeaveDesign), "model"), repeats, true, ""},
+		// Another change was accepted between the question and its answer.
+		"changed before it was decided":    {of(changed, "answered", links.LeaveDesign), repeats, false, standsDown},
+		"the same, changed before":         {of(changed, "answered", links.LeaveDesign), differ(), false, standsDown},
+		"still open":                       {of(units, "open", ""), repeats, true, standsOpen},
+		"open, of other specs":             {of(changed, "open", ""), repeats, true, ""},
+		"answered with no option":          {of(units, "answered", ""), repeats, true, standsOpen},
+		"decided, not made":                {of(units, "answered", "Say it."), repeats, true, standsDecided},
+		"decided after a change, not made": {of(changed, "answered", "Say it."), repeats, true, standsDecided},
 	} {
-		if got := c.f.stands(c.r.units, c.r.asked); got.Blocking != c.blocks || got.Standing != c.stands {
+		if got := c.f.stands(c.r.units, c.r.asked); got.Blocking != c.blocks || got.Standing != c.stands ||
+			got.stands(c.r.units, c.r.asked).Standing != c.stands {
 			t.Errorf("%s: %+v", why, got)
 		}
+	}
+}
+
+// What was decided and holds no more is asked by a name of its own: Forma answers
+// no question twice.
+func TestWhatIsAskedAnewHasAnotherName(t *testing.T) {
+	units := []*Unit{{Unit: "clock", Key: "1"}, {Unit: "model", Key: "2"}}
+	first := differ().stands(units, nil)
+	old := links.Asked{ID: "Q-1", Name: first.Asked, Status: "rejected", About: []string{"clock", "model"}, Changed: []string{"model"}}
+	next := differ().stands(units, []links.Asked{old})
+	if next.Asked == first.Asked || !next.Blocking || next.Standing != "" {
+		t.Fatalf("%+v", next)
+	}
+	open := links.Asked{ID: "Q-2", Name: next.Asked, Status: "open", About: old.About}
+	if again := differ().stands(units, []links.Asked{old, open}); again.Asked != next.Asked || again.Standing != standsOpen {
+		t.Errorf("%+v", again)
+	}
+}
+
+// A unit that a blocking design finding names is not patched, and a finding that
+// names none holds back nobody.
+func TestWhatIsPatchedBesideADesignFinding(t *testing.T) {
+	code := func(unit string) Finding {
+		return Finding{Units: []string{unit}, Blocking: true, Kind: KindCode, Title: "wrong in " + unit}
+	}
+	silent := Finding{Units: []string{"clock"}, Blocking: true, Kind: KindDesign, Title: "silent"}
+	none, down, hint := silent, silent, silent
+	none.Units, none.About = []string{}, []string{"clock", "model"}
+	down.Blocking, down.Standing = false, standsDown
+	hint.Blocking = false
+	for why, c := range map[string]struct {
+		beside Finding
+		want   int
+	}{
+		"of one unit":  {silent, 1},
+		"of both":      {differ(), 0},
+		"of no unit":   {none, 2},
+		"turned down":  {down, 2},
+		"not blocking": {hint, 2},
+	} {
+		o := Owed{Stays: []Finding{code("clock"), c.beside}, Asked: []Finding{code("model")}}
+		if got := o.patchable(); len(got) != c.want || o.Patchable() != (c.want > 0) {
+			t.Errorf("%s: %+v", why, got)
+		}
+	}
+	v := reviewSaid([]Finding{code("clock"), silent, code("model")}, 3, evidence{})
+	if n := strings.Count(strings.Join(v.Lines, "\n"), "It is patched once you have decided what is asked about clock."); n != 1 {
+		t.Error(v.Lines)
+	}
+}
+
+// What a review found and did not keep is never forgotten.
+func TestACutReviewIsNotReady(t *testing.T) {
+	if v := reviewSaid(nil, 0, evidence{cut: 1}); v.Ready || !strings.Contains(v.Why, "1 more blocking finding than are kept") {
+		t.Errorf("%+v", v)
 	}
 }
 
@@ -150,7 +217,7 @@ func TestWhatIsDecidedInFormaIsOwed(t *testing.T) {
 	keys := map[string]string{"clock": "1", "model": "2"}
 	about := []string{"clock", "model"}
 	ask := func(f Finding, status, answer string) links.Asked {
-		return links.Asked{Name: f.askedName(keys), Status: status, Answer: answer, About: about}
+		return links.Asked{Name: f.askedName(keys, nil), Status: status, Answer: answer, About: about}
 	}
 	other := links.Asked{Name: "other-00000000-00000000", Status: "open", About: []string{"model"}}
 	made := links.Asked{Name: "made-00000000-00000000", Status: "answered", Answer: "Say it.", Followed: true, About: about}

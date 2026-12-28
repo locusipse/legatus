@@ -12,6 +12,8 @@ the units it is about. "nodes" are the nodes of those units with the parts you m
 "invariants" and "accept", and the node's prose. Each answer is written down as a decision beside your change, which the
 specs of its units then show. Draft the smallest edits that make the nodes say what was answered: one edit for each node
 that needs one, and none for a node that already fits the answer. Keep what a node says beside that.
+"nodes_left_out", when the task has it, names nodes that are too large to be shown: they cannot be edited, and the
+decision alone is made for them.
 In an edit, "node" is the node's ID, "manifest" is a JSON object, as text, of the keys to write, each whole, or "" for
 none; "text" is the node's whole new prose, or "" to leave it. Give the reason in two sentences in "why".
 

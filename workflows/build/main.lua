@@ -104,7 +104,9 @@ local function called(before)
 end
 
 -- The changes of the design that follow from answered questions. Answers why
--- there is nothing to plan, or nil when every answer is followed.
+-- there is nothing to plan, or nil when every answer is followed. by_hand says
+-- how a person settles the answers of the last draft without one.
+local by_hand = ""
 local function follow_answers()
   local feedback, digest, outcome = {}, nil, nil
   for number = 1, DRAFTS + 1 do
@@ -116,6 +118,7 @@ local function follow_answers()
     elseif number > DRAFTS then
       return outcome or "there are more answers than one build drafts changes for"
     end
+    by_hand = "\n" .. read.by_hand
     if read.digest ~= digest then
       feedback, digest = {}, read.digest
     end
@@ -179,7 +182,7 @@ if input.drafts then
     return wf.finish({
       project = input.project, state = "not_started", cost_usd = cost,
       summary = "Nothing was built: the change of the design that follows from what you decided is not made: " .. why ..
-        ". The next lgs build drafts it again." .. called(cost),
+        ". The next lgs build drafts it again." .. called(cost) .. by_hand,
     })
   end
 end
@@ -190,13 +193,15 @@ local function kept_of(review)
     return nil
   end
   return { graph = review.graph, tips = review.tips, findings = listed_findings(review.findings or {}),
-    evals_open = review.evals_open, keys = review.keys, seen = review.seen }
+    evals_open = review.evals_open, keys = review.keys, seen = review.seen, cut = review.cut }
 end
 local prior = kept_of(input.prior)
 local plan, planned = step("plan", { node = input.node, max_cost_usd = math.floor((max_cost - cost) * 100 + 1e-6) / 100,
   recorded = kept_of(input.recorded), did = json.array(input.did or {}), prior = prior }, 900000)
 if plan.refused then
-  return wf.fail(plan.refused, plan.why)
+  -- The limit is then what the drafts left of the person's.
+  return wf.fail(plan.refused, plan.why .. (cost > 0 and string.format(
+    " The design is changed, and its draft cost %.2f USD of the limit: run lgs build again.", cost) or ""))
 end
 if plan.nothing then
   return wf.finish({ state = "nothing", summary = plan.summary .. called(cost), cost_usd = cost })
@@ -546,7 +551,9 @@ local function round(number, waves, reserve, allowance, known)
       for _, required in ipairs(u.waits) do
         needed = needed or changed[required] or among[required]
       end
-      if needed and not only[u.unit] then
+      if needed and u.held then
+        left_out(u, "what is asked about its design waits for you")
+      elseif needed and not only[u.unit] then
         left_out(u, "the commands of its evals were not in the question")
       elseif needed then
         units[#units + 1], among[u.unit] = u, true
@@ -746,9 +753,8 @@ elseif recorded.refused then
   why_not = "the results of the evals were not recorded"
 elseif moved then
   why_not = "the branch changed since its review"
-elseif plan.review.again and plan.review.fix and not checked_first then
-  latest = input.recorded
 elseif plan.review.again and not checked_first then
+  -- What is patched follows from it, as something may be decided since.
   latest, why_not = review_branch(input.recorded, true)
 else
   latest, why_not = review_branch(input.recorded or input.prior)
@@ -815,7 +821,7 @@ for number = 1, FIX_ROUNDS do
 end
 -- Without new commits the findings stand: they are recorded again, with why a
 -- patch was not made and the evals as they are now.
-if latest ~= nil and (uncommitted or (plan.review.fix and not fixes)) then
+if latest ~= nil and uncommitted then
   local before = noted(latest)
   still_open = unpatched(before, { fixed = {} })
   latest, why_not = review_branch(before, true)
@@ -834,14 +840,14 @@ end
 -- What the findings leave to the person is asked now, after the last commit of
 -- the run: an open question makes its units not ready to build. Without a review
 -- of the last commits nothing is asked: the next build has to review them first.
-local waiting, folder = json.array({}), nil
+local waiting, decided, folder = json.array({}), {}, nil
 if latest ~= nil then
   local steered = step("steer", { graph = plan.graph, findings = review.findings,
     waits = json.array(latest.waits or {}) }, 900000, true)
   if steered.refused then
     notes[#notes + 1] = "What the review leaves to you was not asked in Forma, and lgs build asks it: " .. steered.why
   else
-    waiting, folder = json.array(steered.waiting), steered.folder
+    waiting, decided, folder = json.array(steered.waiting), steered.decided, steered.folder
     for _, each in ipairs(waiting) do
       each.units, each.how = json.array(each.units), json.array(each.how)
     end
@@ -971,6 +977,9 @@ if #waiting > 0 then
   end
   say("See each with its options in Forma's queue: run 'lgs forma' on " .. folder .. ". Commit what you answered there; after you accept a change, " ..
     "run 'lgs forma spec' and commit the specs too. Then run lgs build again.")
+end
+if #decided > 0 then
+  say(table.concat(decided, ", ") .. " was decided in Forma. Run lgs build again to go on from it.")
 end
 say(string.format("Cost: %.2f USD of at most %.2f.", cost, max_cost))
 say("Nothing is merged, pushed or deleted.")

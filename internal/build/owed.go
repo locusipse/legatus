@@ -208,13 +208,25 @@ func (o *Owed) decided(units []*Unit, merged map[string]bool, asked []links.Aske
 		}) {
 			continue
 		}
-		if a.Open() {
+		if a.Waits() {
 			o.Open = append(o.Open, a.Name)
 		} else if a.Unfollowed() {
 			o.Unfollowed = append(o.Unfollowed, a.Name)
 		}
 	}
 }
+
+// Patchable reports whether a run may patch a finding that is owed.
+func (o Owed) Patchable() bool { return len(o.patchable()) > 0 }
+
+func (o Owed) patchable() []Finding { return patchable(o.findings(), held(o.findings())) }
+
+// Blocks reports whether a finding that is owed blocks.
+func (o Owed) Blocks() bool {
+	return slices.ContainsFunc(o.findings(), func(f Finding) bool { return f.Blocking })
+}
+
+func (o Owed) findings() []Finding { return slices.Concat(o.Stays, o.Asked) }
 
 // waits are the names of all that waits in Forma, a list also when there is
 // none.
@@ -234,7 +246,7 @@ func besides(names []string, findings []Finding) []string {
 // since.
 func (o Owed) Changes(prior Recorded) bool {
 	return len(o.Patches) > 0 || len(o.Down) > 0 ||
-		slices.ContainsFunc(slices.Concat(o.Stays, o.Asked), func(f Finding) bool { return designed(f) && f.Standing == "" }) ||
+		slices.ContainsFunc(o.findings(), func(f Finding) bool { return designed(f) && f.Standing == "" }) ||
 		slices.ContainsFunc(prior.Waits, func(name string) bool { return !slices.Contains(o.Open, name) && !slices.Contains(o.Unfollowed, name) })
 }
 

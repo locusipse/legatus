@@ -188,7 +188,7 @@ func branch(ctx context.Context, p Project) string {
 }
 
 // The messages of the commits a change makes, beside forma's of the proposal:
-// forma's for a link, and the two of this package.
+// forma's for a link, and those of this package.
 var ourMessage = regexp.MustCompile(`^(Link .+ to .+ of .+|Move a link record|Move [0-9]+ link records|` +
 	`Remove the broken link of .+ to .+|` + catchUpMessage + `|` + answersMessage + `)$`)
 

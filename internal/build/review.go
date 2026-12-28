@@ -994,6 +994,7 @@ type evidence struct {
 	broken                                       []string // units not checked, or failing, with a patched unit they require
 	open, unfollowed                             []string // what Forma holds and no finding here is
 	gone                                         []goneUnit
+	cut                                          int // blocking findings that were found and are not here
 }
 
 // reviewSaid words a review of these findings, the blocking first, of which
@@ -1025,6 +1026,9 @@ func reviewSaid(findings []Finding, listed int, e evidence) verdict {
 	if len(e.notShown) > 0 {
 		reasons = append(reasons, "part of the branch was not shown to the reviewer (named at the end)")
 	}
+	if e.cut > 0 {
+		reasons = append(reasons, "the review found "+count(e.cut, "more blocking finding")+" than are kept, and is made again")
+	}
 	v := verdict{Ready: blocking == 0 && len(reasons) == 0}
 	switch {
 	case v.Ready:
@@ -1036,7 +1040,7 @@ func reviewSaid(findings []Finding, listed int, e evidence) verdict {
 		v.Why = "no blocking finding in what it was shown, but " + strings.Join(reasons, "; ")
 		v.Lines = []string{"Review: no blocking finding in what it was shown, but the branch is not ready to merge: " + strings.Join(reasons, "; ") + "."}
 	}
-	head := ""
+	head, held := "", held(findings)
 	for _, f := range findings[:listed] {
 		now := "Other findings:"
 		switch {
@@ -1082,6 +1086,8 @@ func reviewSaid(findings []Finding, listed int, e evidence) verdict {
 			v.Lines = append(v.Lines, "  Decided in Forma, and the change is not made: "+f.Asked)
 		case designed(f) && f.Asked != "":
 			v.Lines = append(v.Lines, "  For you to decide in Forma: "+f.Asked)
+		case fixable(f) && held[f.Units[0]]:
+			v.Lines = append(v.Lines, "  It is patched once you have decided what is asked about "+f.Units[0]+".")
 		}
 	}
 	if over := len(findings) - listed; over > 0 {
@@ -1161,7 +1167,7 @@ func (x *step) review(spans []Span) (*reviewing, *stepRefusal, error) {
 	if r.gone, err = r.removed(); err != nil {
 		return nil, nil, err
 	}
-	r.asked, err = x.t.links().Asked(x.ctx, a.project())
+	r.asked, err = x.t.links().Decided(x.ctx, a.project())
 	return r, nil, err
 }
 
@@ -1194,7 +1200,7 @@ func (x *step) reviewLook() (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	for i, f := range slices.Concat(owed.Stays, owed.Asked) {
+	for i, f := range owed.findings() {
 		if f.Blocking {
 			r.open = append(r.open, openFinding{f.ID, f.Units, f.Title, f.Detail, i >= len(owed.Stays)})
 		}
@@ -1259,7 +1265,7 @@ func (x *step) reviewSettle() (any, error) {
 			if !x.in.Sorted {
 				f = judged(f, specs)
 			}
-			if f = f.stands(r.a.Units, r.asked); !slices.ContainsFunc(open, f.same) {
+			if f = f.stands(r.a.Units, r.asked); !slices.ContainsFunc(open, func(o Finding) bool { return f.same(o) && (o.Blocking || !f.Blocking) }) {
 				findings = append(findings, f)
 			}
 		}
@@ -1291,6 +1297,9 @@ func (x *step) reviewSettle() (any, error) {
 		}
 	}
 	said := evidence{notShown: notShown, gone: r.gone}
+	if x.in.Again && x.in.Prior != nil {
+		said.cut = x.in.Prior.Cut
+	}
 	for _, p := range owed.Patches {
 		for _, name := range p.Unchecked {
 			if line := tool.Line(name, maxEvidenced); !slices.Contains(said.broken, line) {
@@ -1316,7 +1325,13 @@ func (x *step) reviewSettle() (any, error) {
 	// Fewer findings are written out while the answer is too large.
 	for listed := min(len(findings), maxFindings); ; listed-- {
 		v := reviewSaid(findings, listed, said)
-		fix, err := x.fixes(r, findings[:listed])
+		cut := said.cut
+		for _, f := range findings[listed:] {
+			if f.Blocking {
+				cut++
+			}
+		}
+		fix, err := x.fixes(r, findings[:listed], held(findings))
 		if err != nil {
 			return nil, err
 		}
@@ -1326,7 +1341,7 @@ func (x *step) reviewSettle() (any, error) {
 		}
 		answer := map[string]any{"findings": findings[:listed], "not_shown": capped(notShown), "keys": keys, "seen": seen,
 			"lines": v.Lines, "ready": v.Ready, "why": v.Why, "units": units, "fix": fix,
-			"waits": owed.waits(),
+			"waits": owed.waits(), "cut": cut,
 			// Whether checking the evals again could change the verdict.
 			"evals_open": len(said.failing)+len(said.unknown) > 0}
 		text, err := encoded(answer)
