@@ -48,6 +48,11 @@ var replies = fakehost.Replies{
 		{Node: "core.basket", Manifest: map[string]any{"intent": "shows the price of a basket with its currency"}},
 		{Node: "core.totals", Manifest: map[string]any{"intent": "adds prices given in whole euros"}},
 	}, Why: "The price changed."}},
+	Assess: map[string][]fakehost.Assess{
+		"engine": {{Commands: []map[string]any{{"argv": []string{"make", "asan"}, "heavy": true, "timeout_seconds": 3600},
+			{"argv": []string{"make", "check"}, "heavy": false, "timeout_seconds": 0}}, Why: "The sanitizer run builds everything."}},
+		"notes": {{Commands: []map[string]any{{"argv": []string{"go", "test"}, "heavy": false, "timeout_seconds": 0}}, Why: "A small module."}},
+	},
 	Onboard: map[string][]fakehost.Onboard{
 		"billing": {grouping(`{"name":"billing","existing":false,"repositories":["billing"],"why":"It is published on its own."},` +
 			`{"name":"notes","existing":false,"repositories":["notes"],"why":"Unrelated."},` +
@@ -70,7 +75,7 @@ func TestEvals(t *testing.T) {
 	if centurion == "" {
 		t.Skip("set LGS_E2E_CENTURION to a built Centurion")
 	}
-	for _, name := range []string{"repair-propose", "catch-up-draft", "onboard-propose", "build-unit", "review", "build-draft"} {
+	for _, name := range []string{"repair-propose", "catch-up-draft", "onboard-propose", "assess-draft", "build-unit", "review", "build-draft"} {
 		t.Run(name, func(t *testing.T) {
 			tmp := t.TempDir()
 			args := []string{"--daemon", "never", "--database", filepath.Join(tmp, "unused.db"), "eval", "--out", filepath.Join(tmp, "out")}

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/locusipse/legatus/internal/fakedaemon"
 	"github.com/locusipse/legatus/internal/fakeforma"
 	"github.com/locusipse/legatus/internal/faketerm"
+	"github.com/locusipse/legatus/internal/profile"
 )
 
 // A builds is the stand-ins of newLinked with a forma that answers from a
@@ -41,18 +43,27 @@ func newBuilds(t *testing.T) *builds {
 		Nodes:        map[string][]string{"model": {"model"}},
 	}
 	b.d.Save(t, b.design)
+	b.profiled(b.d.Folder)
 	if err := os.Remove(l.root + "/bin/forma"); err != nil {
 		t.Fatal(err)
 	}
 	fakeforma.Script(t, l.root+"/bin", b.design)
 	l.write("bin/centurion", `#!/bin/sh
 case "$1 $2" in
-"workflow list") echo '{"format":"centurion.workflows.v1","folders":[],"workflows":[{"name":"legatus/build","entry":"lgs-legatus","problems":[]},{"name":"legatus/build-unit","entry":"lgs-legatus","problems":[]},{"name":"legatus/review","entry":"lgs-legatus","problems":[]}]}' ;;
+"workflow list") echo '{"format":"centurion.workflows.v1","folders":[],"workflows":[{"name":"legatus/build","entry":"lgs-legatus","problems":[]},{"name":"legatus/build-unit","entry":"lgs-legatus","problems":[]},{"name":"legatus/review","entry":"lgs-legatus","problems":[]},{"name":"legatus/assess","entry":"lgs-legatus","problems":[]}]}' ;;
 "workflow install"|"delivery start") ;;
 *) exit 2 ;;
 esac
 `, 0o755)
 	return b
+}
+
+// profiled gives the project an approved profile that is never out of date.
+func (b *builds) profiled(folder string) {
+	b.t.Helper()
+	if err := profile.Keep(folder, profile.Entry{Repository: "desk", Commit: strings.Repeat("0", 40), Commands: []profile.Command{}}); err != nil {
+		b.t.Fatal(err)
+	}
 }
 
 // run runs lgs in a folder, outside a terminal.
@@ -378,4 +389,71 @@ func TestABuildOnATerminal(t *testing.T) {
 	term.Wait("Approve to start")
 	decide(term, true, "")
 	finished(t, term, "Nothing is merged or pushed.")
+}
+
+// A build whose repository has no profile, or one that is out of date, says so
+// and has it drafted before it starts. Only an approved one starts the build.
+func TestABuildNeedsACurrentProfile(t *testing.T) {
+	b := newBuilds(t)
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", b.code, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatal(string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	commit := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(b.code, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git("add", name)
+		git("commit", "-q", "-m", name)
+	}
+	if err := os.Remove(profile.Path(b.d.Folder)); err != nil {
+		t.Fatal(err)
+	}
+	commit("Makefile", "test:\n\ttrue\n")
+	// The script runs in the daemon's goroutine.
+	var approve atomic.Bool
+	var asked atomic.Int32
+	b.linked.d.Script(func(id string) {
+		var in struct {
+			Repositories []unprofiled `json:"repositories"`
+		}
+		if json.Unmarshal([]byte(b.linked.d.Input(id)), &in) == nil && len(in.Repositories) > 0 {
+			asked.Add(1)
+			if approve.Load() {
+				r := in.Repositories[0]
+				drawn, err := exec.Command("git", "-C", b.code, "rev-parse", r.Commit+":Makefile").Output()
+				if err != nil {
+					t.Error(err)
+				}
+				if err := profile.Keep(b.d.Folder, profile.Entry{Repository: r.Name, Branch: r.Branch, Commit: r.Commit,
+					Files: map[string]string{"Makefile": strings.TrimSpace(string(drawn))}, Commands: []profile.Command{{Argv: []string{"true"}, Heavy: true}}}); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		b.linked.d.End(id, "completed", `{"summary":"Done."}`)
+	}, nil)
+	code, out := b.run(b.code, "build", "app")
+	if code != ExitFailed || !strings.Contains(out, "there is no profile of desk yet") || !strings.Contains(out, "no build was started") || len(b.linked.d.Runs()) != 1 {
+		t.Fatal(code, out, b.linked.d.Runs())
+	}
+	approve.Store(true)
+	if code, out := b.run(b.code, "build", "app"); code != ExitOK || len(b.linked.d.Runs()) != 3 {
+		t.Fatal(code, out, b.linked.d.Runs())
+	}
+	// A change to another file leaves it good, also on a new branch.
+	git("checkout", "-q", "-b", "topic")
+	commit("README.md", "read me")
+	if code, out := b.run(b.code, "build", "app"); code != ExitOK || strings.Contains(out, "profile") || asked.Load() != 2 {
+		t.Fatal(code, out, asked.Load())
+	}
+	commit("Makefile", "test:\n\tfalse\n")
+	if code, out := b.run(b.code, "build", "app"); code != ExitOK || !strings.Contains(out, "out of date: Makefile changed") || asked.Load() != 3 {
+		t.Fatal(code, out, asked.Load())
+	}
 }

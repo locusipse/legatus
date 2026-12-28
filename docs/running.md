@@ -314,6 +314,61 @@ where it is, or a limit under 1.05 USD in all. A repository that cannot be
 read, such as a shallow clone, stops the builds of its units and of those that
 require them, and no other.
 
+### The profile
+
+The commands a build runs are those the design's evals name. How long each may
+take, and which of them are heavy, is data of the project: its profile. It is
+one file, `legatus/profile.json` in the project's folder in Forma's home, never
+in a repository. Forma does not read it.
+
+A build whose evals name a command in a repository needs a profile of that
+repository that is current. With none, or one that is out of date, `lgs build`
+says so and first runs `legatus/assess`, a run of its own: a model reads the
+build files at the commit that would be built and drafts the profile, code
+checks it, and you approve it at a gate, or reject it with a reason for another
+draft, three in all. Only then is the build planned and its own question asked.
+Unless you approve, no build is started. The drafts cost at most 3 USD a
+repository, and at most `--max-cost` in all; this is not counted in the build's
+limit.
+
+```json
+{
+  "schema_version": 1,
+  "profiles": [
+    {
+      "repository": "desk",
+      "branch": "main",
+      "commit": "<the commit it was made at>",
+      "files": { "Makefile": "<git's hash of it>" },
+      "commands": [
+        { "argv": ["make"], "timeout_seconds": 600 },
+        { "argv": ["make", "asan"], "heavy": true, "timeout_seconds": 3600 }
+      ]
+    }
+  ]
+}
+```
+
+- A command of the profile stands for every command that begins with its words;
+  the one with the most words applies. A command no entry covers is light and
+  has five minutes.
+- A command is light unless it is marked `heavy`. Heavy has no effect yet: it
+  is for a Centurion that limits how many heavy steps run at once.
+- `timeout_seconds` is from 1 to 3600, or 0 or absent for five minutes. A step
+  of a build also ends after an hour, so the commands of one step share that.
+- The profile is out of date when a file in `files` has another hash at the
+  commit to be built. A change to any other file leaves it good.
+- It is kept for a repository and the branch you have checked out there. A
+  branch with none uses that of another branch whose files still match: of
+  several, the one made nearest in its history.
+- You may edit the file. One that cannot be read, or has a key that is not
+  known, stops the build and is not written over.
+- `lgs` writes the file and does not commit it: commit it in the project's
+  folder for it to travel with the project.
+- A run keeps the profile it started with. When the build itself changes a file
+  the profile was drawn from, the result says so, and a later build that starts
+  from that code has it drafted again.
+
 ### What happens
 
 When you answered a question of an earlier build so that the design changes, the
@@ -643,7 +698,8 @@ One with a character that is not printed is shown quoted.
 Their `HOME` is the run's own, empty at its start, and they get no variable
 whose name starts with `FORMA_`, `LEGATUS_`, `LGS_`, `CENTURION_`, `PLANAR_`,
 `ANTHROPIC_`, `CLAUDE_`, `OPENAI_`, `CODEX_` or `GIT_`, apart from
-`GIT_CONFIG_NOSYSTEM`. Each has five minutes. A command that outlives its run,
+`GIT_CONFIG_NOSYSTEM`. Each has five minutes, or the time the
+[profile](#the-profile) gives it. A command that outlives its run,
 as when the daemon is killed, is not ended.
 
 ### Limits

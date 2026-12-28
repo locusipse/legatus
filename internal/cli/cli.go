@@ -124,6 +124,8 @@ func (a *app) tree() etcli.Cmd {
 					"requires, that were never built or are stale. The node, or with none the whole\n" +
 					"project, must be green. It plans, rehearses against stand-ins, estimates the cost and\n" +
 					"asks once; before you approve, no repository is written to and no model is called.\n" +
+					"How long each command may take, and which are heavy, is in the project's profile. One that\n" +
+					"is missing or out of date is drafted by a model first, and you approve it.\n" +
 					"Each unit is built on a new branch, forma/build-<n>; nothing is merged or pushed.\n" +
 					"Eval commands run on this machine as you, with no sandbox.\n" +
 					"When every unit is built, a reviewer that wrote none of it reads the branch as a whole\n" +
@@ -188,6 +190,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version s
 		switch {
 		case strings.HasPrefix(args[1], "onboard-"):
 			err = a.onboardStep(ctx, args[1])
+		case strings.HasPrefix(args[1], "assess-"):
+			err = a.assessStep(ctx, args[1])
 		case args[1] == build.Worker:
 			err = build.RehearsalWorker(ctx, os.Stdin, a.stdout)
 		case strings.HasPrefix(args[1], "build-"), strings.HasPrefix(args[1], "review-"):

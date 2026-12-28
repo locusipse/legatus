@@ -385,6 +385,8 @@ end
 local branch = plan.branch or ""
 -- What the judges found of units that were checked after a patch.
 local rejudged = {}
+-- The lines of files a profile was drawn from that were said.
+local told = {}
 -- Records what was built as it is now, and removes the worktrees. Also before a
 -- review alone: it reads what the evals give on the code as it is.
 local function record()
@@ -396,6 +398,13 @@ local function record()
     notes[#notes + 1] = "The results were not recorded: " .. recorded.why
     if #failed > 0 then
       notes[#notes + 1] = "A unit listed as failed may be committed: run lgs build again to see."
+    end
+  end
+  -- A build may change a file a profile was drawn from: it is said once.
+  for _, line in ipairs(recorded.outdated or {}) do
+    if not told[line] then
+      told[line] = true
+      notes[#notes + 1] = line
     end
   end
   local cleaned = step("clean", { graph = plan.graph, branch = branch }, 900000, true)

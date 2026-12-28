@@ -127,6 +127,12 @@ What a build reads was built and tested against Forma
 | A decision that `cites` a question (`ref`), as `forma intake` shows a decision's manifest | whether the change that follows from an answer was made, also of a question that `forma record <folder> <id> answered` closed without `--answer` |
 | `forma propose --edits` with an added decision and its statement, `forma record <folder> <id> accepted`, `forma spec <copy>` | drafting and making that change, as `lgs repair` does. The specs are written in a copy of the commit and taken over from there |
 | `-h` of `units`, `green`, `results` and `ask` succeeds | refusing an older Forma |
+| A project folder may hold files Forma does not know, in `legatus/`: Forma neither reads nor commits them, and `committed` of `forma units` is of `graph/` alone. Tried against a build of Forma with `project list`, `units`, `green`, `query`, `link list`, `lint`, `fmt`, `spec`, `drop` and `ask -h` | the [profile](running.md#the-profile), `legatus/profile.json` |
+
+For the profile, a build also reads each repository with `symbolic-ref`,
+`ls-tree`, `cat-file`, `merge-base` and `rev-list`, and writes nothing there.
+Centurion has no pools to take a place of yet, so nothing of a heavy command is
+sent to it.
 
 The record of what is built is the commits of the branches `forma/build-<n>`,
 numbered over all of a project's repositories. One commit is one unit, also
@@ -236,7 +242,7 @@ on the daemon's socket `<database>.sock`, with the scope `local`
 | `centurion.turn@1` over `turn.call` with `response_schema` and `max_budget_usd`; `workflow.children` with narrowed `grants`; `wf.gate`, whose answer has the reason | the model turns and approvals |
 | A run starts at most 64 child runs | putting a large build's units in fewer of them |
 | `centurion --daemon never --database D delivery start <name> --input J --key K --local --wait --json` runs in its own process up to a gate or the end; `gate approve <run> --local`; `workflow install` | a build's rehearsal |
-| `workflow.children` of `legatus/build-draft@1`, `legatus/build-unit@3` and `legatus/review@3`; a bundle's version rises with every change to its files: `legatus/build` is at 5, `legatus/build-draft` at 1, `legatus/build-unit` at 3, `legatus/review` at 3 | the drafts that follow from answers, the units, the patches and the reviews of a build |
+| `workflow.children` of `legatus/build-draft@1`, `legatus/build-unit@3`, `legatus/review@3` and `legatus/assess-draft@1`; a bundle's version rises with every change to its files: `legatus/build` is at 6, `legatus/assess` at 1, `legatus/assess-draft` at 1, `legatus/build-draft` at 1, `legatus/build-unit` at 3, `legatus/review` at 3 | the drafts that follow from answers, the units, the patches and the reviews of a build, and the drafts of a profile |
 | `centurion eval` replays `testdata/<entry>_eval/recordings.jsonl` beside a bundle; a function of an eval's `checks` returns true or false | the evals of the model steps |
 | An agent host is the program `CENTURION_CLAUDE` or `CENTURION_CODEX` names, else `claude` or `codex` on the daemon's `PATH` | checking before a start |
 

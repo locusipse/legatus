@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `lgs build` runs the evals' commands by a profile of each repository: how long
+  each may take, and which are heavy. It is kept in the project's folder, never
+  in a repository. One that is missing, or out of date because a build file it
+  was drawn from changed, is drafted by a model before the build, and you
+  approve it.
 - `lgs build` asks you in Forma what its review finds that the design has to
   say. A blocking finding about more than one unit gets a second look, which
   says whether the code of one breaks its spec. A gap becomes an open question

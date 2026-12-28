@@ -283,6 +283,10 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	if err != nil {
 		return err
 	}
+	// Before the one question of the build: the profiles its commands are run by.
+	if ready, err := a.profiled(ctx, c, t, p.ID, answer, env, max); err != nil || !ready {
+		return err
+	}
 	for name, value := range toolCaches(ctx) {
 		env[name] = value
 	}

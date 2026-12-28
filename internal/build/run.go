@@ -243,7 +243,8 @@ func (x *step) dispatch(name string) (any, error) {
 	}
 	switch name {
 	case "build-unit":
-		return map[string]any{"unit": u.Unit, "evals": u.Evals}, nil
+		uses, err := x.uses(u.Repository, u.Evals)
+		return map[string]any{"unit": u.Unit, "evals": u.Evals, "uses": uses}, err
 	case "build-settle":
 		return x.settle(u)
 	}

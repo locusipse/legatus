@@ -10,6 +10,7 @@ import (
 
 	"github.com/locusipse/legatus/internal/fakehost"
 	"github.com/locusipse/legatus/internal/faketerm"
+	"github.com/locusipse/legatus/internal/profile"
 )
 
 const (
@@ -57,6 +58,7 @@ func (w *world) desk() (folder, repo string) {
 	w.forma(folder, "spec", folder)
 	w.run(folder, "git", "add", "--all")
 	w.run(folder, "git", "commit", "-q", "-m", "the graph")
+	w.profiled(folder, "desk")
 	return folder, repo
 }
 
@@ -149,5 +151,39 @@ func TestAFailingBuildWithTheRealPrograms(t *testing.T) {
 	approve(term)
 	if code := term.Exit(); code != ExitFailed || !strings.Contains(flat(term.Text()), "forma/build-2") || strings.Contains(log(), "Build:") {
 		t.Fatalf("exit %d\n%s", code, term.Text())
+	}
+}
+
+// profiled gives a project an approved profile of its repositories, which names
+// no command and is never out of date, so that a build asks only its own
+// questions.
+func (w *world) profiled(folder string, repositories ...string) {
+	w.t.Helper()
+	for _, name := range repositories {
+		if err := profile.Keep(folder, profile.Entry{Repository: name, Commit: strings.Repeat("0", 40), Commands: []profile.Command{}}); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+}
+
+// With no profile, a build first has one drafted, which the person approves,
+// and then asks its own question.
+func TestABuildDraftsAMissingProfile(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{Assess: map[string][]fakehost.Assess{"desk": {{
+		Commands: []map[string]any{{"argv": []string{"test"}, "heavy": true, "timeout_seconds": 60}}, Why: "A stand-in."}}}})
+	folder, repo := w.desk()
+	if err := os.Remove(profile.Path(folder)); err != nil {
+		t.Fatal(err)
+	}
+	term := faketerm.Start(t, w.lgsIn(repo, "build"))
+	term.Wait("there is no profile of desk yet")
+	term.Wait("test: heavy, at most 1m0s")
+	approve(term)
+	term.Wait("Approve to start")
+	term.Send("q")
+	term.Exit()
+	doc, err := profile.Load(folder)
+	if err != nil || len(doc.Profiles) != 1 || !doc.Profiles[0].Commands[0].Heavy {
+		t.Fatal(doc, err)
 	}
 }

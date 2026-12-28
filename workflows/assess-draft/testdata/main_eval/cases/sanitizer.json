@@ -1,0 +1,21 @@
+{
+  "input": {
+    "task": "{\"task\":\"assess\",\"repository\":\"engine\",\"files\":[\"CMakeLists.txt\",\"Makefile\",\"src/a.cpp\"],\"build_files\":[{\"path\":\"Makefile\",\"content\":\"check:\\n\\tclang-format --dry-run src/*.cpp\\nasan:\\n\\tcmake -B build/asan -DSAN=address && cmake --build build/asan && ctest --test-dir build/asan\\n\"},{\"path\":\"CMakeLists.txt\",\"content\":\"project(engine CXX)\\n\"}],\"eval_commands\":[[\"make\",\"asan\"],[\"make\",\"check\"]],\"previous_commands\":null}",
+    "feedback": [],
+    "max_budget_usd": 1
+  },
+  "expect": {
+    "heavy": [
+      [
+        "make",
+        "asan"
+      ]
+    ],
+    "light": [
+      [
+        "make",
+        "check"
+      ]
+    ]
+  }
+}

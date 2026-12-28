@@ -58,6 +58,7 @@ func (w *world) shelf(parts ...part) (folder, repo string) {
 		w.node(folder, ids[p.name], "library", p.name, deskSystem, more)
 	}
 	w.commitDesign(folder)
+	w.profiled(folder, "desk", "two")
 	return folder, repo
 }
 

@@ -106,8 +106,8 @@ var withheld = []string{"FORMA_", "LEGATUS_", "LGS_", "CENTURION_", "PLANAR_", "
 
 // RunCommands runs the commands of an eval in dir, one after another, and
 // stops at the first that fails. Each runs as this process does, with no
-// sandbox, and is ended with all it started after the limit, or when ctx ends.
-func RunCommands(ctx context.Context, dir string, e Eval, limit time.Duration) Outcome {
+// sandbox, and is ended with all it started after its limit, or when ctx ends.
+func RunCommands(ctx context.Context, dir string, e Eval, limit func(argv []string) time.Duration) Outcome {
 	var env []string
 	for _, v := range os.Environ() {
 		if strings.HasPrefix(v, "GIT_CONFIG_NOSYSTEM=") || !slices.ContainsFunc(withheld, func(p string) bool { return strings.HasPrefix(v, p) }) {
@@ -117,7 +117,7 @@ func RunCommands(ctx context.Context, dir string, e Eval, limit time.Duration) O
 	out := Outcome{ID: e.ID, Status: StatusPass}
 	var said []string
 	for _, argv := range e.Commands {
-		why, tail := runCommand(ctx, dir, env, argv, limit)
+		why, tail := runCommand(ctx, dir, env, argv, limit(argv))
 		line := "`" + strings.Join(argv, " ") + "` succeeded"
 		if why != "" {
 			line = "`" + strings.Join(argv, " ") + "` " + why + "\n" + tail

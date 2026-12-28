@@ -20,7 +20,9 @@ var frozen = map[string]struct {
 	version int
 	digest  string
 }{
-	"build":           {5, "03e2d586c0d825638e21bd5a9b9ecf45e2c4960ce5ac4730e1247e347ff62039"},
+	"assess-draft":    {1, "d667d5d10a644700bfb7c70ca50aafe500a965483bc73331407ea3b4de79fd1b"},
+	"assess":          {1, "97c68f89a4c3a5011cf249fc15ea5bfd20a049a274f7bbe28490b03e3aff70d6"},
+	"build":           {6, "be0a83b5d29402a016a8ad1dad61f6650c6b3608f2af948c13e81068adbcce76"},
 	"build-draft":     {1, "8ce240d19717a5f1f50a8a67f3e7f39d8276e3d875c4866961e6ee680aec8d34"},
 	"build-unit":      {3, "df1770602c04212c81f0ae3c3e1d83ee4c4d59116a4018ab9ed8accaba99538c"},
 	"catch-up":        {3, "c10244d0aec7cbdcfb3e8f4023a3cbd14adb01fbda37d0200a67ae738a3e773d"},

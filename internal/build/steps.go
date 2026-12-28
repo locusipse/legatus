@@ -30,7 +30,8 @@ import (
 // locks. It is under work/, which uninstalling removes.
 const buildsDir = "work/builds"
 
-// commandLimit is the most one command of an eval may take.
+// commandLimit is the most one command of an eval may take, where the
+// repository's profile does not say.
 const commandLimit = 5 * time.Minute
 
 // A stepRefusal is why a step did nothing.
@@ -488,7 +489,7 @@ var errStopped = errors.New("the step was stopped")
 // is removed again. The worktrees are this call's alone: a step that was cut
 // off and still runs does not share them. When ctx ends, no further command is
 // started.
-func (x *step) runEvals(ctx context.Context, repo Repo, commit string, evals []Eval) ([]Outcome, error) {
+func (x *step) runEvals(ctx context.Context, repository string, repo Repo, commit string, evals []Eval) ([]Outcome, error) {
 	results := []Outcome{}
 	if len(evals) == 0 {
 		return results, nil
@@ -511,6 +512,10 @@ func (x *step) runEvals(ctx context.Context, repo Repo, commit string, evals []E
 	}
 	defer os.RemoveAll(temp)
 	dir := filepath.Join(temp, "tree")
+	limit, err := x.limits(repository)
+	if err != nil {
+		return nil, err
+	}
 	for _, e := range evals {
 		if ctx.Err() != nil {
 			return nil, errStopped
@@ -519,7 +524,7 @@ func (x *step) runEvals(ctx context.Context, repo Repo, commit string, evals []E
 		if err := repo.AddWorktree(dir, commit); err != nil {
 			return nil, err
 		}
-		results = append(results, RunCommands(ctx, dir, e, commandLimit))
+		results = append(results, RunCommands(ctx, dir, e, limit))
 		if err := repo.RemoveWorktree(dir); err != nil {
 			return nil, err
 		}
@@ -549,7 +554,7 @@ func (x *step) check(u *Unit, repo Repo) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if results, err = x.runEvals(ctx, repo, candidate, commands); err != nil {
+		if results, err = x.runEvals(ctx, u.Repository, repo, candidate, commands); err != nil {
 			return nil, err
 		}
 	}
@@ -590,7 +595,7 @@ func (x *step) commit(u *Unit, repo Repo) (any, error) {
 		if candidate == "" {
 			return answer, err
 		}
-		if in.Commands, err = x.runEvals(ctx, repo, candidate, commandEvals(u)); err != nil {
+		if in.Commands, err = x.runEvals(ctx, u.Repository, repo, candidate, commandEvals(u)); err != nil {
 			return nil, err
 		}
 		if in.Checked, err = repo.Tree(candidate); err != nil {
