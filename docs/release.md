@@ -16,7 +16,7 @@ tools. No real build has run.
 | planar-explorer | its tag | `planar-explorer-X.Y.Z-<platform>.tar.gz`: `bin/`, `app/`, `node/`, `control.cjs` |
 | forma | its tag | `forma-X.Y.Z-<platform>.tar.gz`: `bin/forma` with Forma Explorer embedded |
 | planar | its tag | `planar-X.Y.Z-<platform>.tar.gz`: `bin/planar` |
-| legatus | `v<release>` | `release.txt`, `install.sh`, `lgs-<platform>`, `legatus-<release>-<platform>.tar.gz` (`share/legatus/workflows/` and `share/legatus/THIRD-PARTY-NOTICES.txt`), `SHA256SUMS` |
+| legatus | `v<release>` | `release.txt`, `install.sh`, `lgs-<platform>`, `THIRD-PARTY-NOTICES.txt`, `legatus-<release>-<platform>.tar.gz` (`share/legatus/workflows/` and `share/legatus/THIRD-PARTY-NOTICES.txt`), `SHA256SUMS` |
 
 ## Licence notices
 
@@ -30,8 +30,19 @@ and so does the test that runs it. After a change to the vendored modules,
 check whether a new one holds code or data of someone else that its licence
 file does not cover, and add the text to `release/notices/`.
 
-The notices cover `lgs` only. Each component's archive carries its own, which
-is made in that component's repository.
+`release/manifest.sh` writes the same file beside the `lgs-<platform>` assets,
+which are downloaded alone.
+
+These notices cover `lgs` only. A component's notices are made in its
+repository, and its archive holds them when the tag has them:
+
+| Component | Where they are |
+|---|---|
+| forma | `THIRD-PARTY-NOTICES.txt`, from Forma's `scripts/notices.sh` with the Forma Explorer page's. A Forma that has the script needs a viewer tag that writes its notices |
+| planar | `THIRD-PARTY-NOTICES.txt`, which Planar's `make dist` writes |
+| centurion-explorer | `app/dist/THIRD-PARTY-NOTICES.txt`, which its build writes, and a licence in each package of `app/node_modules` |
+| centurion | `share/`, which `cmake --install` fills |
+| planar-explorer | the Node.js licence in `node/`; it has no other third-party code |
 
 ## release.txt
 
@@ -47,8 +58,8 @@ five components above and one for `legatus`, whose archive holds no program.
 `lgs` also installs a release without a `legatus` or a `planar-explorer` line,
 as releases made before them are. Names
 hold only letters, digits and `. _ + -`. `#` starts a comment line.
-`SHA256SUMS` covers `release.txt`, `install.sh`, each `lgs-<platform>` and
-the archives.
+`SHA256SUMS` covers `release.txt`, `install.sh`, each `lgs-<platform>`,
+`THIRD-PARTY-NOTICES.txt` and the archives.
 
 ## Steps
 

@@ -274,7 +274,7 @@ func TestTheManifestListsEveryArchiveAndInstalls(t *testing.T) {
 		t.Errorf("%d assets", n)
 	}
 	sums := read(t, filepath.Join(r.dist, "SHA256SUMS"))
-	for _, name := range []string{"release.txt", "install.sh", "lgs-darwin-arm64", "lgs-linux-arm64", "lgs-linux-x86_64"} {
+	for _, name := range []string{"release.txt", "install.sh", "THIRD-PARTY-NOTICES.txt", "lgs-darwin-arm64", "lgs-linux-arm64", "lgs-linux-x86_64"} {
 		if !strings.Contains(sums, "  "+name+"\n") {
 			t.Errorf("SHA256SUMS lacks %s", name)
 		}
@@ -329,8 +329,13 @@ func TestPublishing(t *testing.T) {
 			t.Errorf("%d commands", n)
 		}
 		for _, line := range strings.Split(out, "\n") {
-			if strings.Contains(line, "release create v2027.1.0") && !strings.Contains(line, "/legatus-2027.1.0-linux-arm64.tar.gz") {
-				t.Errorf("the workflows are not in %s", line)
+			if !strings.Contains(line, "release create v2027.1.0") {
+				continue
+			}
+			for _, asset := range []string{"/legatus-2027.1.0-linux-arm64.tar.gz", "/THIRD-PARTY-NOTICES.txt"} {
+				if !strings.Contains(line, asset) {
+					t.Errorf("%s is not in %s", asset, line)
+				}
 			}
 		}
 		log := read(t, filepath.Join(r.root, "gh.log"))
@@ -361,6 +366,34 @@ func TestPublishing(t *testing.T) {
 		r.env = r.env[:len(r.env)-2]
 		r.refuses("is not pushed", "publish.sh", "2027.1.0", r.dist)
 	})
+}
+
+// member is the content of the file name in a gzipped tar.
+func member(t *testing.T, path, name string) string {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for tr := tar.NewReader(gz); ; {
+		h, err := tr.Next()
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if h.Name != name {
+			continue
+		}
+		data, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
 }
 
 // entries are the names in a gzipped tar.
@@ -422,6 +455,27 @@ echo "$GOOS-$GOARCH" > "$2"
 			t.Error(got)
 		}
 	}
+
+	with := []string{"THIRD-PARTY-NOTICES.txt", "bin", "bin/forma"}
+	packs := func(want string) {
+		t.Helper()
+		r.script("build-forma.sh", src, "v1.1", viewer, "v2.2", r.dist, "linux-arm64")
+		archive := filepath.Join(r.dist, "forma-1.1-linux-arm64.tar.gz")
+		if got := entries(t, archive); !slices.Equal(got, with) {
+			t.Error(got)
+		}
+		if got := member(t, archive, "THIRD-PARTY-NOTICES.txt"); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+	write(t, filepath.Join(viewer, "dist", "THIRD-PARTY-NOTICES.txt"), "page\n")
+	packs("page\n")
+	write(t, filepath.Join(src, "scripts", "notices.sh"), "#!/bin/sh\n{ echo forma; cat \"$2\"; } >\"$1\"\n")
+	packs("forma\npage\n")
+	if err := os.Remove(filepath.Join(viewer, "dist", "THIRD-PARTY-NOTICES.txt")); err != nil {
+		t.Fatal(err)
+	}
+	r.refuses("writes none", "build-forma.sh", src, "v1.1", viewer, "v2.2", r.dist, "linux-arm64")
 }
 
 func TestBuildWorkflows(t *testing.T) {
@@ -458,6 +512,12 @@ dist:
 		if got := entries(t, filepath.Join(r.dist, "planar-0.2.0-"+p+".tar.gz")); !slices.Equal(got, []string{"bin", "bin/planar"}) {
 			t.Error(got)
 		}
+	}
+	write(t, filepath.Join(src, "dist", "THIRD-PARTY-NOTICES.txt"), "planar's\n")
+	r.script("build-planar.sh", src, "v0.2.0", r.dist, "linux-arm64")
+	archive := filepath.Join(r.dist, "planar-0.2.0-linux-arm64.tar.gz")
+	if got := member(t, archive, "THIRD-PARTY-NOTICES.txt"); got != "planar's\n" {
+		t.Error(got)
 	}
 	write(t, filepath.Join(src, "Makefile"), ".PHONY: dist\ndist:\n\techo changed >> dist/planar-aarch64-macos\n")
 	r.refuses("does not match dist/SHA256SUMS", "build-planar.sh", src, "v0.2.0", r.dist, "darwin-arm64")

@@ -28,6 +28,18 @@ for name in index.html prototype.js; do
 	test -s "$viewer/dist/$name" || die "missing Forma Explorer asset $name"
 	cp "$viewer/dist/$name" "$assets/"
 done
+# The licences of what the archive holds: Forma writes them with its own
+# script, which takes the page's along. Either is packed when there is one.
+notices="$work/stage/THIRD-PARTY-NOTICES.txt"
+page="$viewer/dist/THIRD-PARTY-NOTICES.txt"
+if [ -f "$src/scripts/notices.sh" ]; then
+	[ -f "$page" ] || die "Forma $version writes licence notices and Forma Explorer $view_version writes none; take a tag of it that does"
+	sh "$src/scripts/notices.sh" "$notices" "$page"
+elif [ -f "$page" ]; then
+	cp "$page" "$notices"
+fi
+files=bin
+[ ! -f "$notices" ] || files="bin THIRD-PARTY-NOTICES.txt"
 for platform in "$@"; do
 	check_platform "$platform"
 	os=${platform%%-*}
@@ -35,7 +47,8 @@ for platform in "$@"; do
 	case $arch in x86_64) arch=amd64 ;; esac
 	(cd "$work/src" && CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -mod=vendor -trimpath -tags explorer -ldflags "-X github.com/locusipse/forma/internal/cli.Version=$version" -o "$work/stage/bin/forma" ./cmd/forma)
 	archive="$out/forma-$version-$platform.tar.gz"
-	COPYFILE_DISABLE=1 tar -czf "$archive" -C "$work/stage" bin
+	# shellcheck disable=SC2086 # $files is one or two plain names
+	COPYFILE_DISABLE=1 tar -czf "$archive" -C "$work/stage" $files
 	say "wrote $archive ($(sha256 "$archive"))"
 done
 printf '%s\n' "$view_version" >"$out/forma-explorer.version"
