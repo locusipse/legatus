@@ -6,7 +6,8 @@
   say. A blocking finding about more than one unit gets a second look, which
   says whether the code of one breaks its spec. A gap becomes an open question
   and a conflict a proposed change, and the run ends waiting. A finding you turn
-  down blocks nothing until a spec of its units changes. After any other answer
+  down blocks nothing until a spec of its units changes. A unit that such a
+  finding names is not patched before you decided. After any other answer
   the next `lgs build` drafts the change of the design and asks you to accept it
   before it plans. A review now costs at most 3 USD. The screen says which
   projects wait for you and which can go on.

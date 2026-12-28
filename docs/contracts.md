@@ -117,9 +117,10 @@ What a build reads was built and tested against Forma
 | `forma ask --json <folder> -` with `name`, `text`, `about`, `options`, `recommend`, `undo`: writes a question and commits nothing, answers `id`; leaves `graph` and the units' keys as they are | asking what a review leaves to the person |
 | `forma propose --base <copy> --name N --text - --undo U --json <folder> <changed copy>`: a proposed change without a drop; `id`, `applies` | proposing the change that settles a conflict. From a drop, a rejected change would make the drop new again |
 | `forma query <folder> status` (`nodes` with `id`, `kind`, `name`) and `forma query <folder> record <id>` (`records` with `status`, `text`, `options`, `answer`, `notes`, `about`) | what was asked before, and what was decided |
-| `key` of a unit changes when its spec does, or that of a unit it requires | whether a decision still holds: the name of a question ends in the digest of its units' keys and that of the finding's title |
-| A decision that `cites` a question (`ref`), as `forma intake` shows a decision's manifest | whether the change that follows from an answer was made |
-| `forma propose --edits` with an added decision and its statement, `forma record <folder> <id> accepted`, `forma spec <folder>` | drafting and making that change, as `lgs repair` does |
+| `key` of a unit changes when its spec does, or that of a unit it requires | whether a decision still holds: the name of a question ends in the digest of its units' keys and that of the finding's title and detail, so an open one is known by the specs it was asked at |
+| `forma impact --json <folder> <copy at a commit>`: `units` with `name`, those whose specs differ | whether the specs of a decision's units changed since: the copy is at the commit that first holds the question or proposal with the status and `answer` it has now |
+| A decision that `cites` a question (`ref`), as `forma intake` shows a decision's manifest | whether the change that follows from an answer was made, also of a question that `forma record <folder> <id> answered` closed without `--answer` |
+| `forma propose --edits` with an added decision and its statement, `forma record <folder> <id> accepted`, `forma spec <copy>` | drafting and making that change, as `lgs repair` does. The specs are written in a copy of the commit and taken over from there |
 | `-h` of `units`, `green`, `results` and `ask` succeeds | refusing an older Forma |
 
 The record of what is built is the commits of the branches `forma/build-<n>`,

@@ -439,6 +439,10 @@ is something left to do:
 - With a patch that was [not followed up](#fixing), the run checks what requires
   the unit.
 
+A review keeps 40 findings, the blocking first. When it found more that block and
+none of those kept blocks any more, the branch is reviewed again: what was not
+kept is never taken as gone.
+
 The verdict of a recorded review is of the commits it read, and nothing is
 patched from it for others. When a repository the question names has others by
 the time they are used, as after a commit made while the question waited,
@@ -489,6 +493,12 @@ check out the commit its branch started from, then run `lgs build`.
 
 A finding is patched when it blocks and is about code: it names one unit and
 quotes a line that is in that unit's spec, by the reviewer or a second look.
+
+A unit that a blocking finding about the design names keeps its commits and is
+not patched, also not for its code or because a unit it requires changed. What
+is found of its code stays owed, and is patched by the `lgs build` after you
+[decided](#what-you-decide). A finding about the design that names no unit holds
+back none.
 
 - One patch takes all such findings of a unit, ten at most. Units are patched in
   the plan's order, those that do not require each other at the same time. A
@@ -567,9 +577,11 @@ Then run `lgs build` again:
   finding blocks nothing and is listed as turned down before. The next reviewer
   is given your decisions about the units it reads, with your note on a rejected
   change, and names the one a finding repeats. That counts only for the same
-  units with the specs they had when you were asked, which `lgs` tells from the
-  keys Forma gives the units. When a spec changed since, also of a unit they
-  require, the finding blocks and you are asked anew.
+  units, and while their specs are what they were when you decided: `lgs` has
+  Forma compare the design with that of the commit that holds your decision.
+  When one changed since, also of a unit they require, the finding blocks and you
+  are asked anew. A finding that the code breaks a line of a spec is never turned
+  down this way: a design that stays as it is still binds.
 - **A change accepted**: its units are stale. They are built again and the whole
   branch is reviewed.
 - **Any other answer**: before anything is planned, a model with no tool drafts
@@ -579,7 +591,23 @@ Then run `lgs build` again:
   rejection asks for another draft. When you do not accept one, nothing is
   built, and the next `lgs build` drafts again. After it the run plans and asks
   its own question. Drafting takes at most three turns of 0.50 USD, inside the
-  limit; what it typically costs is printed before the run starts.
+  limit; what it typically costs is printed before the run starts. A node over
+  20 KB, or past 100 KB in all, is not given to the model and not edited: the
+  question names it, and the decision alone is made for it.
+
+Forma answers a question once. What no command does any more, you write in the
+project's folder, and `lgs build` goes on from it. It prints these with the
+question's ID:
+
+- **No option was given**, as by `lgs forma record <folder> <question> answered`
+  without `--answer`: nothing is decided, and the branch is not ready. Write the
+  option, word for word, as `"answer"` in `graph/<question's ID>/node.json`, run
+  `lgs forma fmt` and commit it.
+- **You think better of an answer** whose change is not made: write the other
+  option there. The one that leaves the design turns the finding down.
+- **No draft is good**: change the design yourself. Add a decision about the
+  units whose `cites` holds `{"ref": "<question's ID>"}`, edit what else needs it,
+  run `lgs forma spec` and commit it all. The question then counts as followed.
 
 ### What runs on your machine
 
@@ -646,7 +674,10 @@ back at once. One whose process was killed, as in a reboot or a crash, or
 because it had not ended five seconds after a stop on a busy machine, is put
 back by the next apply, `lgs repair`, `lgs catch-up` or `lgs build` of that
 project, which says so. When the change was made and only its specs were not
-written, they are written and committed then. What is not committed in the
+written, they are written and committed then, from the design as it is committed:
+nothing of yours that is not committed goes into them. When you changed one of
+the same files and did not commit it, `lgs` names it and stops: commit or
+restore it, and run the command again. What is not committed in the
 project's `graph/` then is kept in `git stash list`. A commit that reads like
 the one the change was about to make, but was not written down, may be yours: it
 is taken off with the change, kept under `refs/lgs/removed/` and named in the
