@@ -200,3 +200,36 @@ func TestConfigOwnSettings(t *testing.T) {
 		t.Errorf("here: %v %v", v, err)
 	}
 }
+
+// The tool refuses a bad value of a widening setting and says why, also with
+// nobody there; one it would take is the person's to set, with lgs's command.
+func TestConfigAToolRefusesBeforeLgsAsksForAPerson(t *testing.T) {
+	scripts := allTools(t)
+	scripts["planar"] = strings.Replace(scripts["planar"], `echo "planar $3 $4" >> "$SAID"`,
+		`echo "planar: only a person; run planar config set" >&2; exit 4`, 1)
+	s := newStandIns(t, scripts)
+	code, _, errw := s.run("config", "set", "planar", "explorer", "bad")
+	if code != ExitFailed || !strings.Contains(errw, "takes something else") {
+		t.Errorf("refused: exit %d %q", code, errw)
+	}
+	for _, person := range []string{"", "x"} {
+		s.person(person)
+		code, _, errw = s.run("config", "set", "planar", "explorer", "/page")
+		if code != exitPerson || !strings.Contains(errw, "lgs config set planar explorer /page") {
+			t.Errorf("person %q: exit %d %q", person, code, errw)
+		}
+	}
+}
+
+func TestConfigSetTakesNoValueThatLooksLikeAFlag(t *testing.T) {
+	s := newStandIns(t, allTools(t))
+	for _, args := range [][]string{{"forma", "extract.max_read", "--", "-h"}, {"forma", "--", "-h", "1"}} {
+		code, _, errw := s.run(append([]string{"config", "set"}, args...)...)
+		if code == ExitOK || !strings.Contains(errw, "nothing was changed") {
+			t.Errorf("%v: exit %d %q", args, code, errw)
+		}
+	}
+	if got := s.called(); got != "" {
+		t.Errorf("set %q", got)
+	}
+}
