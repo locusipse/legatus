@@ -327,9 +327,35 @@ says so and first runs `legatus/assess`, a run of its own: a model reads the
 build files at the commit that would be built and drafts the profile, code
 checks it, and you approve it at a gate, or reject it with a reason for another
 draft, three in all. Only then is the build planned and its own question asked.
-Unless you approve, no build is started. The drafts cost at most 3 USD a
-repository, and at most `--max-cost` in all; this is not counted in the build's
-limit.
+Unless you approve, no build is started.
+
+The drafts cost at most 3 USD a repository and are taken from `--max-cost`,
+which is all that one `lgs build` spends: the build may then spend what is
+left, and its question says so. They never get the last 1.05 USD, which a
+build needs: a limit too small for both is refused before a model is called.
+A draft whose command you left is paid from that command's limit; the next
+`lgs build` that finds the profile approved has its whole limit, and one that
+joins the drafting run takes what the run cost from its own.
+
+### Heavy commands
+
+Commands the profile marks heavy wait for a slot of Centurion's pool `heavy`,
+which every run on the machine shares, as does `centurion pool run`. The pool
+has one slot unless Centurion's `config.toml` sets more under `[pools]`. So
+two projects that build at once run their heavy commands one after the other,
+and a light one is not held up.
+
+- A step that finds a heavy command to run asks for the slot: the checks of a
+  unit, a commit that has to run them again, and the results at the end. A
+  step that runs no command, or light ones only, waits for nothing. A step
+  holds the slot until it ends, so the light commands of a unit that also has
+  a heavy one run while it holds the slot, and others wait for them too.
+- Waiting does not count against the time limit of the step or the run.
+- The run screen says `waiting for a slot of the pool heavy` and who holds it.
+  `lgs centurion pool list` shows everyone in line.
+- A command that itself runs `centurion pool run` runs on the slot of its
+  step and does not wait.
+- A Centurion with no pools is refused before anything starts.
 
 ```json
 {
@@ -352,8 +378,8 @@ limit.
 - A command of the profile stands for every command that begins with its words;
   the one with the most words applies. A command no entry covers is light and
   has five minutes.
-- A command is light unless it is marked `heavy`. Heavy has no effect yet: it
-  is for a Centurion that limits how many heavy steps run at once.
+- A command is light unless it is marked `heavy`. A heavy one waits its turn:
+  see [Heavy commands](#heavy-commands).
 - `timeout_seconds` is from 1 to 3300, or 0 or absent for five minutes. A step
   of a build ends after an hour, the making of its worktrees included, so the
   commands of one step share that.

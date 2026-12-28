@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The commands a profile marks heavy wait for a slot of Centurion's pool
+  `heavy`, so builds that run at once do not run them side by side, and the run
+  screen says what waits and for whom. `lgs build` now needs a Centurion with
+  pools.
+- What drafting a profile costs is taken from `lgs build --max-cost`.
 - `lgs build` runs the evals' commands by a profile of each repository: how long
   each may take, and which are heavy. It is kept in the project's folder, never
   in a repository. One that is missing, or out of date because a build file it

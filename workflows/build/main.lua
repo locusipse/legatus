@@ -27,7 +27,7 @@
 -- Every read, check and write is done by `lgs step`.
 local wf = require("centurion.workflow")
 
-local UNIT = "legatus/build-unit@4"
+local UNIT = "legatus/build-unit@5"
 local REVIEW = "legatus/review@3"
 local DRAFT = "legatus/build-draft@1"
 local LEAST_COST, MOST_COST = 0.05, 50
@@ -74,19 +74,25 @@ end
 -- set, a step that fails is a refusal, so that what is known by then is said.
 -- A step that is run again after a round of fixing has a key of its own.
 local ran_before = {}
-local function step(name, value, deadline_ms, soft)
-  value.project, value.profiles = input.project, input.profiles
+-- A step that finds it has a heavy command to run answers that it needs a slot
+-- of the machine's pool "heavy", and is asked again holding one.
+local function step(name, value, deadline_ms, soft, held)
+  value.project, value.profiles, value.held = input.project, input.profiles, held
   ran_before[name] = (ran_before[name] or 0) + 1
   local key = ran_before[name] > 1 and name .. "-" .. ran_before[name] or name
   local answered, lost = workflow.try_activity(key, "centurion.check@1", json.encode({
     name = name, argv = json.array({ "lgs", "step", "build-" .. name }), stdin = json.encode(value), env = input.env,
     deadline_ms = deadline_ms,
-  }), { attempt_timeout_ms = deadline_ms + 60000, retry = { max_attempts = 5 } })
+  }), { attempt_timeout_ms = deadline_ms + 60000, retry = { max_attempts = 5 }, uses = held and { heavy = 1 } or nil })
   local why = "the step " .. name .. " did not finish"
   if answered ~= nil then
     local ran = json.decode(answered)
     if ran.passed and not ran.stdout.truncated then
-      return json.decode(ran.stdout.text), ran.stdout.text
+      local out = json.decode(ran.stdout.text)
+      if out.needs_slot and not held then
+        return step(name, value, deadline_ms, soft, true)
+      end
+      return out, ran.stdout.text
     end
     why = ran.stderr.text ~= "" and ran.stderr.text or why
   elseif type(lost) == "table" then

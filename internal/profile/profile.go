@@ -160,6 +160,9 @@ func Match(commands []Command, argv []string) Command {
 	return best
 }
 
+// Heavy reports whether a command waits for a slot before it runs.
+func Heavy(commands []Command, argv []string) bool { return Match(commands, argv).Heavy }
+
 // Limit is how long one run of a command may take: what the profile says, else
 // otherwise.
 func Limit(commands []Command, argv []string, otherwise time.Duration) time.Duration {

@@ -312,36 +312,43 @@ func (c *Client) Check(ctx context.Context, needs []Need) error {
 // Start does the work of req and follows it. What can be known early is
 // checked first, and nothing is changed when a check fails.
 func (c *Client) Start(ctx context.Context, req Request) error {
+	_, err := c.StartRun(ctx, req)
+	return err
+}
+
+// StartRun is Start, and says which run did the work, also one that ended
+// badly: "" when there was none.
+func (c *Client) StartRun(ctx context.Context, req Request) (string, error) {
 	if err := c.Check(ctx, req.Needs); err != nil {
-		return err
+		return "", err
 	}
 	for _, h := range req.Hosts {
 		if err := host(h); err != nil {
-			return err
+			return "", err
 		}
 	}
 	centurion, err := c.find("centurion")
 	if err != nil {
-		return err
+		return "", err
 	}
 	d, err := c.daemon()
 	if err != nil {
-		return err
+		return "", err
 	}
 	names, err := c.listed(ctx, centurion, req.Workflow)
 	if err != nil {
-		return err
+		return "", err
 	}
 	dc, err := d.connect(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer dc.Close()
 	id, err := c.begin(ctx, d, dc, centurion, names, req)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return c.follow(ctx, d, id, c.Views[req.Workflow])
+	return id, c.follow(ctx, d, id, c.Views[req.Workflow])
 }
 
 // running reports whether there is a run id that has not ended.
@@ -384,6 +391,31 @@ func (c *Client) active(ctx context.Context, req Request) (*daemon, bool, record
 		return nil, false, record{}, err
 	}
 	return d, true, r, nil
+}
+
+// Result is what the run id finished with, or nil while it has not ended and
+// when it ended with no result.
+func (c *Client) Result(ctx context.Context, id string) (json.RawMessage, error) {
+	d, err := c.daemon()
+	if err != nil {
+		return nil, err
+	}
+	dc, err := d.connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer dc.Close()
+	now, err := get(ctx, dc, id)
+	if err != nil || !now.Ended || len(now.Result) == 0 {
+		return nil, err
+	}
+	var of struct {
+		Result json.RawMessage `json:"result"`
+	}
+	if err := json.Unmarshal(now.Result, &of); err != nil {
+		return nil, err
+	}
+	return of.Result, nil
 }
 
 // Join follows the run that is doing the work of req, and reports whether

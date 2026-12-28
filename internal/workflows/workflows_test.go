@@ -6,11 +6,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/locusipse/legatus/internal/profile"
 )
 
 const root = "../../workflows"
@@ -24,9 +28,9 @@ var frozen = map[string]struct {
 }{
 	"assess-draft":    {1, "266c9fea49f0eb1b7e84c929edc328373a350371c04918aabd5c05f8cdbedc5e"},
 	"assess":          {1, "08b6c1d32680d13677212074a5ca8a2ddd0a5b3c6f585815e257c8a48a171132"},
-	"build":           {6, "e3de7a8ef9e154761dbbb4bcc19efe5a725d16c85982c87cf5adbbae9e53cd3c"},
+	"build":           {7, "d94d4d9394ed9973b3ffa2e1b3adac2d2a01ff8a4cf69008d8ac25a1585d4400"},
 	"build-draft":     {1, "8ce240d19717a5f1f50a8a67f3e7f39d8276e3d875c4866961e6ee680aec8d34"},
-	"build-unit":      {4, "7b363ea4b7e38f045baf580fbe0aa40063d70652b7ee6542f9452b28cec296d1"},
+	"build-unit":      {5, "862d3515f41783979a0345dd32e32db57651b9739ecc7b39d9b1ee06aebd19de"},
 	"catch-up":        {3, "c10244d0aec7cbdcfb3e8f4023a3cbd14adb01fbda37d0200a67ae738a3e773d"},
 	"catch-up-draft":  {1, "b399c63f7415af9688dd6497721f3dec2a15ac9265f6b2ef5fbce3b7ec463570"},
 	"onboard":         {3, "2c0ef3053118d3440f88d720cf4b88011bc3d41b3fcdbfdf9a6e289f00b39a09"},
@@ -108,7 +112,7 @@ func TestAStepIsGivenPATH(t *testing.T) {
 // giving every step and every unit run the profiles the build was started with.
 func TestTheWorkflowsPassTheProfilesOn(t *testing.T) {
 	for name, wants := range map[string][]string{
-		"build":      {"value.project, value.profiles = input.project, input.profiles", "env = input.env, profiles = input.profiles,"},
+		"build":      {"value.project, value.profiles, value.held = input.project, input.profiles, held", "env = input.env, profiles = input.profiles,"},
 		"build-unit": {"value.profiles = input.profiles"},
 	} {
 		data, err := os.ReadFile(filepath.Join(root, name, "main.lua"))
@@ -124,6 +128,34 @@ func TestTheWorkflowsPassTheProfilesOn(t *testing.T) {
 			if strings.Count(string(data), want) < least {
 				t.Errorf("%s: %q is there fewer than %d times", name, want, least)
 			}
+		}
+	}
+}
+
+// A step of a build ends after an hour. The bundles and the profile say it in
+// their own words: they agree.
+func TestTheHourOfAStepIsSaidAlike(t *testing.T) {
+	const step = time.Hour
+	if got := time.Duration(profile.MostSeconds) * time.Second; got != step-5*time.Minute {
+		t.Error("a command of a profile may take", got, "of a step's", step)
+	}
+	ms := fmt.Sprint(step.Milliseconds())
+	for _, name := range []string{"build", "build-unit", "review"} {
+		data, err := os.ReadFile(filepath.Join(root, name, "bundle.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), `"max_deadline_ms": `+ms+",") {
+			t.Error(name, "does not grant a step", step)
+		}
+	}
+	for _, name := range []string{"build", "build-unit"} {
+		data, err := os.ReadFile(filepath.Join(root, name, "main.lua"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), "local CHECK_MS = "+ms+"\n") {
+			t.Error(name, "does not give a step that runs commands", step)
 		}
 	}
 }

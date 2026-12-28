@@ -104,13 +104,19 @@ func Settle(evals []Eval, commands, verdicts []Outcome) (results []Result, passe
 // machine's git configuration, and its credential helper, from its commands.
 var withheld = []string{"FORMA_", "LEGATUS_", "LGS_", "CENTURION_", "PLANAR_", "ANTHROPIC_", "CLAUDE_", "OPENAI_", "CODEX_", "GIT_"}
 
+// passed are those of them a command keeps. They say which slots its step holds,
+// so that a command that runs `centurion pool run` itself does not wait for its
+// own step, and whose pool that is.
+var passed = []string{"GIT_CONFIG_NOSYSTEM=", "CENTURION_POOL_LEASE=", "CENTURION_POOL_DATABASE="}
+
 // RunCommands runs the commands of an eval in dir, one after another, and
 // stops at the first that fails. Each runs as this process does, with no
 // sandbox, and is ended with all it started after its limit, or when ctx ends.
 func RunCommands(ctx context.Context, dir string, e Eval, limit func(argv []string) time.Duration) Outcome {
 	var env []string
 	for _, v := range os.Environ() {
-		if strings.HasPrefix(v, "GIT_CONFIG_NOSYSTEM=") || !slices.ContainsFunc(withheld, func(p string) bool { return strings.HasPrefix(v, p) }) {
+		of := func(p string) bool { return strings.HasPrefix(v, p) }
+		if slices.ContainsFunc(passed, of) || !slices.ContainsFunc(withheld, of) {
 			env = append(env, v)
 		}
 	}

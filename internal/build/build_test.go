@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -434,12 +435,16 @@ func TestACommandIsEndedWithAllItStarted(t *testing.T) {
 	t.Setenv("LEGATUS_HOME", "/nowhere")
 	t.Setenv("FORMA_HOME", "/nowhere")
 	t.Setenv("GIT_DIR", "/nowhere")
+	t.Setenv("CENTURION_HOME", "/nowhere")
+	// Which slots the step holds does reach a command.
+	t.Setenv("CENTURION_POOL_LEASE", "/the/lease")
+	t.Setenv("CENTURION_POOL_DATABASE", "/the/database")
 	dir := t.TempDir()
 	got := RunCommands(context.Background(), dir, Eval{Commands: [][]string{{"sh", "-c", "sleep 30 & wait"}}}, lasting(100*time.Millisecond))
 	if got.Status != StatusFail || !strings.Contains(got.Detail, "did not end") {
 		t.Fatalf("%+v", got)
 	}
-	got = RunCommands(context.Background(), dir, Eval{Commands: [][]string{{"sh", "-c", "test -z \"$LEGATUS_HOME$FORMA_HOME$GIT_DIR\" && test \"$GIT_CONFIG_NOSYSTEM\" = 1"}, {"false"}, {"true"}}}, lasting(time.Minute))
+	got = RunCommands(context.Background(), dir, Eval{Commands: [][]string{{"sh", "-c", "test -z \"$LEGATUS_HOME$FORMA_HOME$GIT_DIR$CENTURION_HOME\" && test \"$CENTURION_POOL_LEASE $CENTURION_POOL_DATABASE\" = '/the/lease /the/database' && test \"$GIT_CONFIG_NOSYSTEM\" = 1"}, {"false"}, {"true"}}}, lasting(time.Minute))
 	if got.Status != StatusFail || strings.Count(got.Detail, "succeeded") != 1 || !strings.Contains(got.Detail, "`false` failed") {
 		t.Fatalf("%+v", got)
 	}
@@ -1195,8 +1200,68 @@ func TestABuildRunsItsCommandsByItsProfile(t *testing.T) {
 	if results, data := b.loaded(); results[modelID+":invariant:1"] != StatusFail || !strings.Contains(data, "did not end in 1s") {
 		t.Error("record did not end the command at the profile's limit:", data)
 	}
-	// Nothing sends what a step would take of a pool.
-	if _, has := b.step("unit", "model")["uses"]; has {
-		t.Error("a step answers uses")
+}
+
+// A step runs a command the profile marks heavy only when it holds a slot: one
+// that holds none says so, and has run and written nothing.
+func TestAHeavyCommandRunsOnlyInAStepThatHoldsASlot(t *testing.T) {
+	b := newBench(t)
+	ran := filepath.Join(t.TempDir(), "ran")
+	heavy := command(modelID+":invariant:1", "sh")
+	heavy.Commands = [][]string{{"sh", "-c", "echo x >>" + ran}}
+	b.unit("model").Evals = []fakeforma.Eval{heavy}
+	b.save()
+	data, err := json.Marshal(map[string]profile.Entry{"desk": {Repository: "desk",
+		Commands: []profile.Command{{Argv: []string{"sh"}, Heavy: true}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	with := func(held bool, more map[string]any) map[string]any {
+		out := map[string]any{"profiles": string(data), "held": held}
+		maps.Copy(out, more)
+		return out
+	}
+	times := func() int {
+		said, _ := os.ReadFile(ran)
+		return strings.Count(string(said), "x")
+	}
+	needs := func(step, unit string, in map[string]any) {
+		t.Helper()
+		before := times()
+		if got := b.step(step, unit, with(false, in)); got["needs_slot"] != true || times() != before {
+			t.Fatal(step, "ran with no slot:", got, times())
+		}
+	}
+	b.plan("model")
+	ready := b.step("prepare", "model")
+	if err := os.WriteFile(filepath.Join(ready["worktree"].(string), "model.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	taken := b.step("take", "model")
+	at := map[string]any{"base": taken["base"], "tree": taken["tree"]}
+	needs("check", "model", at)
+	checked := b.step("check", "model", with(true, at))
+	if times() != 1 {
+		t.Fatal(checked)
+	}
+	at["commands"] = []any{map[string]any{"id": modelID + ":invariant:1", "status": "pass"}}
+	at["verdicts"] = []any{}
+	// What would be committed is not what was checked: the command runs again,
+	// so the commit asks for a slot first. A commit of what was checked takes none.
+	at["checked"] = strings.Repeat("0", 40)
+	needs("commit", "model", at)
+	at["checked"] = checked["checked"]
+	if made := b.step("commit", "model", with(false, at)); made["commit"] == nil || times() != 1 {
+		t.Fatal(made, times())
+	}
+	after := strings.TrimSpace(gitIn(t, b.code, "commit-tree", b.branch+"^{tree}", "-p", b.branch, "-m", "after"))
+	gitIn(t, b.code, "update-ref", "refs/heads/"+b.branch, after)
+	needs("record", "", nil)
+	if results, _ := b.loaded(); len(results) != 0 {
+		t.Fatal("recorded with no slot:", results)
+	}
+	b.step("record", "", with(true, nil))
+	if results, _ := b.loaded(); results[modelID+":invariant:1"] != StatusPass || times() != 2 {
+		t.Fatal(results, times())
 	}
 }

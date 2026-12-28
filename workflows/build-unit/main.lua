@@ -224,8 +224,13 @@ local was, findings
 -- Runs one step of lgs for the unit. A step gives the same end when it is run
 -- again, so one whose daemon died is. A step that fails ends its unit, as a
 -- refusal does: the other units of this run go on.
-local function step(name, value, deadline_ms)
+-- A step that finds it has a heavy command to run answers that it needs a slot
+-- of the machine's pool "heavy", and is asked again holding one. It waits for
+-- the slot as long as that takes: the time limit of its attempt starts when it
+-- has it.
+local function step(name, value, deadline_ms, held)
   value = value or {}
+  value.held = held
   value.project, value.unit, value.graph, value.branch = input.project, unit, input.graph, input.branch
   value.profiles = input.profiles
   steps = steps + 1
@@ -234,7 +239,7 @@ local function step(name, value, deadline_ms)
   local answered, lost = workflow.try_activity(key, "centurion.check@1", json.encode({
     name = name, argv = json.array({ "lgs", "step", "build-" .. name }), stdin = json.encode(value), env = input.env,
     deadline_ms = deadline_ms,
-  }), { attempt_timeout_ms = deadline_ms + 60000, retry = { max_attempts = 5 } })
+  }), { attempt_timeout_ms = deadline_ms + 60000, retry = { max_attempts = 5 }, uses = held and { heavy = 1 } or nil })
   if answered == nil then
     local code = type(lost) == "table" and lost.code or lost
     return { refused = "step", why = "the step " .. name .. " did not finish (" .. tostring(code) .. ")" }
@@ -244,7 +249,11 @@ local function step(name, value, deadline_ms)
     local said = ran.stderr.text ~= "" and ran.stderr.text or "no message"
     return { refused = "step", why = "the step " .. name .. " failed: " .. said }
   end
-  return json.decode(ran.stdout.text)
+  local out = json.decode(ran.stdout.text)
+  if out.needs_slot and not held then
+    return step(name, value, deadline_ms, true)
+  end
+  return out
 end
 
 -- How a unit's build ends.

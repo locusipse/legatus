@@ -494,6 +494,9 @@ func (x *step) runEvals(ctx context.Context, repository string, repo Repo, commi
 	if len(evals) == 0 {
 		return results, nil
 	}
+	if err := x.slot(repository, evals); err != nil {
+		return nil, err
+	}
 	unlock, err := x.running(ctx, syscall.LOCK_SH)
 	if err != nil {
 		return nil, err

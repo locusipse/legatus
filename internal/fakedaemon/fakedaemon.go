@@ -94,6 +94,8 @@ type Daemon struct {
 	without   []string
 	retired   []string
 	undefined bool
+	// pools are what pool.list answers.
+	pools []any
 	// loseReplies drops the connection instead of answering this many answers.
 	loseReplies int
 	// OnStart runs after a new run is made, OnAnswer after a gate accepts an
@@ -161,6 +163,9 @@ func (d *Daemon) Script(start func(id string), answer func(run string, a Answer)
 
 // LoseReplies makes the next n accepted answers go unanswered.
 func (d *Daemon) LoseReplies(n int) { d.mu.Lock(); d.loseReplies = n; d.mu.Unlock() }
+
+// Pools sets what pool.list answers: each pool as the daemon names it.
+func (d *Daemon) Pools(pools ...any) { d.mu.Lock(); d.pools = pools; d.mu.Unlock() }
 
 // Without leaves operations out of the welcome.
 func (d *Daemon) Without(ops ...string) { d.mu.Lock(); d.without = ops; d.mu.Unlock() }
@@ -360,7 +365,7 @@ func (d *Daemon) accept(l net.Listener) {
 	}
 }
 
-var ops = []string{"run.start_bundle", "run.follow", "run.cancel", "run.list", "bundle.list", "daemon.hold", "centurion.run.get", "centurion.gate.answer"}
+var ops = []string{"run.start_bundle", "run.follow", "run.cancel", "run.list", "bundle.list", "daemon.hold", "centurion.run.get", "centurion.gate.answer", "pool.list"}
 
 func (d *Daemon) serve(c *client) {
 	defer c.c.Close()
@@ -444,6 +449,8 @@ func (d *Daemon) serve(c *client) {
 			}
 		case "bundle.list":
 			reply(d.bundles())
+		case "pool.list":
+			reply(map[string]any{"pools": append([]any{}, d.pools...)})
 		case "run.list":
 			if a.Status != "live" && a.Status != "completed" {
 				refuse("invalid", "status")

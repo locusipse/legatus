@@ -81,6 +81,8 @@ type stepInput struct {
 	// The profiles the run was started with, by repository, as a JSON text: the
 	// workflows pass it on as it is.
 	Profiles string `json:"profiles"`
+	// The step holds a slot of the pool of heavy work.
+	Held bool `json:"held"`
 	// The commits whose results the last step of the build recorded.
 	RecordedTips map[string]string `json:"recorded_tips"`
 	// Of settle and commit.
@@ -173,6 +175,9 @@ func (x *step) run(name string) (any, error) {
 		return nil, err
 	}
 	answer, err := x.dispatch(name)
+	if errors.Is(err, errNeedsSlot) {
+		return map[string]any{"needs_slot": true}, nil
+	}
 	if errors.Is(err, errChanged) {
 		return stepRefusal{"graph-changed", err.Error()}, nil
 	}

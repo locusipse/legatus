@@ -39,7 +39,8 @@ type Replies struct {
 	Build map[string]map[string]string `json:"build"`
 	// Reads is what the builder of a unit asks to open before it writes.
 	Reads map[string][]string `json:"reads"`
-	// BuildUSD is what each turn of a build costs, when it is set.
+	// BuildUSD is what each turn of a build and each draft of a profile costs,
+	// when it is set.
 	BuildUSD float64 `json:"build_usd"`
 	// BuildMS is how long each turn of a build takes, when it is set.
 	BuildMS int `json:"build_ms"`
@@ -458,7 +459,7 @@ func answer(file string, in io.Reader, out io.Writer) error {
 	default:
 		return fmt.Errorf("unknown task %q", x.Task)
 	}
-	if r.BuildUSD > 0 && slices.Contains([]string{"build", "judge", "review", "patch", "gives", "check", "question"}, x.Task) {
+	if r.BuildUSD > 0 && slices.Contains([]string{"assess", "build", "judge", "review", "patch", "gives", "check", "question"}, x.Task) {
 		cost = r.BuildUSD
 	}
 	return standin.Result(out, said, cost)

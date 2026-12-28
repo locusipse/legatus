@@ -243,9 +243,13 @@ func (a Answer) Current() (done int, all bool) {
 	return done, done == len(a.Selected)
 }
 
+// LeastBuildUSD is the least limit under which a build does anything: the money
+// for its review and one turn.
+const LeastBuildUSD = reviewHoldUSD + LeastUSD
+
 // tooLow says why a limit of maxUSD does nothing of what a turn would, or "".
 func tooLow(maxUSD float64, does string) string {
-	least := reviewHoldUSD + LeastUSD
+	least := LeastBuildUSD
 	if maxUSD >= least-1e-9 {
 		return ""
 	}

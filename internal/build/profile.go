@@ -8,6 +8,7 @@ package build
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -51,6 +52,32 @@ func (x *step) profiles() (map[string]profile.Entry, error) {
 		return nil, fmt.Errorf("the profiles of the run cannot be read: %w", err)
 	}
 	return out, nil
+}
+
+// errNeedsSlot ends a step that holds no slot of the pool of heavy work before
+// it runs a command the profile marks heavy: the workflow asks for the step
+// again, holding one. So only the steps that run such a command wait, and the
+// steps that decide it are those that know what they are about to run.
+var errNeedsSlot = errors.New("the step needs a slot for a heavy command")
+
+// slot refuses to run evals of a repository with a heavy command among them in
+// a step that holds no slot.
+func (x *step) slot(repository string, evals []Eval) error {
+	if x.in.Held {
+		return nil
+	}
+	all, err := x.profiles()
+	if err != nil {
+		return err
+	}
+	for _, e := range evals {
+		for _, argv := range e.Commands {
+			if profile.Heavy(all[repository].Commands, argv) {
+				return errNeedsSlot
+			}
+		}
+	}
+	return nil
 }
 
 // limits is how long each command of a repository may take.
