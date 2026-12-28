@@ -16,7 +16,22 @@ tools. No real build has run.
 | planar-explorer | its tag | `planar-explorer-X.Y.Z-<platform>.tar.gz`: `bin/`, `app/`, `node/`, `control.cjs` |
 | forma | its tag | `forma-X.Y.Z-<platform>.tar.gz`: `bin/forma` with Forma Explorer embedded |
 | planar | its tag | `planar-X.Y.Z-<platform>.tar.gz`: `bin/planar` |
-| legatus | `v<release>` | `release.txt`, `install.sh`, `lgs-<platform>`, `legatus-<release>-<platform>.tar.gz` (`share/legatus/workflows/`), `SHA256SUMS` |
+| legatus | `v<release>` | `release.txt`, `install.sh`, `lgs-<platform>`, `legatus-<release>-<platform>.tar.gz` (`share/legatus/workflows/` and `share/legatus/THIRD-PARTY-NOTICES.txt`), `SHA256SUMS` |
+
+## Licence notices
+
+`release/notices.sh` writes `THIRD-PARTY-NOTICES.txt`, the licences of the
+third-party code in `lgs`, when `make dist-workflows` packs the `legatus`
+archive, and the installer puts it in `share/legatus/`. It takes the Go
+licences from the toolchain that builds, each module's licence from `vendor/`,
+and the Unicode and SQLite texts, which no vendored file holds, from
+[release/notices/](../release/notices). A module without a licence stops it,
+and so does the test that runs it. After a change to the vendored modules,
+check whether a new one holds code or data of someone else that its licence
+file does not cover, and add the text to `release/notices/`.
+
+The notices cover `lgs` only. Each component's archive carries its own, which
+is made in that component's repository.
 
 ## release.txt
 

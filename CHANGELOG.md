@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- An install holds the licences of the third-party code in `lgs`, in
+  `share/legatus/THIRD-PARTY-NOTICES.txt`.
 - `lgs build` asks you in Forma what its review finds that the design has to
   say. A blocking finding about more than one unit gets a second look, which
   says whether the code of one breaks its spec. A gap becomes an open question
