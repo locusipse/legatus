@@ -100,7 +100,7 @@ func (a *app) tree() etcli.Cmd {
 					"that holds repositories, it reads what their build files state, has a model propose\n" +
 					"which form projects, shows the plan and what extracting would cost, and makes what\n" +
 					"you approve. The repositories are not written.",
-				Flags: []etcli.Flag{{Long: "--max-cost", ValueName: "USD", Desc: "The most it may spend in all, extractions included (default 20)"}},
+				Flags: []etcli.Flag{{Long: "--max-cost", ValueName: "USD", Desc: "The most it may spend in all, extractions included (default the here.max_cost setting, else 20)"}},
 				Run:   etcli.Handle(a.here),
 			},
 			{
@@ -136,7 +136,7 @@ func (a *app) tree() etcli.Cmd {
 					"One argument alone is a project when forma knows a project by it, and else a node of\n" +
 					"the current directory's project. Run it again to come back to a build under way.",
 				Flags: []etcli.Flag{
-					{Long: "--max-cost", ValueName: "USD", Desc: "The most the model calls may cost, from 0.05 to 50 (default 10)"},
+					{Long: "--max-cost", ValueName: "USD", Desc: "The most the model calls may cost, from 0.05 to 50 (default the build.max_cost setting, else 10)"},
 					{Long: "--stop", Kind: etcli.Bool, Default: false, Desc: "Stop the project's build; what it committed stays on its branch"},
 				},
 				Positionals: []etcli.Positional{
@@ -145,6 +145,7 @@ func (a *app) tree() etcli.Cmd {
 				},
 				Run: etcli.Handle(a.build),
 			},
+			a.configCommand(),
 			{
 				Name: "follow", Desc: "Show work that was started, by its run ID",
 				Flags:       []etcli.Flag{{Long: "--stop", Kind: etcli.Bool, Default: false, Desc: "Stop the work instead of showing it"}},

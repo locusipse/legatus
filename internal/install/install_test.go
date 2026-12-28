@@ -980,19 +980,32 @@ func TestPlanarFindsTheInstallsForma(t *testing.T) {
 
 // Forma starts Centurion itself, so its launcher says which and where.
 func TestFormaGetsTheInstallsCenturion(t *testing.T) {
-	f := newFixture(t)
-	c := fake.Standard("1")
-	c["forma"]["bin/forma"] = "#!/bin/sh\necho \"$CENTURION_HOME $CENTURION\"\n"
-	f.install(t, "1", c)
-	for want, env := range map[string][]string{
-		f.path("centurion") + " " + f.path("bin/centurion"): nil,
-		"/mine /other": {"CENTURION_HOME=/mine", "CENTURION=/other"},
+	// A Forma with config knows the variable of an installed default; an
+	// earlier one knows CENTURION only, and exits 2 for config.
+	says := "echo \"$CENTURION_HOME|$FORMA_INSTALLED_CENTURION|$CENTURION\"\n"
+	for release, script := range map[string]string{
+		"new":     "#!/bin/sh\n" + says,
+		"earlier": "#!/bin/sh\n[ \"${1:-}\" != config ] || exit 2\n" + says,
 	} {
-		cmd := exec.Command(f.path("bin/forma"))
-		cmd.Env = append(os.Environ(), append([]string{"CENTURION_HOME=", "CENTURION=", "CTRN_CONTROL=/unused"}, env...)...)
-		out, err := cmd.CombinedOutput()
-		if err != nil || string(out) != want+"\n" {
-			t.Errorf("%q %v, want %s", out, err, want)
+		f := newFixture(t)
+		c := fake.Standard("1")
+		c["forma"]["bin/forma"] = script
+		f.install(t, "1", c)
+		home, installed := f.path("centurion"), f.path("bin/centurion")
+		override := ""
+		if release == "earlier" {
+			override = installed
+		}
+		for want, env := range map[string][]string{
+			home + "|" + installed + "|" + override: nil,
+			"/mine|" + installed + "|/other":        {"CENTURION_HOME=/mine", "CENTURION=/other"},
+		} {
+			cmd := exec.Command(f.path("bin/forma"))
+			cmd.Env = append(os.Environ(), append([]string{"CENTURION_HOME=", "CENTURION=", "FORMA_INSTALLED_CENTURION=", "CTRN_CONTROL=/unused"}, env...)...)
+			out, err := cmd.CombinedOutput()
+			if err != nil || string(out) != want+"\n" {
+				t.Errorf("%s Forma: %q %v, want %s", release, out, err, want)
+			}
 		}
 	}
 }

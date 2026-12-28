@@ -184,7 +184,7 @@ func TestBootstrapInstallAndHomes(t *testing.T) {
 
 	// planar finds the install's page, and the page its planar and forma.
 	bin := m.legatus + "/bin/"
-	expect(t, m.lgs("planar", "explorer", "--port", "0"), 0, "PLANAR_EXPLORER="+bin+"planar-explorer\n", "arg=[explorer]\narg=[--port]\narg=[0]\n")
+	expect(t, m.lgs("planar", "explorer", "--port", "0"), 0, "PLANAR_INSTALLED_EXPLORER="+bin+"planar-explorer\n", "arg=[explorer]\narg=[--port]\narg=[0]\n")
 	expect(t, m.run(bin+"planar-explorer", "--no-open"), 0, "PLANAR_HOME="+m.legatus+"/planar\n",
 		"PLANAR_EXPLORER_PLANAR="+bin+"planar\n", "PLANAR_EXPLORER_FORMA="+bin+"forma\n", "arg=[--no-open]\n")
 
