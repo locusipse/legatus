@@ -370,12 +370,14 @@ limit.
   whose tip lacks the fewest of this branch's commits, and of those alike, the
   one with the fewest of its own. Git does not record which branch one left, so
   a branch made from this one can be taken for it.
-- An entry is a branch's own only while the commit it was made at is in that
-  branch's history, so a name that is used again, a rebased branch and a
-  detached HEAD elsewhere do not take it. When a build goes on from a build
-  branch, an entry whose commit your checkout already holds is that of an
-  earlier branch of the same number. `lgs build` says when it uses a profile
-  made for an earlier detached HEAD.
+- A branch's entry is the one of its name, also after an amend or a rebase:
+  the files' hashes alone say whether it is out of date. So a name you use again
+  takes the earlier branch's entry.
+- A build branch's number is used again, and a detached HEAD has no name. Their
+  entry is their own only while the commit it was made at is in their history.
+  When a build goes on from a build branch, an entry whose commit your checkout
+  already holds is that of an earlier branch of the same number. `lgs build`
+  says when it uses a profile made for an earlier detached HEAD.
 - It has to be current when the build starts: `lgs build` reads the
   repositories again after you approve a profile, and the plan checks once
   more. One that went out of date meanwhile stops the build, and the next

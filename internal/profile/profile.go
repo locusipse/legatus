@@ -200,12 +200,14 @@ type Found struct {
 // of the branch, and with none that of the branch it left, while the files it
 // was drawn from have the same hashes. The entry's Branch says whose it is.
 //
-// An entry is the branch's own only while the commit it was made at is in the
-// history of commit: a name is used again, and a detached HEAD has none. merged
-// is "", or what is checked out when the build goes on from another branch,
-// and then an entry that is in its history is not the branch's own: it was made
-// for an earlier branch of that name, which is merged. One under the branch's
-// name that is not its own is not used at all.
+// The entry of a branch's name is its own, and the hashes alone decide whether
+// it is current: an amend or a rebase changes nothing. Where a name says
+// nothing, of a build's branch, whose number is used again, and of a detached
+// HEAD, it is its own only while the commit it was made at is in the history of
+// commit. merged is "", or what is checked out when the build goes on from a
+// build's branch, and then an entry that is in its history is not the branch's
+// own: it was made for an earlier branch of that number, which is merged. One
+// under the branch's name that is not its own is not used at all.
 //
 // Git does not record which branch one left. It is taken to be, among those
 // whose profile still matches, the one whose tip lacks the fewest commits of
@@ -219,7 +221,7 @@ func (d Document) Find(ctx context.Context, repo, repository, branch, commit, me
 		case e.Repository != repository:
 		case e.Branch != branch:
 			others = append(others, e)
-		case within(ctx, repo, e.Commit, commit) && (merged == "" || !within(ctx, repo, e.Commit, merged)):
+		case named(branch), within(ctx, repo, e.Commit, commit) && (merged == "" || !within(ctx, repo, e.Commit, merged)):
 			own = append(own, e)
 		default:
 			stale = true
@@ -251,18 +253,29 @@ func (d Document) Find(ctx context.Context, repo, repository, branch, commit, me
 	return out, nil
 }
 
+// BuildBranch begins the name of a build's branch, which a number ends.
+const BuildBranch = "forma/build-"
+
+// named reports whether a branch's name says which branch it is: not that of a
+// detached HEAD, and not that of a build's branch.
+func named(branch string) bool {
+	number, build := strings.CutPrefix(branch, BuildBranch)
+	return branch != "" && !(build && number != "" && strings.Trim(number, "0123456789") == "")
+}
+
 // within reports whether git can tell that of is in the history of commit.
 func within(ctx context.Context, repo, of, commit string) bool {
 	_, err := tool.GitRead(ctx, repo, nil, "merge-base", "--is-ancestor", "--end-of-options", of, commit)
 	return err == nil
 }
 
-// tip is where the branch of an entry stands now. With no such branch, or one
-// of that name that does not hold the entry's commit, it is that commit.
+// tip is where the branch of an entry stands now. With no such branch, or a
+// build's branch of that name that does not hold the entry's commit, it is that
+// commit.
 func tip(ctx context.Context, repo string, e Entry) string {
 	if e.Branch != "" {
 		out, err := tool.GitRead(ctx, repo, nil, "rev-parse", "--verify", "--quiet", "--end-of-options", "refs/heads/"+e.Branch+"^{commit}")
-		if at := strings.TrimSpace(string(out)); err == nil && within(ctx, repo, e.Commit, at) {
+		if at := strings.TrimSpace(string(out)); err == nil && (named(e.Branch) || within(ctx, repo, e.Commit, at)) {
 			return at
 		}
 	}

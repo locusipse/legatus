@@ -610,6 +610,48 @@ func TestAProfileThatWentOutOfDateWhileItWaitedStartsNoBuild(t *testing.T) {
 	}
 }
 
+// An amend while a profile waited, with no file changed: the approved profile
+// is the branch's, and the build starts.
+func TestAnAmendWhileAProfileWaitedStartsTheBuild(t *testing.T) {
+	b := newBuilds(t)
+	if err := os.Remove(profile.Path(b.d.Folder)); err != nil {
+		t.Fatal(err)
+	}
+	commit := func(content string) {
+		if err := os.WriteFile(filepath.Join(b.code, "Makefile"), []byte(content), 0o600); err != nil {
+			t.Error(err)
+		}
+		for _, args := range [][]string{{"add", "Makefile"}, {"commit", "-q", "-m", "Makefile"}} {
+			cmd := exec.Command("git", append([]string{"-C", b.code, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Error(string(out))
+			}
+		}
+	}
+	commit("a:\n")
+	b.linked.d.Script(func(id string) {
+		var in struct {
+			Project      string            `json:"project"`
+			Env          map[string]string `json:"env"`
+			Repositories []unprofiled      `json:"repositories"`
+		}
+		if json.Unmarshal([]byte(b.linked.d.Input(id)), &in) == nil && len(in.Repositories) > 0 {
+			r := in.Repositories[0]
+			step := b.steps("assess", b.command().Env, in.Env)
+			if out, err := exec.Command("git", "-C", b.code, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+				"commit", "-q", "--amend", "-m", "another message").CombinedOutput(); err != nil {
+				t.Error(string(out))
+			}
+			step("assess-write", map[string]any{"project": in.Project, "repository": r.Name, "branch": r.Branch, "commit": r.Commit})
+		}
+		b.linked.d.End(id, "completed", `{"summary":"Done."}`)
+	}, nil)
+	code, out := b.run(b.code, "build", "app")
+	if code != ExitOK || strings.Contains(out, "no build was started") || len(b.linked.d.Runs()) != 2 {
+		t.Fatal(code, out, b.linked.d.Runs())
+	}
+}
+
 // A build that goes on from a build branch whose number was used before is not
 // given the profile of the earlier one, and is told whose it has.
 func TestAReusedBuildBranchGetsNoDeadProfile(t *testing.T) {

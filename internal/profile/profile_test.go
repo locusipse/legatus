@@ -382,3 +382,43 @@ func TestABranchWithATagOfItsNameKeepsItsName(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// An amend or a rebase that changes no build file leaves a profile good.
+func TestAnAmendOrARebaseKeepsTheProfile(t *testing.T) {
+	r, ctx := newRepository(t), context.Background()
+	r.commit("Makefile", "a")
+	made := r.commit("one.go", "1")
+	files := map[string]string{"Makefile": r.git("rev-parse", made+":Makefile")}
+	of := func(branch, commit string) Entry {
+		return Entry{Repository: "desk", Branch: branch, Commit: commit, Files: files}
+	}
+	find := func(d Document, branch string) Found {
+		t.Helper()
+		f, err := d.Find(ctx, r.dir, "desk", branch, r.git("rev-parse", "HEAD"), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	r.git("commit", "-q", "--amend", "-m", "another message")
+	if f := find(Document{Profiles: []Entry{of("main", made)}}, "main"); f.State != Current || f.Entry.Commit != made {
+		t.Error("amended:", f)
+	}
+	// Another branch's distance is to where main stands now, not to the commit
+	// that was amended away.
+	r.git("checkout", "-q", "-b", "sibling")
+	sibling := r.commit("sibling.go", "s")
+	r.git("checkout", "-q", "-b", "topic", "main")
+	r.commit("topic.go", "t")
+	if f := find(Document{Profiles: []Entry{of("sibling", sibling), of("main", made)}}, "topic"); f.Entry.Branch != "main" {
+		t.Error("measured after an amend:", f)
+	}
+	own := r.git("rev-parse", "HEAD")
+	r.git("checkout", "-q", "main")
+	on := r.commit("two.go", "2")
+	r.git("checkout", "-q", "topic")
+	r.git("rebase", "-q", "main")
+	if f := find(Document{Profiles: []Entry{of("main", on), of("topic", own)}}, "topic"); f.State != Current || f.Entry.Branch != "topic" {
+		t.Error("rebased:", f)
+	}
+}

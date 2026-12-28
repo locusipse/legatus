@@ -13,11 +13,12 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/locusipse/legatus/internal/profile"
 	"github.com/locusipse/legatus/internal/tool"
 )
 
 // BranchPrefix starts the name of every branch a build writes.
-const BranchPrefix = "forma/build-"
+const BranchPrefix = profile.BuildBranch
 
 // A Repo is a code repository on this machine, by the folder of its main
 // working tree. What git does here runs no hook and signs nothing.
