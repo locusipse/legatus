@@ -13,6 +13,13 @@
   was drawn from changed, is drafted by a model before the build, and you
   approve it. A build says when a build file is there that the profile was not
   drawn from, and when it uses the profile of another branch.
+- `lgs config list`, `set`, `unset` and `check` show, set, unset and check the settings of
+  `lgs` and of every tool, through the tool's own `config` command. `config set`
+  and `unset` change a setting that widens what a run may do only when a person
+  at a terminal agrees. The launchers name the install's Centurion and Planar
+  Explorer as installed defaults, so your `forma centurion` and `planar
+  explorer` settings hold in an install. The most
+  `lgs build` and `lgs .` spend without `--max-cost` can be set.
 - `lgs build` asks you in Forma what its review finds that the design has to
   say. A blocking finding about more than one unit gets a second look, which
   says whether the code of one breaks its spec. A gap becomes an open question

@@ -10,8 +10,10 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"github.com/locusipse/legatus/internal/config"
 	"github.com/locusipse/legatus/internal/onboard"
 	"github.com/locusipse/legatus/internal/route"
 	"github.com/locusipse/legatus/internal/run"
@@ -50,12 +52,23 @@ func (a *app) onboardStep(ctx context.Context, name string) error {
 	}
 	// forma keeps planar's registry, and may not find planar on the PATH of a
 	// run.
-	if _, set := os.LookupEnv("FORMA_PLANAR"); !set && t.Planar != "" {
+	if _, set := os.LookupEnv("FORMA_PLANAR"); !set && t.Planar != "" && !saysPlanar(ctx, t.Forma) {
 		if err := os.Setenv("FORMA_PLANAR", t.Planar); err != nil {
 			return err
 		}
 	}
 	return t.Step(ctx, name, os.Stdin, a.stdout)
+}
+
+// saysPlanar reports whether forma's settings file says which planar it uses,
+// or none: the variable would override it. A forma without config has no such
+// setting. A forma that cannot read its file uses no planar, and is left to it.
+func saysPlanar(ctx context.Context, forma string) bool {
+	var listing config.Listing
+	if err := ask(ctx, forma, "list", &listing); err != nil {
+		return !errors.Is(err, errNoConfig)
+	}
+	return slices.ContainsFunc(listing.Settings, func(e config.Entry) bool { return e.Name == "planar" && e.Source == "file" })
 }
 
 func (a *app) here(ctx context.Context, args *onboardArgs) error {
@@ -160,7 +173,7 @@ func (a *app) here(ctx context.Context, args *onboardArgs) error {
 // totalCost is the limit on all that `lgs .` spends.
 func totalCost(flag *string) (float64, error) {
 	if flag == nil {
-		return onboard.DefaultMaxUSD, nil
+		return configured(config.HereMaxCost, onboard.DefaultMaxUSD)
 	}
 	return usd(*flag, onboard.MostMaxUSD)
 }

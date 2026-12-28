@@ -338,6 +338,19 @@ func TestABuildIsStartedOnceAndJoined(t *testing.T) {
 	}
 }
 
+// Without --max-cost, a build is started with build.max_cost of the settings.
+func TestABuildIsStartedWithTheSetLimit(t *testing.T) {
+	b := newBuilds(t)
+	b.linked.d.Script(func(id string) { b.linked.d.End(id, "completed", `{"summary":"Nothing was changed."}`) }, nil)
+	b.write("l/config.toml", "[build]\nmax_cost = 3\n", 0o600)
+	if code, out := b.run(b.code, "build", "app"); code != ExitOK {
+		t.Fatal(code, out)
+	}
+	if in := b.built("run-1"); in.MaxUSD != 3 {
+		t.Errorf("%+v", in)
+	}
+}
+
 func TestOneArgumentNamesANodeOrAProject(t *testing.T) {
 	for arg, node := range map[string]string{"model": "model", "app": ""} {
 		b := newBuilds(t)

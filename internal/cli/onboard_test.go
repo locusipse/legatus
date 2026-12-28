@@ -245,3 +245,51 @@ func TestTheRunScreenSaysHowManyProjectsAreMade(t *testing.T) {
 		t.Fatal(a, b)
 	}
 }
+
+// Without --max-cost, `lgs .` is started with here.max_cost of the settings.
+func TestHereIsStartedWithTheSetLimit(t *testing.T) {
+	l := newFolder(t)
+	l.write("l/config.toml", "[here]\nmax_cost = 4\n", 0o600)
+	l.d.Script(func(id string) { l.d.End(id, "completed", `{"summary":"Nothing."}`) }, nil)
+	if out, err := l.in("w", ".").CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	var in struct {
+		MaxCost float64 `json:"max_cost_usd"`
+	}
+	if err := json.Unmarshal([]byte(l.d.Input("run-1")), &in); err != nil {
+		t.Fatal(err)
+	}
+	if in.MaxCost != 4 {
+		t.Errorf("%+v", in)
+	}
+}
+
+// A step gives forma lgs's planar only where forma's own settings name none:
+// planar = "off" there stays off.
+func TestAStepLeavesFormasPlanarSetting(t *testing.T) {
+	for source, want := range map[string]bool{"default": true, "file": false, "too old": true} {
+		t.Run(source, func(t *testing.T) {
+			l := newFolder(t)
+			list := `echo '{"format":"config.v1","file":"f","settings":[{"name":"planar","value":"off","source":"` + source + `"}]}'`
+			if source == "too old" {
+				list = "exit 2"
+			}
+			l.write("bin/forma", `#!/bin/sh
+case "$1 $2" in
+"config list") `+list+` ;;
+"project list") echo "${FORMA_PLANAR-unset}" >>'`+l.root+`/asked'; cat '`+l.root+`/projects.json' ;;
+*) exit 2 ;;
+esac
+`, 0o755)
+			l.write("bin/planar", "#!/bin/sh\n", 0o755)
+			step := l.command("step", "onboard-read")
+			step.Stdin = strings.NewReader(`{"folder":"` + l.root + `/w"}`)
+			out, _ := step.CombinedOutput()
+			seen, _, _ := strings.Cut(l.asked(), "\n")
+			if got := seen == l.root+"/bin/planar"; seen == "" || got != want || !want && seen != "unset" {
+				t.Errorf("forma saw %q: %s", seen, out)
+			}
+		})
+	}
+}

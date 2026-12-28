@@ -182,7 +182,7 @@ only of a node whose link is touched.
 ```sh
 cd ~/src            # a folder that holds repositories and is in none
 lgs .              # read them, propose projects, make what you approve
-lgs . --max-cost 8 # spend at most 8 USD, extractions included (default 20)
+lgs . --max-cost 8 # spend at most 8 USD, extractions included (default here.max_cost, else 20)
 ```
 
 Inside a repository `lgs .` is `forma .`; a repository that holds others opens
@@ -276,7 +276,7 @@ lgs build                      # all of the project of the current directory
 lgs build search               # a node and what it requires, by name or ID
 lgs build search shop          # in a project named, from anywhere
 lgs build shop                 # all of the project shop
-lgs build --max-cost 8         # the most the model calls may cost, 0.05 to 50; 10 unless given
+lgs build --max-cost 8         # the most the model calls may cost, 0.05 to 50; unless given, build.max_cost or 10
 lgs build --stop               # stop the project's build
 ```
 
