@@ -1,6 +1,7 @@
 package links
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -57,5 +58,19 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 		if c.a.Open() != c.open || c.a.TurnedDown() != c.down || c.a.Unfollowed() != c.unfollowed || c.a.Undecided() != c.undecided || c.a.Waits() != (c.open || c.undecided) {
 			t.Errorf("%s: open %v, turned down %v, unfollowed %v, undecided %v", name, c.a.Open(), c.a.TurnedDown(), c.a.Unfollowed(), c.a.Undecided())
 		}
+	}
+}
+
+// A change is about more units than those it writes: Forma knows only these, and
+// the text of what is asked holds all that the finding names.
+func TestTheUnitsOfWhatIsAsked(t *testing.T) {
+	units := []string{"shelf.clock", "shelf.model"}
+	lines := append([]string{"Units: shelf.other", ""}, Found("desk", "Specs differ", units)...)
+	text := strings.Join(append(lines, "Found at: desk 1", "Units: shelf.other"), "\n")
+	if got := unitsIn(text); !slices.Equal(got, units) {
+		t.Error(got)
+	}
+	if got := unitsIn("Units: shelf.other\nFinding: x\nUnits: shelf.other"); got != nil {
+		t.Error("read from other text:", got)
 	}
 }

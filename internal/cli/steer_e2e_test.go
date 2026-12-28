@@ -439,6 +439,13 @@ func TestAProposedChangeThatIsRejected(t *testing.T) {
 	if len(w.records(folder)) != 1 {
 		t.Error(w.records(folder))
 	}
+
+	// A unit of the finding that the change did not write has another spec now.
+	w.edited(folder, partID(0), map[string]any{"intent": "It is another model."})
+	w.build(t, repo, "Waiting for you: 1 decision in Forma")
+	if again := w.open(folder, "proposal"); again.Name == p.Name {
+		t.Error("the same change again:", again.Name)
+	}
 }
 
 // answered is a project whose one question is answered so that the design
@@ -529,7 +536,9 @@ func TestAFollowedAnswerThatIsCutShort(t *testing.T) {
 					"before the accept": accepts + "if " + hold + "; fi\n",
 					"after the accept": accepts + "'" + os.Getenv("LGS_E2E_FORMA") + "' \"$@\"; code=$?; if " + hold +
 						"; exit $code; fi\n",
-					"before the specs": "if [ \"$1 $2\" = 'spec " + folder + "' ]; then if " + hold + "; fi\n",
+					// The specs are written in a copy, the first after the accept.
+					"before the specs": accepts + "'" + os.Getenv("LGS_E2E_FORMA") + "' \"$@\"; code=$?; touch '" + w.root + "/accepted'; exit $code; fi\n" +
+						"if [ \"$1\" = spec ] && [ -f '" + w.root + "/accepted' ]; then if " + hold + "; fi\n",
 				}[at])
 				term := w.begin(repo)
 				says(t, term, "Decided: "+sayIt)

@@ -66,8 +66,8 @@ type Asked struct {
 	Recommend string   `json:"recommend"`
 	Answer    string   `json:"answer"`
 	Notes     string   `json:"notes"`
-	About     []string `json:"about"` // the names of the nodes
-	Nodes     []string `json:"nodes"` // and their IDs
+	About     []string `json:"about"` // the names of the units of its finding
+	Nodes     []string `json:"nodes"` // the IDs of what Forma says it is about: for a change, only what it writes
 	// Followed is of an answered question: a decision cites it, so the change
 	// that follows from the answer is made.
 	Followed bool `json:"followed"`
@@ -165,6 +165,9 @@ func (t Tools) Asked(ctx context.Context, p Project) ([]Asked, error) {
 		for _, x := range r.Records[0].About {
 			a.About, a.Nodes = append(a.About, x.Name), append(a.Nodes, x.ID)
 		}
+		if units := unitsIn(a.Text); len(units) > 0 {
+			a.About = units
+		}
 		out = append(out, a)
 	}
 	slices.SortFunc(out, func(a, b Asked) int { return strings.Compare(a.after(), b.after()) })
@@ -178,6 +181,29 @@ func (t Tools) Asked(ctx context.Context, p Project) ([]Asked, error) {
 		}
 	}
 	return out, nil
+}
+
+// Found words the finding that is asked about, as the text of what is asked
+// holds it. unitsIn reads the units back.
+func Found(project, title string, units []string) []string {
+	return []string{foundIn + project + " found this:", "", foundTitle + title, foundUnits + strings.Join(units, ", ")}
+}
+
+const (
+	foundIn    = "A review of what lgs build built of "
+	foundTitle = "Finding: "
+	foundUnits = "Units: "
+)
+
+func unitsIn(text string) []string {
+	lines := strings.Split(text, "\n")
+	for i := 3; i < len(lines); i++ {
+		if units, ok := strings.CutPrefix(lines[i], foundUnits); ok && units != "" &&
+			strings.HasPrefix(lines[i-1], foundTitle) && strings.HasPrefix(lines[i-3], foundIn) {
+			return strings.Split(units, ", ")
+		}
+	}
+	return nil
 }
 
 // Decided is Asked with Changed, which takes a copy of the project and more

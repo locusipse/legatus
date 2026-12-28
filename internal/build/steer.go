@@ -499,8 +499,8 @@ func (f Finding) asking(name, project string, ids []string) links.Asking {
 	if !slices.Contains(options, d.Recommend) {
 		d.Recommend = options[0]
 	}
-	lines := []string{d.Question, "", "A review of what lgs build built of " + project + " found this:", "",
-		"Finding: " + f.Title, "Units: " + strings.Join(f.about(), ", "), "Found at: " + f.At}
+	lines := append([]string{d.Question, ""}, links.Found(project, f.Title, f.about())...)
+	lines = append(lines, "Found at: "+f.At)
 	if f.Detail != "" {
 		lines = append(lines, "Detail: "+f.Detail)
 	}
