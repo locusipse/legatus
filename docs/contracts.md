@@ -162,7 +162,7 @@ changes.
 | `planar project list --json` (optional): `projects` with `id`, `name`, `folder` and `requires` | `lgs repair --all`: a project Forma's list misses; `lgs .`: saying which new project the registry lacks | Tried against a build |
 | `planar --version` | check | |
 | `make dist` writes `dist/planar-aarch64-macos`, `-aarch64-linux-musl`, `-x86_64-linux-musl` and `dist/SHA256SUMS` | release | Needs a tag that has this target |
-| `planar explorer` runs the program `PLANAR_EXPLORER` names, and gives it `PLANAR_EXPLORER_PLANAR` | `lgs planar explorer` | Tried against a build |
+| `planar explorer` runs the program `PLANAR_EXPLORER`, its `explorer` setting or `PLANAR_INSTALLED_EXPLORER` names, in that order, and gives it `PLANAR_EXPLORER_PLANAR` | `lgs planar explorer` | Tried against a build |
 
 Planar runs no service of its own.
 
