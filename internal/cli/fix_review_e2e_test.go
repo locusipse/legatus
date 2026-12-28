@@ -31,12 +31,12 @@ func (w *world) replies(r fakehost.Replies) {
 // says, and the next reviewer and the next lgs build are told of it.
 func TestABlockingFindingAboutTheDesignStays(t *testing.T) {
 	w := newInstall(t, fakehost.Replies{Patch: patched("shelf.model"),
-		Reviews: reviews(found(breaks("shelf.model", ""), aboutDesign("shelf.model")), found())})
-	_, repo := w.shelf(part{name: "model"})
+		Reviews: reviews(found(breaks("shelf.model", ""), aboutDesign("shelf.clock")), found())})
+	_, repo := w.shelf(part{name: "model"}, part{name: "clock"})
 	w.wrapHost()
 	term := w.begin(repo)
 	approve(term)
-	finished(t, term, "Built: shelf.model")
+	finished(t, term, "Built: shelf.clock")
 	says(t, term, "Patched shelf.model", "not ready to merge: 1 blocking finding", "The design is silent")
 	given := w.given("review")
 	told := 0

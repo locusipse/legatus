@@ -26,12 +26,12 @@ func (w *world) atHost(lines string) {
 // for the next run, and its reviewer is told of it.
 func TestWhatStaysOpenIsOpenInTheNextRun(t *testing.T) {
 	w := newInstall(t, fakehost.Replies{Patch: patched("shelf.model"), Reviews: [][]fakehost.Review{
-		{{Findings: found(breaks("shelf.model", ""), aboutDesign("shelf.model"))}}, {{Fails: fakehost.FailsShape}}, {{}}}})
-	_, repo := w.shelf(part{name: "model"})
+		{{Findings: found(breaks("shelf.model", ""), aboutDesign("shelf.clock"))}}, {{Fails: fakehost.FailsShape}}, {{}}}})
+	_, repo := w.shelf(part{name: "model"}, part{name: "clock"})
 	w.wrapHost()
 	term := w.begin(repo)
 	approve(term)
-	finished(t, term, "Built: shelf.model")
+	finished(t, term, "Built: shelf.clock")
 	says(t, term, "The design is silent")
 	term = w.begin(repo)
 	approve(term)

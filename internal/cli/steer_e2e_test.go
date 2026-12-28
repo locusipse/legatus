@@ -114,13 +114,14 @@ const (
 )
 
 // A second look says of units that do not fit whether the code of one breaks
-// its spec: that is patched in the same round. What the design has to say is
-// asked in Forma after the rounds, and the run ends waiting.
+// its spec. What the design has to say is asked in Forma after the rounds, and
+// the run ends waiting: until it is decided a unit it is about is not patched,
+// and another is.
 func TestWhatTheDesignMustSayIsAskedInForma(t *testing.T) {
 	changed := fakehost.Second{Is: "conflict", Question: "Does the clock tell the day?", Options: []string{"Tell it."}, Recommend: 1,
 		Undo: "cheap", Edits: []fakehost.Edit{{Node: "shelf.clock", Manifest: map[string]any{"intent": "It is a clock with the day."}}}, Why: "The specs differ."}
-	r := fakehost.Replies{Patch: patched("shelf.model"),
-		Reviews: reviews(found(between("Code is wrong", "shelf.model", "shelf.clock"), between("Specs differ", "shelf.clock", "shelf.model"),
+	r := fakehost.Replies{Patch: patched("shelf.model", "shelf.lamp"),
+		Reviews: reviews(found(breaks("shelf.lamp", ""), between("Code is wrong", "shelf.model", "shelf.clock"), between("Specs differ", "shelf.clock", "shelf.model"),
 			between("Nobody says", "shelf.model", "shelf.clock"), silent("The model is silent", "shelf.model")), found()),
 		Second: map[string][]fakehost.Second{
 			"Code is wrong": {{Read: []map[string]string{{"repository": "desk", "path": "shelf.model.txt"}}, Is: "gap"},
@@ -130,15 +131,15 @@ func TestWhatTheDesignMustSayIsAskedInForma(t *testing.T) {
 			"Nobody says": {{Is: "code", Unit: "shelf.model", Quote: "A line of no spec.", Plan: "PLAN: none"}},
 		}}
 	w := newInstall(t, r)
-	folder, repo := w.shelf(part{name: "model"}, part{name: "clock"})
+	folder, repo := w.shelf(part{name: "model"}, part{name: "clock"}, part{name: "lamp"})
 	w.wrapHost()
 	// The person's own work in the project's folder stays out of every commit.
 	w.write(".legatus/forma/projects/desk/mine.txt", "mine\n")
 	before := w.head(folder)
 	text := w.build(t, repo, "Waiting for you: 3 decisions in Forma")
-	holds(t, text, "Patched shelf.model", "not ready to merge", "For you to decide in Forma:", "Does the clock tell the day?",
+	holds(t, text, "Patched shelf.lamp", "It is patched once you have decided what is asked about shelf.model", "not ready to merge: 4 blocking findings", "For you to decide in Forma:", "Does the clock tell the day?",
 		"What is meant?", "lgs forma record --answer '<option>'", " accepted", " rejected", "Then run lgs build again")
-	if got := w.commits(repo); strings.Count(got, "shelf.model") != 2 || strings.Count(got, "shelf.clock") != 1 {
+	if got := w.commits(repo); strings.Count(got, "shelf.model") != 1 || strings.Count(got, "shelf.clock") != 1 || strings.Count(got, "shelf.lamp") != 2 {
 		t.Error(got)
 	}
 	if n, m := len(w.given("check")), len(w.given("question")); n != 4 || m != 1 {
@@ -180,7 +181,7 @@ func TestWhatTheDesignMustSayIsAskedInForma(t *testing.T) {
 	w.shows(t, repo, "3 to decide")
 
 	// An accepted change makes its units stale: they are built again, and the
-	// whole branch is reviewed.
+	// whole branch is reviewed. The code that waited is patched now.
 	for _, q := range records {
 		if q.Kind == "question" {
 			w.answers(folder, q, leave)
@@ -191,7 +192,7 @@ func TestWhatTheDesignMustSayIsAskedInForma(t *testing.T) {
 	w.commitDesign(folder)
 	w.shows(t, repo, "can go on")
 	text = w.build(t, repo, "Built: shelf.clock")
-	holds(t, text, "Review: no blocking finding.")
+	holds(t, text, "Patched shelf.model", "Review: no blocking finding.")
 	if strings.Contains(text, "Waiting for you") {
 		t.Error(text)
 	}
