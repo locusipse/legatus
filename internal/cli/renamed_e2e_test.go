@@ -160,7 +160,6 @@ func TestADecisionSurvivesAnotherForm(t *testing.T) {
 		t.Errorf("%+v %+v", got, w.records(folder))
 	}
 	// And the next review, in other words.
-	w.commitDesign(folder)
 	w.replies(fakehost.Replies{Reviews: reviews(found(repeating(silent("Nothing says what a model is", "shelf.model"), q.Name)))})
 	w.addPart(folder, 1, "clock")
 	holds(t, w.build(t, repo, "Built: shelf.clock"), "Review: no blocking finding.", "Turned down before", q.Name)
