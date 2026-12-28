@@ -264,9 +264,9 @@ func TestWhatRequiresAPatchedUnit(t *testing.T) {
 				}
 			case c.breaks:
 				commits = "shelf.search " + commits
-				says(t, term, "shelf.search requires shelf.model, which changed: built again")
+				says(t, term, "shelf.search requires shelf.model, which changed: patched")
 				// The build, the check after the patch and that of its own patch.
-				if did != "built again" || runs != 3 {
+				if did != "patched" || runs != 3 {
 					t.Error(did, runs)
 				}
 			default:

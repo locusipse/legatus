@@ -533,7 +533,7 @@ local function round(number, waves, reserve, allowance, known)
               end
               if #done_to.of > 0 then
                 entry.requiring[#entry.requiring + 1] = { unit = u.unit, of = json.array(done_to.of),
-                  did = done_to.finding and "patched" or "built again", commit = done_to.commit }
+                  did = "patched", commit = done_to.commit }
               end
               if u.required and done_to.changed == false then
                 entry.unchanged = entry.unchanged or {}
