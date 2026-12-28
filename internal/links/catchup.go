@@ -159,7 +159,10 @@ func (t Tools) copied(ctx context.Context, p Project, f func(folder string) erro
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	folder := filepath.Join(tmp, "project")
+	folder := filepath.Join(tmp, "projects", "project") // as in a home of Forma's
+	if err := os.Mkdir(filepath.Dir(folder), 0o700); err != nil {
+		return err
+	}
 	if _, err := run(ctx, nil, "git", "clone", "--quiet", "--no-hardlinks", p.Folder, folder); err != nil {
 		return fmt.Errorf("copy %s: %w", p.Folder, err)
 	}

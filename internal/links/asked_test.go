@@ -17,9 +17,6 @@ func TestTheNameOfWhatIsAsked(t *testing.T) {
 	if again := AskedName("The clock's \"hour\" differs: 0 to 23, or 1 to 12, nobody says", "one", map[string]string{"b": "2", "a": "1"}); again != name {
 		t.Error(again, name)
 	}
-	if (Asked{Name: name}).Units() != UnitsDigest(now) {
-		t.Error("the name does not hold its units")
-	}
 	// Asked at other specs, it says the same.
 	later := Asked{Name: AskedName("The clock's \"hour\" differs: 0 to 23, or 1 to 12, nobody says", "one", map[string]string{"a": "9"})}
 	if !later.Says("The clock's \"hour\" differs: 0 to 23, or 1 to 12, nobody says", "one") || later.Says("The clock's \"hour\" differs: 0 to 23, or 1 to 12, nobody says", "two") {
@@ -64,13 +61,17 @@ func TestWhatAnAnswerMeans(t *testing.T) {
 // A change is about more units than those it writes: Forma knows only these, and
 // the text of what is asked holds all that the finding names.
 func TestTheUnitsOfWhatIsAsked(t *testing.T) {
-	units := []string{"shelf.clock", "shelf.model"}
-	lines := append([]string{"Units: shelf.other", ""}, Found("desk", "Specs differ", units)...)
-	text := strings.Join(append(lines, "Found at: desk 1", "Units: shelf.other"), "\n")
-	if got := unitsIn(text); !slices.Equal(got, units) {
-		t.Error(got)
+	units, ids := []string{"shelf.clock", "shelf.model"}, []string{"LIB-1", "LIB-2"}
+	lines := append([]string{"Units: shelf.other", ""}, Found("desk", "Specs differ", units, ids)...)
+	text := strings.Join(append(lines, "Found at: desk 1", "Units: shelf.other", "Unit IDs: LIB-3"), "\n")
+	if names, got := unitsIn(text); !slices.Equal(names, units) || !slices.Equal(got, ids) {
+		t.Error(names, got)
 	}
-	if got := unitsIn("Units: shelf.other\nFinding: x\nUnits: shelf.other"); got != nil {
-		t.Error("read from other text:", got)
+	// As it was asked by an earlier lgs.
+	if names, got := unitsIn(strings.Replace(text, "Unit IDs: LIB-1, LIB-2\n", "", 1)); !slices.Equal(names, units) || got != nil {
+		t.Error(names, got)
+	}
+	if names, got := unitsIn("Units: shelf.other\nFinding: x\nUnits: shelf.other"); names != nil || got != nil {
+		t.Error("read from other text:", names, got)
 	}
 }

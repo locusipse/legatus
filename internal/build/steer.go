@@ -203,20 +203,13 @@ func (f Finding) stands(units []*Unit, asked []links.Asked) Finding {
 	if !designed(f) || len(keys) == 0 {
 		return f
 	}
-	now := links.UnitsDigest(keys)
-	name := f.askedName(keys, asked)
-	f.Asked = name
+	f.Asked = f.askedName(keys, asked)
 	for _, a := range asked {
-		about := len(a.About) == len(keys) && !slices.ContainsFunc(a.About, func(name string) bool { return keys[name] == "" })
-		if !about || a.Name != f.Repeats && !a.Says(f.Title, f.Detail) {
+		if !ofUnits(a, units, keys) || a.Name != f.Repeats && !a.Says(f.Title, f.Detail) {
 			continue
 		}
-		same := len(a.Changed) == 0
-		if a.Open() {
-			same = a.Name == name || a.Units() == now
-		}
 		switch {
-		case !same:
+		case len(a.Changed) > 0:
 		case a.TurnedDown():
 			f.Blocking, f.Standing, f.Asked, f.Draft = false, standsDown, a.Name, nil
 			if f.Said = tool.Line(a.Notes, maxSaid); f.Said == "" {
@@ -230,6 +223,24 @@ func (f Finding) stands(units []*Unit, asked []links.Asked) Finding {
 		}
 	}
 	return f
+}
+
+// ofUnits reports whether something was asked about the units with these keys,
+// and no other.
+func ofUnits(a links.Asked, units []*Unit, keys map[string]string) bool {
+	left := len(a.Units) + len(a.ByName)
+	for _, u := range units {
+		if _, ok := keys[u.Unit]; ok != a.Of(u.ID, u.Unit) {
+			return false
+		}
+		if slices.Contains(a.Units, u.ID) {
+			left--
+		}
+		if slices.Contains(a.ByName, u.Unit) {
+			left--
+		}
+	}
+	return left == 0 // else it is also about something that is no unit now
 }
 
 // A decided is what a reviewer is told of something that was asked before.
@@ -246,7 +257,7 @@ func (r *reviewing) decisions() []decided {
 	var out []decided
 	size := 0
 	for _, a := range slices.Backward(r.asked) {
-		if !slices.ContainsFunc(r.units, func(u *Unit) bool { return slices.Contains(a.About, u.Unit) }) {
+		if !slices.ContainsFunc(r.units, func(u *Unit) bool { return a.Of(u.ID, u.Unit) }) {
 			continue
 		}
 		d := decided{Name: a.Name, Units: a.About, Text: tool.Line(a.Text, maxDecidedText), Status: "waits"}
@@ -484,7 +495,7 @@ func (r *reviewing) foundAt(f Finding) string {
 
 // asking is what is asked in Forma of a finding: the model's words where there
 // are some, and always the option that leaves the design as it is.
-func (f Finding) asking(name, project string, ids []string) links.Asking {
+func (f Finding) asking(name, project string, names, ids []string) links.Asking {
 	d := Draft{Undo: "costly"}
 	if f.Draft != nil {
 		d = *f.Draft
@@ -499,7 +510,7 @@ func (f Finding) asking(name, project string, ids []string) links.Asking {
 	if !slices.Contains(options, d.Recommend) {
 		d.Recommend = options[0]
 	}
-	lines := append([]string{d.Question, ""}, links.Found(project, f.Title, f.about())...)
+	lines := append([]string{d.Question, ""}, links.Found(project, f.Title, names, ids)...)
 	lines = append(lines, "Found at: "+f.At)
 	if f.Detail != "" {
 		lines = append(lines, "Detail: "+f.Detail)
@@ -541,13 +552,13 @@ func (x *step) steer() (any, error) {
 		if f.Standing != "" {
 			continue
 		}
-		var ids []string
+		var units, ids []string
 		for _, u := range x.all {
 			if _, ok := of[u.Unit]; ok {
-				ids = append(ids, u.ID)
+				units, ids = append(units, u.Unit), append(ids, u.ID)
 			}
 		}
-		all = append(all, f.asking(f.Asked, x.u.Project.Name, ids))
+		all = append(all, f.asking(f.Asked, x.u.Project.Name, units, ids))
 	}
 	why := ""
 	if len(all) > 0 {

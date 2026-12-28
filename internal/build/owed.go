@@ -206,9 +206,16 @@ func (o *Owed) decided(units []*Unit, merged map[string]bool, asked []links.Aske
 	}
 	o.Stays, o.Asked = keep(o.Stays), keep(o.Asked)
 	for _, a := range asked {
-		if !slices.ContainsFunc(units, func(u *Unit) bool {
-			return u.Built.holds() && slices.Contains(a.About, u.Unit) && !over(units, merged, u.Unit)
-		}) {
+		// What was asked about something that is no unit now, such as one that was
+		// deleted, is owed until it is settled: nothing else says that it is over.
+		here, owes := 0, false
+		for _, u := range units {
+			if a.Of(u.ID, u.Unit) {
+				here++
+				owes = owes || !over(units, merged, u.Unit)
+			}
+		}
+		if gone := here == 0 || here < len(a.Units); !owes && !gone {
 			continue
 		}
 		if a.Waits() {

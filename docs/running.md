@@ -476,7 +476,9 @@ runs did to units. A finding leaves when:
 
 It also owes what was asked in Forma about its units and is not decided, or
 whose change is not made, until the units and those that require them are
-merged.
+merged. A rename changes nothing of that. When a unit that was asked about is
+deleted, Forma has you name another node in the question first; the question is
+then owed by every branch until it is [settled](#what-you-decide), also by hand.
 
 A patch is a commit of a unit after the one that built it. It leaves when the
 judge said of that very commit that what the unit gives did not change, when
@@ -580,11 +582,13 @@ Then run `lgs build` again:
   finding blocks nothing and is listed as turned down before. The next reviewer
   is given your decisions about the units it reads, with your note on a rejected
   change, and names the one a finding repeats. That counts only for the same
-  units, and while their specs are what they were when you decided: `lgs` has
-  Forma compare the design with that of the commit that holds your decision.
-  When one changed since, also of a unit they require, the finding blocks and you
-  are asked anew. A finding that the code breaks a line of a spec is never turned
-  down this way: a design that stays as it is still binds.
+  units, and while their specs say what they said when you decided: `lgs`
+  compares Forma's keys of the units with those at the commit that holds your
+  decision. When one says something else, also of a unit they require, the finding
+  blocks and you are asked anew; a node's file in another form is no change. A new
+  name of a unit or of what is above it is in its spec, so that counts as one. A
+  finding that the code breaks a line of a spec is never turned down this way: a
+  design that stays as it is still binds.
 - **A change accepted**: its units are stale. They are built again and the whole
   branch is reviewed.
 - **Any other answer**: before anything is planned, a model with no tool drafts
