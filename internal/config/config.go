@@ -4,11 +4,9 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
-	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -102,7 +100,7 @@ func find(name string) (setting, error) {
 
 func (s setting) check(value string) error {
 	v, err := strconv.ParseFloat(value, 64)
-	if err != nil || math.IsNaN(v) || v < s.allowed.Min || v > s.allowed.Max {
+	if !wholeNumber.MatchString(value) || err != nil || v < s.allowed.Min || v > s.allowed.Max {
 		return fmt.Errorf("%s takes %v to %v, not %q", s.name, s.allowed.Min, s.allowed.Max, value)
 	}
 	return nil
@@ -157,9 +155,6 @@ func Check(home string) (Report, error) {
 	if err != nil {
 		return report, err
 	}
-	for _, name := range f.twice {
-		report.Problems = append(report.Problems, Problem{name, "file", name + " is written more than once"})
-	}
 	for _, s := range all {
 		if e, set := f.entries[s.name]; set {
 			if err := s.check(e.value); err != nil {
@@ -193,14 +188,27 @@ func Prepare(home, name, value string) (Change, error) {
 	if err := s.check(value); err != nil {
 		return Change{}, err
 	}
-	f, err := load(path(home))
-	if err != nil {
+	c := Change{Name: name, Value: value, Widens: s.widens, path: path(home)}
+	// What would stop the write is found now, before anyone is asked.
+	if _, _, err := c.next(); err != nil {
 		return Change{}, err
 	}
-	if slices.Contains(f.twice, name) {
-		return Change{}, errors.New(path(home) + " writes " + name + " more than once: mend it by hand")
+	return c, nil
+}
+
+// next is the file the change writes, which for a link is where it leads, and
+// what it then holds.
+func (c Change) next() (string, []byte, error) {
+	file, err := target(c.path)
+	if err != nil {
+		return "", nil, err
 	}
-	return Change{Name: name, Value: value, Widens: s.widens, path: path(home)}, nil
+	f, err := load(file)
+	if err != nil {
+		return "", nil, err
+	}
+	data, err := f.set(c.Name, c.Value)
+	return file, data, err
 }
 
 // Write writes the change and returns the file.
@@ -208,19 +216,22 @@ func (c Change) Write() (string, error) {
 	if err := os.MkdirAll(filepath.Dir(c.path), 0o700); err != nil {
 		return "", err
 	}
-	// A file that is a link stays one.
-	file := c.path
-	if real, err := filepath.EvalSymlinks(file); err == nil {
-		file = real
-	}
-	f, err := load(file)
+	file, err := target(c.path)
 	if err != nil {
 		return "", err
 	}
-	f.set(c.Name, c.Value)
+	unlock, err := lock(file)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	file, data, err := c.next()
+	if err != nil {
+		return "", err
+	}
 	mode := fs.FileMode(0o600)
 	if info, err := os.Stat(file); err == nil {
 		mode = info.Mode().Perm()
 	}
-	return c.path, atomicfile.Write(file, f.bytes(), mode)
+	return c.path, atomicfile.Write(file, data, mode)
 }

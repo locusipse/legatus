@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -56,8 +55,8 @@ func (a *app) configCommand() etcli.Cmd {
 	return etcli.Cmd{
 		Name: "config", Desc: "List, set and check the settings of lgs and the tools",
 		LongDesc: "List, set and check the settings of lgs and of every tool, through the tool that\n" +
-			"owns each. A tool that is missing, or too old to have config, is named. A setting that\n" +
-			"widens what a run may do is set only by a person at a terminal (exit 8 otherwise).",
+			"owns each. A tool that is missing, or too old to have config, is named. set changes a\n" +
+			"setting that widens what a run may do only with a person at a terminal (exit 8 otherwise).",
 		Cmds: []etcli.Cmd{
 			{Name: "list", Desc: "Every setting, its value and where that is set", Flags: asJSON, Positionals: only, Run: etcli.Handle(a.configList)},
 			{
@@ -320,6 +319,10 @@ func (a *app) configSet(ctx context.Context, args *configSetArgs) error {
 	if args.Tool == self {
 		return a.setOwn(args.Name, args.Value)
 	}
+	// The tool would take such a word as a flag of its own, and set nothing.
+	if strings.HasPrefix(args.Name, "-") || strings.HasPrefix(args.Value, "-") {
+		return fmt.Errorf("no setting or value starts with '-'; nothing was changed")
+	}
 	program, err := toolProgram(args.Tool)
 	if errors.Is(err, route.ErrNotFound) {
 		return &run.Error{Code: ExitNoTool, Message: err.Error()}
@@ -332,22 +335,29 @@ func (a *app) configSet(ctx context.Context, args *configSetArgs) error {
 	} else if err != nil {
 		return err
 	}
-	// The tool asks the person itself. With nobody there, lgs does not even
-	// call it.
-	widens := slices.ContainsFunc(listing.Settings, func(e config.Entry) bool { return e.Name == args.Name && e.Widens })
-	if widens && terminal() == nil {
-		return person(args.Tool, args.Name, args.Value, "")
-	}
-	// The tool has the terminal, and its exit code is lgs's.
+	// The tool checks the value, then asks the person itself. It has the
+	// terminal, and its exit code is lgs's. With nobody there, what it says
+	// waits: for a change that needs a person lgs names its own command.
+	var said bytes.Buffer
+	nobody := terminal() == nil
 	cmd := exec.CommandContext(ctx, program, "config", "set", args.Name, args.Value)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, a.stdout, a.stderr
+	if nobody {
+		cmd.Stderr = &said
+	}
 	err = cmd.Run()
 	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() > 0 {
-		code := exit.ExitCode()
-		if code == toolPerson {
-			code = exitPerson
-		}
+	code := 0
+	if errors.As(err, &exit) {
+		code = exit.ExitCode()
+	}
+	if code == toolPerson {
+		return person(args.Tool, args.Name, args.Value, "")
+	}
+	if _, werr := a.stderr.Write(said.Bytes()); werr != nil {
+		return werr
+	}
+	if code > 0 {
 		return &run.Error{Code: code, Message: args.Tool + " did not set " + args.Name}
 	}
 	return err

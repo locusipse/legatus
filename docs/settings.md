@@ -20,17 +20,28 @@ not here: edit its `config.toml`
 
 ## Widening
 
-A setting that widens what a run may do, such as a program that is run or the
-money a model may spend, is set only by a person at a terminal, who types
-`yes`. From a script or an agent with nobody there, `lgs config set` changes
-nothing, prints the command for the person to run and exits 8. The tool that
-owns a setting asks the person itself, so calling the tool directly is no way
-around.
+`config set` changes a setting that widens what a run may do, such as a program
+that is run or the money a model may spend, only when a person at a terminal
+types `yes`. From a script or an agent with nobody there, `lgs config set`
+changes nothing, prints the command for the person to run and exits 8. The tool
+that owns a setting checks the value and asks the person itself, so its own
+`config set` asks too. A value the tool refuses is refused with its reason,
+before anyone is asked. Only `config set` is gated: an environment variable, a
+flag and an edit of the file are not. `lgs` takes no name or value that starts
+with `-`.
 
 ## Settings of lgs
 
-In `config.toml` of the Legatus home. Comments and unknown keys are kept, and
-removing a line returns a setting to its default.
+In `config.toml` of the Legatus home. It takes a part of TOML, one line at a time:
+`[table]` lines, `key = value` lines and comments. A key is letters, digits,
+`_` and `-`, with dots between parts, and a value is a string on one line, a
+decimal number, `true` or `false`. Anything else, such as an array, an inline
+or quoted table, a multi-line string or a key written twice, is refused with
+the file and the line: nothing is then read from the file or written to it.
+`set` rewrites the one value and keeps the comments and the keys it does not
+know; of two at once, the second waits for the first. A `config.toml` that is a
+link is written where it leads, and a link that leads nowhere is refused. To
+return a setting to its default, remove its line.
 
 | Name | Is | Default | Allowed (USD) | Widens |
 |---|---|---|---|---|
@@ -44,7 +55,9 @@ Forma and Planar describe their own:
 [Planar](https://github.com/locusipse/planar/blob/main/docs/guides/settings.md).
 An environment variable overrides a tool's file, and `list` shows which one.
 The programs in `~/.legatus/bin` set some of those variables, such as
-`CENTURION` for Forma, so in an install that value wins over what you set.
+`CENTURION` for Forma, so in an install that value wins over what you set. The
+steps of `lgs .` also give Forma the install's Planar as `FORMA_PLANAR`, but
+not where Forma's file has a `planar` line, such as `planar = "off"`.
 
 ## The documents
 

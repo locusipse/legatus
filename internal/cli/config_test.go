@@ -41,8 +41,10 @@ func newStandIns(t *testing.T, scripts map[string]string) standIns {
 	return s
 }
 
-// person puts a person at the terminal who types text, or nobody for "".
+// person puts a person at the terminal who types text, or nobody for "". PERSON
+// tells the stand-ins, which ask no terminal of their own.
 func (s standIns) person(text string) {
+	s.t.Setenv("PERSON", text)
 	old := terminal
 	s.t.Cleanup(func() { terminal = old })
 	terminal = func() io.Reader {
@@ -66,7 +68,8 @@ func (s standIns) called() string {
 }
 
 // tool is a stand-in that has config: it answers with the listing in the
-// contract file, refuses the value "bad" and records what else it is set to.
+// contract file, refuses the value "bad", exits 4 for planar's explorer with
+// nobody there and records what else it is set to.
 func standInTool(t *testing.T, name string) string {
 	t.Helper()
 	listing, err := filepath.Abs(filepath.Join("..", "..", "testdata", "contract", name+"-config.json"))
@@ -77,6 +80,7 @@ func standInTool(t *testing.T, name string) string {
 list) /bin/cat '` + listing + `' ;;
 check) echo '{"format":"config.v1","file":"f","problems":[],"unknown":["old"]}' ;;
 set) [ "$4" != bad ] || { echo "` + name + `: $3 takes something else; nothing was changed" >&2; exit 1; }
+     [ "$3" != explorer ] || [ -n "$PERSON" ] || exit 4
      echo "` + name + ` $3 $4" >> "$SAID" ;;
 esac
 `
@@ -146,7 +150,8 @@ func TestConfigSetPassesToTheOwner(t *testing.T) {
 	if code, _, errw := s.run("config", "set", "forma", "extract.depth", "bad"); code != ExitFailed || !strings.Contains(errw, "takes something else") {
 		t.Errorf("refused: exit %d %q", code, errw)
 	}
-	// With nobody there a widening setting does not reach the tool.
+	// With nobody there a widening setting is the tool's to refuse, and lgs
+	// names its own command.
 	code, _, errw := s.run("config", "set", "planar", "explorer", "/a b/page")
 	if code != exitPerson || !strings.Contains(errw, "lgs config set planar explorer '/a b/page'") {
 		t.Errorf("widening: exit %d %q", code, errw)

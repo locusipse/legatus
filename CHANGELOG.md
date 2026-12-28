@@ -3,8 +3,9 @@
 ## Unreleased
 
 - `lgs config list`, `set` and `check` show, set and check the settings of
-  `lgs` and of every tool, through the tool's own `config` command. A setting
-  that widens what a run may do is set only by a person at a terminal. The most
+  `lgs` and of every tool, through the tool's own `config` command. `config set`
+  changes a setting that widens what a run may do only when a person at a
+  terminal agrees. The most
   `lgs build` and `lgs .` spend without `--max-cost` can be set.
 - `lgs build` asks you in Forma what its review finds that the design has to
   say. A blocking finding about more than one unit gets a second look, which
