@@ -112,6 +112,8 @@ type Recorded struct {
 	Seen map[string]string `json:"seen,omitempty"`
 	// The names of what waited in Forma.
 	Waits []string `json:"waits,omitempty"`
+	// Those of them that were not decided: the change of the others was not made.
+	Open []string `json:"open,omitempty"`
 	// How many blocking findings there were beside those kept here.
 	Cut int `json:"cut,omitempty"`
 }

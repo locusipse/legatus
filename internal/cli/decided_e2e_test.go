@@ -25,11 +25,11 @@ func notReady(t *testing.T, w *world, repo string) {
 
 // tries runs lgs build, which is to end with no question: one that asks is told
 // no.
-func (w *world) tries(repo string) (text string, ok bool) {
+func (w *world) tries(repo string, args ...string) (text string, ok bool) {
 	w.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	cmd := w.lgsIn(repo, "build")
+	cmd := w.lgsIn(repo, append([]string{"build"}, args...)...)
 	timed := exec.CommandContext(ctx, cmd.Path, cmd.Args[1:]...)
 	timed.Dir, timed.Env = cmd.Dir, cmd.Env
 	out, err := timed.CombinedOutput()

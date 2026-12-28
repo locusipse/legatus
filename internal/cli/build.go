@@ -182,6 +182,11 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	for _, line := range build.Undecided(asked, p.Folder) {
 		a.say("%s", line)
 	}
+	if node != "" {
+		if line := answer.Elsewhere(asked); line != "" {
+			a.say("%s", line)
+		}
+	}
 	if drafts > 0 {
 		req.Limit = fmt.Sprintf("the models cost at most %.2f USD in all; %s; planning and the rehearsal call none, and nothing is built before you approve",
 			max, build.DraftCost(drafts, max))

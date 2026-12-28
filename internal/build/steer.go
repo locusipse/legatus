@@ -644,7 +644,7 @@ func (x *step) answers() (any, error) {
 func byHand(questions []links.Asked, folder string) string {
 	out := []string{"To settle it by hand instead:"}
 	for _, q := range questions {
-		out = append(out, "  "+q.Name+": to turn the finding down after all, "+strings.Join(q.ByHand(folder, links.LeaveDesign), "; "))
+		out = append(out, "  "+q.Name+": to turn the finding down after all, "+strings.Join(q.ByHand(folder, links.LeaveDesign), "; or "))
 	}
 	return strings.Join(out, "\n")
 }
@@ -655,7 +655,7 @@ func Undecided(asked []links.Asked, folder string) (out []string) {
 	for _, a := range asked {
 		if a.Undecided() {
 			out = append(out, a.Name+" was answered without an option, which decides nothing, and Forma answers no question twice: "+
-				strings.Join(a.ByHand(folder, "<option>"), "; "))
+				strings.Join(a.ByHand(folder, "<option>"), "; or "))
 		}
 	}
 	return out
@@ -715,6 +715,22 @@ func (a Answer) Unfollowed(node string, asked []links.Asked) int {
 		units = nil
 	}
 	return len(links.Unfollowed(asked, units))
+}
+
+// Elsewhere says of the answered questions that wait for their change and are
+// about none of the units selected which build makes it. A plain build has none.
+func (a Answer) Elsewhere(asked []links.Asked) string {
+	here := links.Unfollowed(asked, a.Selected)
+	var names []string
+	for _, q := range links.Unfollowed(asked, nil) {
+		if !slices.ContainsFunc(here, func(h links.Asked) bool { return h.ID == q.ID }) {
+			names = append(names, q.Name)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return "run lgs build without a node to draft the change of the design that follows from " + strings.Join(capped(names), ", ")
 }
 
 // The limits of drafting the change that follows from answers, as

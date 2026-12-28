@@ -113,11 +113,11 @@ func (a Asked) Waits() bool { return a.Open() || a.Undecided() }
 
 // ByHand words how a person settles a question that no command of forma's
 // answers any more, in the files of the project's folder. option is what they
-// write as its answer.
+// write as its answer. Each entry is a way of its own.
 func (a Asked) ByHand(folder, option string) []string {
 	return []string{
 		fmt.Sprintf(`write "answer": %q in %s, format it with 'lgs forma fmt' and commit it`, option, filepath.Join(folder, graph, a.ID, "node.json")),
-		fmt.Sprintf(`or make the change of the design yourself, with a decision whose "cites" holds {"ref": %q}, and commit it with its specs`, a.ID),
+		fmt.Sprintf(`make the change of the design yourself, with a decision whose "cites" holds {"ref": %q}, and commit it with its specs`, a.ID),
 	}
 }
 

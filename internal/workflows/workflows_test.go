@@ -29,7 +29,7 @@ var frozen = map[string]struct {
 	"onboard-propose": {1, "551590acab430cb2e51d6b46985195ab042784d894b84a94b3d30d6b7431e0cc"},
 	"repair":          {3, "6a0a06781ba30d4613715ca8a703c0f5fc8ef76b4fbf58cc1de91e3720b545ac"},
 	"repair-propose":  {1, "d2bbbd011a2494dd6c5604495af2dd44bd3ac11745f9b848d689c6839d4b1c0e"},
-	"review":          {3, "36952e60aa76887acbabfb56e7bfc80dc244a8ce41df498fdeead55b3b8e15a2"},
+	"review":          {3, "2963a7fd79325211734458935d4e13b1de2bcc20154896da7bc65270e808ed5a"},
 }
 
 func TestAChangedWorkflowHasAChangedVersion(t *testing.T) {

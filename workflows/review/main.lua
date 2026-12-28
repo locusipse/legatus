@@ -483,5 +483,5 @@ return ended({
   not_shown = json.array(settled.not_shown), lines = json.array(settled.lines),
   graph = input.graph, scope = spans, read = read, unopened = unopened, units = json.array(settled.units),
   fix = listed_fix(settled.fix), evals_open = settled.evals_open, keys = settled.keys, seen = settled.seen,
-  waits = json.array(settled.waits), cut = settled.cut,
+  waits = json.array(settled.waits), open = json.array(settled.open), cut = settled.cut,
 })

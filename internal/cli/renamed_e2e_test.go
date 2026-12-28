@@ -126,6 +126,43 @@ func TestWhatWasAskedOfADeletedUnit(t *testing.T) {
 			t.Errorf("%+v\n%s", got, flat(term.Text()))
 		}
 	})
+	t.Run("answered without an option, then so that the design changes", func(t *testing.T) {
+		w := newInstall(t, fakehost.Replies{Reviews: reviews(found(silent("The model is silent", "shelf.model")), found()),
+			Answers: []fakehost.CatchUp{{Why: "The unit is gone.", Edits: []fakehost.Edit{}}}})
+		folder, repo := w.shelf(parts...)
+		w.wrapHost()
+		w.build(t, repo, "Waiting for you: 1 decision in Forma")
+		q := w.open(folder, "question")
+		w.forma(folder, "record", folder, q.Name, "answered")
+		remove(w, folder, q.ID)
+		w.addPart(folder, 2, "lamp")
+		holds(t, w.build(t, repo, "Built: shelf.lamp"), "what was asked in Forma is not decided ("+q.Name)
+		w.edited(folder, q.ID, map[string]any{"answer": sayIt})
+		// A build of one node does not make the change, and says which one does:
+		// the first time and when there is nothing left to say again.
+		plain := "run lgs build without a node to draft the change of the design that follows from " + q.Name
+		first := w.build(t, repo, "The recorded review stands.", "shelf.clock")
+		again, _ := w.tries(repo, "shelf.clock")
+		for _, text := range []string{first, again} {
+			holds(t, text, plain, "the change that follows from an answer in Forma is not made ("+q.Name)
+			if strings.Contains(text, "is not decided") {
+				t.Errorf("it is decided:\n%s", text)
+			}
+		}
+		notReady(t, w, repo)
+		term := w.begin(repo)
+		says(t, term, "Decided: "+sayIt)
+		if strings.Contains(flat(term.Text()), plain) {
+			t.Error("this build is the one that drafts it")
+		}
+		approve(term)
+		term.Wait("Approve to start.")
+		approve(term)
+		term.Exit()
+		if got := w.result(repo); !got.Review.Ready {
+			t.Errorf("%+v\n%s", got, flat(term.Text()))
+		}
+	})
 }
 
 // A decision holds while the specs say what they said: another form of a node's

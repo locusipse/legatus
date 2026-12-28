@@ -1375,7 +1375,7 @@ func (x *step) reviewSettle() (any, error) {
 		}
 		answer := map[string]any{"findings": findings[:listed], "not_shown": capped(notShown), "keys": keys, "seen": seen,
 			"lines": v.Lines, "ready": v.Ready, "why": v.Why, "units": units, "fix": fix,
-			"waits": owed.waits(), "cut": cut,
+			"waits": owed.waits(), "open": append([]string{}, owed.Open...), "cut": cut,
 			// Whether checking the evals again could change the verdict.
 			"evals_open": len(said.failing)+len(said.unknown) > 0}
 		text, err := encoded(answer)

@@ -257,7 +257,8 @@ func besides(names []string, findings []Finding) []string {
 func (o Owed) Changes(prior Recorded) bool {
 	return len(o.Patches) > 0 || len(o.Down) > 0 ||
 		slices.ContainsFunc(o.findings(), func(f Finding) bool { return designed(f) && f.Standing == "" }) ||
-		slices.ContainsFunc(prior.Waits, func(name string) bool { return !slices.Contains(o.Open, name) && !slices.Contains(o.Unfollowed, name) })
+		slices.ContainsFunc(prior.Waits, func(name string) bool { return !slices.Contains(o.Open, name) && !slices.Contains(o.Unfollowed, name) }) ||
+		slices.ContainsFunc(prior.Open, func(name string) bool { return !slices.Contains(o.Open, name) })
 }
 
 // owedPatches are the units with a patch that some unit requiring them was not

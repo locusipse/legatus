@@ -247,7 +247,7 @@ func TestWhatIsDecidedInFormaIsOwed(t *testing.T) {
 	for why, c := range map[string]struct {
 		asked                       []links.Asked
 		merged                      map[string]bool
-		waits                       []string
+		waits, wasOpen              []string
 		stays, down, open, followed int
 		changes                     bool
 	}{
@@ -257,6 +257,12 @@ func TestWhatIsDecidedInFormaIsOwed(t *testing.T) {
 		"one decided":            {asked: []links.Asked{ask(f, "answered", "Say it."), ask(g, "open", "")}, stays: 2, open: 1, followed: 1},
 		"another open":           {asked: []links.Asked{ask(f, "open", ""), ask(g, "open", ""), other, made}, stays: 2, open: 3},
 		"another decided since":  {asked: []links.Asked{ask(f, "open", ""), ask(g, "open", ""), made}, waits: []string{"other-00000000-00000000"}, stays: 2, open: 2, changes: true},
+		"another answered since": {asked: []links.Asked{ask(f, "open", ""), ask(g, "open", ""),
+			{Name: "other-00000000-00000000", Status: "answered", Answer: "Say it.", Units: []string{"LIB-model"}}},
+			waits: []string{"other-00000000-00000000"}, wasOpen: []string{"other-00000000-00000000"}, stays: 2, open: 2, followed: 1, changes: true},
+		"another answered then": {asked: []links.Asked{ask(f, "open", ""), ask(g, "open", ""),
+			{Name: "other-00000000-00000000", Status: "answered", Answer: "Say it.", Units: []string{"LIB-model"}}},
+			waits: []string{"other-00000000-00000000"}, stays: 2, open: 2, followed: 1},
 		"merged, but one that requires it": {asked: []links.Asked{ask(f, "open", ""), ask(g, "open", ""), other},
 			merged: map[string]bool{"clock": true, "model": true}, stays: 2, open: 3},
 		// Forma has the person name another node when a unit is deleted.
@@ -272,7 +278,7 @@ func TestWhatIsDecidedInFormaIsOwed(t *testing.T) {
 		if len(o.Stays) != c.stays || len(o.Down) != c.down || len(o.Open) != c.open || len(o.Unfollowed) != c.followed {
 			t.Errorf("%s: %+v", why, o)
 		}
-		if o.Changes(Recorded{Waits: c.waits}) != c.changes {
+		if o.Changes(Recorded{Waits: c.waits, Open: c.wasOpen}) != c.changes {
 			t.Errorf("%s: changes is %v", why, !c.changes)
 		}
 		for _, d := range o.Down {
