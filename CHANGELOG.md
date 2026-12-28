@@ -15,8 +15,12 @@
   was drawn from changed, is drafted by a model before the build, and you
   approve it. A build says when a build file is there that the profile was not
   drawn from, and when it uses the profile of another branch.
+- An install holds the licences of the third-party code in `lgs`, in
+  `share/legatus/THIRD-PARTY-NOTICES.txt`, and a release has the file beside
+  `lgs-<platform>`. A component's archive holds its licence notices when the
+  component has them.
 - `lgs config list`, `set`, `unset` and `check` show, set, unset and check the settings of
-  `lgs` and of every tool, through the tool's own `config` command. `config set`
+  `lgs`, Forma and Planar, through the tool's own `config` command. `config set`
   and `unset` change a setting that widens what a run may do only when a person
   at a terminal agrees. The launchers name the install's Centurion and Planar
   Explorer as installed defaults, so your `forma centurion` and `planar

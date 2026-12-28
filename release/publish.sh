@@ -6,8 +6,9 @@
 #   1. each component's archives to the GitHub release of its own tag in its
 #      own repository (created if missing; the tag must already be pushed);
 #   2. release.txt, install.sh, lgs for each platform (lgs-PLATFORM), the
-#      archives of Legatus's workflows and SHA256SUMS to release vRELEASE of the legatus repository, created at
-#      this checkout's current commit.
+#      licences of the third-party code in lgs, the archives of Legatus's
+#      workflows and SHA256SUMS to release vRELEASE of the legatus repository,
+#      created at this checkout's current commit.
 #
 # A dry run unless PUBLISH=1: it reads GitHub to check what exists and prints
 # the commands that would change it. An asset that is already published with
@@ -120,6 +121,11 @@ for p in $PLATFORMS; do
 	[ "$(sha256 "$f")" = "$want" ] || die "lgs-$p does not match SHA256SUMS; rerun manifest.sh"
 	programs="$programs $f"
 done
+f="$dist/THIRD-PARTY-NOTICES.txt"
+[ -f "$f" ] || die "no THIRD-PARTY-NOTICES.txt in $dist; rerun manifest.sh"
+want=$(awk '$2 == "THIRD-PARTY-NOTICES.txt" { print $1 }' "$dist/SHA256SUMS")
+[ "$(sha256 "$f")" = "$want" ] || die "THIRD-PARTY-NOTICES.txt does not match SHA256SUMS; rerun manifest.sh"
+programs="$programs $f"
 awk '$1 == "asset" && $2 == "legatus" { print $7 }' "$manifest" >"$tmp/workflows"
 while read -r name; do
 	verified "$name"

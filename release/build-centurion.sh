@@ -115,6 +115,8 @@ for f in "$stage/bin"/*; do
 done
 
 archive="$out/centurion-$version-$platform.tar.gz"
+[ -d "$stage/share/centurion/licenses" ] ||
+	say "no licence notices: centurion $version installs none"
 dirs=bin
 [ -d "$stage/lib" ] && dirs="$dirs lib"
 [ -d "$stage/share" ] && dirs="$dirs share"

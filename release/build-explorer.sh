@@ -29,6 +29,8 @@ mkdir -p "$work/app"
 
 say "building Explorer $version from $src"
 (cd "$src" && npm ci && npm run build)
+[ -f "$src/dist/THIRD-PARTY-NOTICES.txt" ] ||
+	say "no licence notices: Centurion Explorer $version writes none"
 cp -R "$src/dist" "$src/package.json" "$src/package-lock.json" "$work/app/"
 mkdir -p "$work/app/src"
 cp "$src/src/style.css" "$work/app/src/"

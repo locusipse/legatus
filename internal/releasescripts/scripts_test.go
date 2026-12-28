@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,14 +54,45 @@ type repo struct {
 	env                  []string
 }
 
+// write makes path a new regular file. It never writes through what is there:
+// it refuses a link, which may lead to a program of the machine.
 func write(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+	switch st, err := os.Lstat(path); {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		t.Fatal(err)
+	case !st.Mode().IsRegular():
+		t.Fatalf("%s is not a regular file; not written", path)
+	default:
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
+	if err != nil {
 		t.Fatal(err)
 	}
+	_, err = f.WriteString(content)
+	if err := errors.Join(err, f.Close()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// goTool is the absolute path of the go that runs these tests.
+func goTool(t *testing.T) string {
+	t.Helper()
+	path, err := exec.LookPath("go")
+	if err == nil {
+		path, err = filepath.Abs(path)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func read(t *testing.T, path string) string {
@@ -82,8 +114,33 @@ func run(t *testing.T, dir string, env []string, name string, args ...string) (s
 	return string(out), err
 }
 
-// newRepo copies release/ and install.sh into a repository with a pushed
-// commit.
+// copyLicences copies to dir what notices.sh reads of vendor/: modules.txt and
+// the licence files.
+func copyLicences(t *testing.T, dir string) {
+	t.Helper()
+	vendor := os.DirFS("../../vendor")
+	err := fs.WalkDir(vendor, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		for _, prefix := range []string{"modules.txt", "LICENSE", "LICENCE", "COPYING", "NOTICE", "PATENTS"} {
+			if strings.HasPrefix(d.Name(), prefix) {
+				data, err := fs.ReadFile(vendor, path)
+				if err != nil {
+					return err
+				}
+				write(t, filepath.Join(dir, path), string(data))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// newRepo copies release/, install.sh and the vendored licences into a
+// repository with a pushed commit.
 func newRepo(t *testing.T) *repo {
 	t.Helper()
 	root := t.TempDir()
@@ -91,13 +148,14 @@ func newRepo(t *testing.T) *repo {
 	r.env = []string{
 		"HOME=" + filepath.Join(root, "home"), "PATH=" + r.bin + ":/usr/bin:/bin", "TMPDIR=" + root,
 		"FAKE_GH_LOG=" + filepath.Join(root, "gh.log"), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GOTOOLCHAIN=local", "GO=" + goTool(t),
 	}
 	for _, d := range []string{r.dir, r.bin, r.dist, filepath.Join(root, "home")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, pattern := range []string{"../../release/*", "../../release/toolchain/*", "../../install.sh", "../../workflows/*", "../../workflows/*/*"} {
+	for _, pattern := range []string{"../../release/*", "../../release/toolchain/*", "../../release/notices/*", "../../install.sh", "../../workflows/*", "../../workflows/*/*"} {
 		files, err := filepath.Glob(pattern)
 		if err != nil || len(files) == 0 {
 			t.Fatal(pattern, err)
@@ -109,6 +167,7 @@ func newRepo(t *testing.T) *repo {
 			write(t, filepath.Join(r.dir, strings.TrimPrefix(f, "../../")), read(t, f))
 		}
 	}
+	copyLicences(t, filepath.Join(r.dir, "vendor"))
 	write(t, filepath.Join(r.bin, "gh"), gh)
 	origin := filepath.Join(root, "origin.git")
 	r.git(root, "init", "-q", "--bare", origin)
@@ -215,7 +274,7 @@ func TestTheManifestListsEveryArchiveAndInstalls(t *testing.T) {
 		t.Errorf("%d assets", n)
 	}
 	sums := read(t, filepath.Join(r.dist, "SHA256SUMS"))
-	for _, name := range []string{"release.txt", "install.sh", "lgs-darwin-arm64", "lgs-linux-arm64", "lgs-linux-x86_64"} {
+	for _, name := range []string{"release.txt", "install.sh", "THIRD-PARTY-NOTICES.txt", "lgs-darwin-arm64", "lgs-linux-arm64", "lgs-linux-x86_64"} {
 		if !strings.Contains(sums, "  "+name+"\n") {
 			t.Errorf("SHA256SUMS lacks %s", name)
 		}
@@ -227,6 +286,8 @@ func TestTheManifestListsEveryArchiveAndInstalls(t *testing.T) {
 	if out, err := run(t, r.root, r.env, filepath.Join(r.root, "home", ".legatus", "bin", "lgs"), "check"); err != nil {
 		t.Fatal(out, err)
 	}
+	// The installer puts the licences in place with the rest of share/.
+	read(t, filepath.Join(r.root, "home", ".legatus", "share", "legatus", "THIRD-PARTY-NOTICES.txt"))
 }
 
 func TestTheManifestRefusesAnIncompleteRelease(t *testing.T) {
@@ -268,8 +329,13 @@ func TestPublishing(t *testing.T) {
 			t.Errorf("%d commands", n)
 		}
 		for _, line := range strings.Split(out, "\n") {
-			if strings.Contains(line, "release create v2027.1.0") && !strings.Contains(line, "/legatus-2027.1.0-linux-arm64.tar.gz") {
-				t.Errorf("the workflows are not in %s", line)
+			if !strings.Contains(line, "release create v2027.1.0") {
+				continue
+			}
+			for _, asset := range []string{"/legatus-2027.1.0-linux-arm64.tar.gz", "/THIRD-PARTY-NOTICES.txt"} {
+				if !strings.Contains(line, asset) {
+					t.Errorf("%s is not in %s", asset, line)
+				}
 			}
 		}
 		log := read(t, filepath.Join(r.root, "gh.log"))
@@ -300,6 +366,34 @@ func TestPublishing(t *testing.T) {
 		r.env = r.env[:len(r.env)-2]
 		r.refuses("is not pushed", "publish.sh", "2027.1.0", r.dist)
 	})
+}
+
+// member is the content of the file name in a gzipped tar.
+func member(t *testing.T, path, name string) string {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for tr := tar.NewReader(gz); ; {
+		h, err := tr.Next()
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		if h.Name != name {
+			continue
+		}
+		data, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
 }
 
 // entries are the names in a gzipped tar.
@@ -352,7 +446,10 @@ case " $* " in *" -ldflags -X github.com/locusipse/forma/internal/cli.Version=1.
 while [ "$1" != -o ]; do shift; done
 echo "$GOOS-$GOARCH" > "$2"
 `)
-	r.script("build-forma.sh", append([]string{src, "v1.1", viewer, "v2.2", r.dist}, platforms...)...)
+	said := r.script("build-forma.sh", append([]string{src, "v1.1", viewer, "v2.2", r.dist}, platforms...)...)
+	if !strings.Contains(said, "no licence notices") {
+		t.Error(said)
+	}
 	if got := read(t, filepath.Join(r.dist, "forma-explorer.version")); got != "2.2\n" {
 		t.Error(got)
 	}
@@ -361,12 +458,33 @@ echo "$GOOS-$GOARCH" > "$2"
 			t.Error(got)
 		}
 	}
+
+	with := []string{"THIRD-PARTY-NOTICES.txt", "bin", "bin/forma"}
+	packs := func(want string) {
+		t.Helper()
+		r.script("build-forma.sh", src, "v1.1", viewer, "v2.2", r.dist, "linux-arm64")
+		archive := filepath.Join(r.dist, "forma-1.1-linux-arm64.tar.gz")
+		if got := entries(t, archive); !slices.Equal(got, with) {
+			t.Error(got)
+		}
+		if got := member(t, archive, "THIRD-PARTY-NOTICES.txt"); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+	write(t, filepath.Join(viewer, "dist", "THIRD-PARTY-NOTICES.txt"), "page\n")
+	packs("page\n")
+	write(t, filepath.Join(src, "scripts", "notices.sh"), "#!/bin/sh\n{ echo forma; cat \"$2\"; } >\"$1\"\n")
+	packs("forma\npage\n")
+	if err := os.Remove(filepath.Join(viewer, "dist", "THIRD-PARTY-NOTICES.txt")); err != nil {
+		t.Fatal(err)
+	}
+	r.refuses("writes none", "build-forma.sh", src, "v1.1", viewer, "v2.2", r.dist, "linux-arm64")
 }
 
 func TestBuildWorkflows(t *testing.T) {
 	r := newRepo(t)
 	r.script("build-workflows.sh", "2027.1.0", r.dist, "linux-arm64")
-	want := []string{"share", "share/legatus", "share/legatus/workflows", "share/legatus/workflows/workflows.json"}
+	want := []string{"share", "share/legatus", "share/legatus/THIRD-PARTY-NOTICES.txt", "share/legatus/workflows", "share/legatus/workflows/workflows.json"}
 	got := entries(t, filepath.Join(r.dist, "legatus-2027.1.0-linux-arm64.tar.gz"))
 	for _, name := range want {
 		if !slices.Contains(got, name) {
@@ -392,11 +510,20 @@ dist:
 	for f in planar-aarch64-macos planar-aarch64-linux-musl planar-x86_64-linux-musl; do echo $$f > dist/$$f; done
 	cd dist && shasum -a 256 planar-* > SHA256SUMS
 `)
-	r.script("build-planar.sh", append([]string{src, "v0.2.0", r.dist}, platforms...)...)
+	said := r.script("build-planar.sh", append([]string{src, "v0.2.0", r.dist}, platforms...)...)
+	if !strings.Contains(said, "no licence notices") {
+		t.Error(said)
+	}
 	for _, p := range platforms {
 		if got := entries(t, filepath.Join(r.dist, "planar-0.2.0-"+p+".tar.gz")); !slices.Equal(got, []string{"bin", "bin/planar"}) {
 			t.Error(got)
 		}
+	}
+	write(t, filepath.Join(src, "dist", "THIRD-PARTY-NOTICES.txt"), "planar's\n")
+	r.script("build-planar.sh", src, "v0.2.0", r.dist, "linux-arm64")
+	archive := filepath.Join(r.dist, "planar-0.2.0-linux-arm64.tar.gz")
+	if got := member(t, archive, "THIRD-PARTY-NOTICES.txt"); got != "planar's\n" {
+		t.Error(got)
 	}
 	write(t, filepath.Join(src, "Makefile"), ".PHONY: dist\ndist:\n\techo changed >> dist/planar-aarch64-macos\n")
 	r.refuses("does not match dist/SHA256SUMS", "build-planar.sh", src, "v0.2.0", r.dist, "darwin-arm64")
@@ -618,4 +745,51 @@ func TestTheToolchainImageHasTheToolsCenturionConfiguresWith(t *testing.T) {
 			t.Errorf("no %s", want)
 		}
 	}
+}
+
+// Every vendored module is built into lgs, so each needs its licence in the
+// notices: a module added without one fails here and stops a release.
+func TestTheNoticesHoldEveryVendoredLicence(t *testing.T) {
+	r := newRepo(t)
+	out := filepath.Join(r.root, "notices.txt")
+	r.script("notices.sh", out)
+	notices := read(t, out)
+	modules := 0
+	for _, line := range strings.Split(read(t, "../../vendor/modules.txt"), "\n") {
+		module, ok := strings.CutPrefix(line, "# ")
+		if !ok {
+			continue
+		}
+		modules++
+		path, _, _ := strings.Cut(module, " ")
+		licences, err := filepath.Glob(filepath.Join("../../vendor", path, "LICEN[SC]E*"))
+		if err != nil || len(licences) == 0 {
+			t.Fatal("no licence for", path, err)
+		}
+		for _, f := range licences {
+			if !strings.Contains(notices, "\n"+module+"\n\n"+read(t, f)) {
+				t.Errorf("the notices lack the licence of %s", module)
+			}
+		}
+	}
+	if modules == 0 {
+		t.Fatal("no modules")
+	}
+	for _, want := range []string{"The Go Authors", "UNICODE LICENSE V3", "SQLite is in the public domain", "Additional IP Rights Grant", "Alexei Boronine", "Nicholas Marriott", "Vita Nuova"} {
+		if !strings.Contains(notices, want) {
+			t.Errorf("the notices lack %q", want)
+		}
+	}
+	if err := os.Remove(filepath.Join(r.dir, "vendor", "github.com", "rivo", "uniseg", "LICENSE.txt")); err != nil {
+		t.Fatal(err)
+	}
+	r.refuses("no licence for github.com/rivo/uniseg", "notices.sh", out)
+
+	modulesTxt := filepath.Join(r.dir, "vendor", "modules.txt")
+	other := strings.Replace(read(t, "../../vendor/modules.txt"), "go-sqlite3-wasm/v6 v", "go-sqlite3-wasm/v6 v9", 1)
+	if err := os.Remove(modulesTxt); err != nil {
+		t.Fatal(err)
+	}
+	write(t, modulesTxt, other)
+	r.refuses("another go-sqlite3-wasm", "notices.sh", out)
 }

@@ -7,7 +7,8 @@
 # repository. A release holds one archive of each component and lgs itself,
 # lgs-PLATFORM (`make dist-lgs`), for every platform. Copies install.sh into
 # DIST, so DIST is a complete release that `install.sh --from-dir DIST` can
-# install.
+# install, and writes DIST/THIRD-PARTY-NOTICES.txt, the licences of the
+# third-party code in lgs (notices.sh), since lgs-PLATFORM is downloaded alone.
 set -eu
 # shellcheck source=common.sh
 . "$(dirname "$0")/common.sh"
@@ -75,9 +76,10 @@ done
 
 mv "$out" "$dist/release.txt"
 cp "$REPO_ROOT/install.sh" "$dist/install.sh"
+sh "$RELEASE_DIR/notices.sh" "$dist/THIRD-PARTY-NOTICES.txt"
 (
 	cd "$dist"
-	for f in *.tar.gz lgs-* release.txt install.sh; do
+	for f in *.tar.gz lgs-* release.txt install.sh THIRD-PARTY-NOTICES.txt; do
 		printf '%s  %s\n' "$(sha256 "$f")" "$f"
 	done
 ) >"$dist/SHA256SUMS"
