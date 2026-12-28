@@ -3,8 +3,8 @@
 #
 # It downloads lgs-<platform> and SHA256SUMS from a release of
 # locusipse/legatus, refuses a program whose checksum does not match, and
-# runs `lgs install` with the options it was given. The repository is
-# private: sign in with `gh auth login`, or set GH_TOKEN. Nothing is stored.
+# runs `lgs install` with the options it was given. It downloads with gh when
+# that is signed in, and else with curl. No token is stored.
 #
 # POSIX sh only: it needs uname, sha256sum or shasum, and gh or curl.
 set -eu

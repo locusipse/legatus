@@ -6,25 +6,43 @@ local services. Each tool also installs and runs without it.
 
 ## Status
 
-Status (2026-12-25): the commands below are built and tested against fake
+Status (2026-12-28): the commands below are built and tested against fake
 tools and local release folders; `.`, `repair`, `catch-up`, `build` and
 following have also been tried against built Forma, Planar and Centurion, with a
 stand-in for the model. So has the screen `lgs` opens alone. No release is
-published. `.` has run against a real model a few times; `build`, `repair` and
-`catch-up` never, and nothing has run on Linux.
+published. `.` has run against a real model a few times. `build` has too: once
+on a test design of 12 units, before it reviewed its branch, and three times
+on a test project of five units with planted faults, in which it reviewed,
+asked, drafted a change and patched a unit. `repair` and `catch-up` never have,
+and nothing has run on Linux.
 
 ## Getting started
 
-The repository is private. Sign in with `gh auth login`, then:
+There is no release yet. When there is one:
 
 ```sh
-gh release download -R locusipse/legatus -p install.sh
+curl -fsSLO https://github.com/locusipse/legatus/releases/latest/download/install.sh
 sh install.sh
 ```
 
 It downloads `lgs`, checks its checksum and runs `lgs install`. Everything
 goes into `~/.legatus`, or into the folder `LEGATUS_HOME` names. Add
-`--modify-path` to put `~/.legatus/bin` on your `PATH`.
+`--modify-path` to put `~/.legatus/bin` on your `PATH`. Then check the install
+and, in a repository or a folder of repositories, start a project:
+
+```sh
+~/.legatus/bin/lgs check
+~/.legatus/bin/lgs .
+```
+
+The install needs `curl` or a signed-in GitHub CLI, and `sha256sum` or
+`shasum`. Work also needs:
+
+- `git`, with a name and an email to commit with;
+- an agent host, Claude Code or Codex (0.180.0 or later), signed in: `lgs .`,
+  `repair`, `catch-up` and `build` call models, which cost money;
+- on Linux, the system's libcurl, 7.85.0 or later with HTTPS, which Centurion
+  links.
 
 Platforms: macOS arm64, Linux arm64 and Linux x86-64.
 
@@ -47,7 +65,7 @@ If you have an install under `~/.centurion`, read
 | `lgs repair [project]` | Repairs links that point at nothing: a model proposes, you approve. `--all` looks at every project ([running work](docs/running.md#repairing-a-link)) |
 | `lgs catch-up [project]` | Brings a project's pinned links forward, with the fixes it needs, on one approval |
 | `lgs build [node] [project]` | Builds what of a project's design is not built: plans it, rehearses it, asks you before it starts, commits one unit at a time to a new branch, then has a reviewer that wrote none of it read the branch, patches the units whose code breaks their spec and reviews again, at most twice. What the design has to say is asked in Forma, and the next build first drafts the change that follows from your answer, for you to accept. Runs the evals' commands as you, with no sandbox ([running work](docs/running.md#building-a-design)) |
-| `lgs config list`, `set`, `unset`, `check` | Lists, sets, unsets and checks the settings of `lgs` and of every tool, through the tool that owns each ([settings](docs/settings.md)) |
+| `lgs config list`, `set`, `unset`, `check` | Lists, sets, unsets and checks the settings of `lgs`, Forma and Planar, through the tool that owns each ([settings](docs/settings.md)) |
 | `lgs follow <run>` | Shows work that was started and takes your answers; `--stop` stops it ([running work](docs/running.md)) |
 
 Exit codes: 0 done; 1 failed, a broken install,
@@ -67,8 +85,8 @@ from `PATH` and through `lgs` finds the same home. A value you have set
 yourself wins. Forma's program in `bin/` also names the install's
 Centurion, which Forma starts for an extraction.
 
-The released Forma and Planar do not read their setting yet, so they still use
-`~/.forma` and their usual ledger.
+Forma 0.2.0 and Planar up to 0.1.0-native.11 do not read their setting: they
+use `~/.forma` and their usual ledger. A Legatus release needs later ones.
 
 ## Services
 
@@ -87,8 +105,8 @@ viewers have been stopped by then. No process is ever signalled.
 `lgs planar explorer` opens Planar Explorer, a read-only page over the map of
 projects, and takes the page's own options, `--port N` and `--no-open`. It
 needs a Planar that has the command. The install holds the page and the Node.js
-it runs on, so nothing else is needed on `PATH`. A release made before Planar
-Explorer has no page; `lgs update` to a later one adds it.
+it runs on, so nothing else is needed on `PATH`. The page's own repository is
+[planar-explorer](https://github.com/locusipse/planar-explorer).
 
 ## Known limits
 

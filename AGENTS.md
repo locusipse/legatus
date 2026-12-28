@@ -1,6 +1,7 @@
 # AGENTS.md
 
-Guidance for agents working in legatus.
+Guidance for agents working in legatus. This repository is public: see
+[Contributing](CONTRIBUTING.md) and the [MIT license](LICENSE).
 
 ## What this repository is
 
@@ -32,6 +33,7 @@ It depends on the tools; none of them depends on it or names it. It holds work t
 | What changed | [CHANGELOG.md](CHANGELOG.md) |
 | Go style, layout and tests | [project-standards, Go](https://github.com/locusipse/project-standards/tree/main/go) |
 | Git, commits and pull requests | [project-standards, git](https://github.com/locusipse/project-standards/blob/main/general/git.md) |
+| Proposing a change | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 Register every new top-level document in this table.
 
