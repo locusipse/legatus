@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- An install holds the licences of the third-party code in `lgs`, in
+  `share/legatus/THIRD-PARTY-NOTICES.txt`, and a release has the file beside
+  `lgs-<platform>`. A component's archive holds its licence notices when the
+  component has them.
 - `lgs config list`, `set`, `unset` and `check` show, set, unset and check the settings of
   `lgs` and of every tool, through the tool's own `config` command. `config set`
   and `unset` change a setting that widens what a run may do only when a person

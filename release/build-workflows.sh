@@ -1,8 +1,10 @@
 #!/bin/sh
 # build-workflows.sh RELEASE OUT PLATFORM...
 #
-# Write OUT/legatus-RELEASE-PLATFORM.tar.gz, holding share/legatus/workflows,
-# Legatus's own workflows from workflows/, for each PLATFORM.
+# Write OUT/legatus-RELEASE-PLATFORM.tar.gz for each PLATFORM, holding
+# share/legatus/workflows, Legatus's own workflows from workflows/, and
+# share/legatus/THIRD-PARTY-NOTICES.txt, the licences of the third-party code
+# in lgs (notices.sh).
 set -eu
 # shellcheck source=common.sh
 . "$(dirname "$0")/common.sh"
@@ -21,6 +23,7 @@ cp -R "$REPO_ROOT/workflows" "$work/stage/share/legatus/workflows"
 # The evals and their recordings check the source; an install does not run them.
 find "$work/stage/share/legatus/workflows" -name '*_eval.lua' -exec rm {} +
 find "$work/stage/share/legatus/workflows" -depth -type d -name testdata -exec rm -r {} +
+sh "$RELEASE_DIR/notices.sh" "$work/stage/share/legatus/THIRD-PARTY-NOTICES.txt"
 for platform in "$@"; do
 	check_platform "$platform"
 	archive="$out/legatus-$release-$platform.tar.gz"

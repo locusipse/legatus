@@ -20,6 +20,8 @@ trap 'rm -rf "$work"' EXIT INT TERM
 
 make -C "$src" dist >&2
 [ -f "$src/dist/SHA256SUMS" ] || die "make dist wrote no dist/SHA256SUMS"
+[ -f "$src/dist/THIRD-PARTY-NOTICES.txt" ] ||
+	say "no licence notices: Planar $version writes none"
 for platform in "$@"; do
 	check_platform "$platform"
 	case $platform in
@@ -35,7 +37,14 @@ for platform in "$@"; do
 	mkdir -p "$work/stage/bin"
 	cp "$src/dist/$file" "$work/stage/bin/planar"
 	chmod 755 "$work/stage/bin/planar"
+	# The licences of what planar holds, when its make dist writes them.
+	files=bin
+	if [ -f "$src/dist/THIRD-PARTY-NOTICES.txt" ]; then
+		cp "$src/dist/THIRD-PARTY-NOTICES.txt" "$work/stage/"
+		files="bin THIRD-PARTY-NOTICES.txt"
+	fi
 	archive="$out/planar-$version-$platform.tar.gz"
-	COPYFILE_DISABLE=1 tar -czf "$archive" -C "$work/stage" bin
+	# shellcheck disable=SC2086 # $files is one or two plain names
+	COPYFILE_DISABLE=1 tar -czf "$archive" -C "$work/stage" $files
 	say "wrote $archive ($(sha256 "$archive"))"
 done
