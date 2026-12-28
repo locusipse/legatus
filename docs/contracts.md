@@ -333,7 +333,7 @@ home too long for a unix socket path (103 bytes) gets no socket.
 
 ## An install under ~/.centurion
 
-Offered by the retired installer; read by the migration
+Offered by the earlier installer (`ctrn`); read by the migration
 ([internal/migrate](../internal/migrate/migrate.go)).
 
 - Data and settings are everything but `bin/`, `share/`, `current`,
