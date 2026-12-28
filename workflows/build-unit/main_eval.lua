@@ -1,7 +1,8 @@
 -- The eval of the model turns of a build: a case holds what `lgs step
 -- build-look` gives the builder of a unit (first asking for a file, then
--- writing, then after a failure) and what it gives the judge (of code that is
--- wrong, and of code that holds).
+-- writing, then after a failure), what it gives the builder of a patch, what it
+-- gives the judge (of code that is wrong, and of code that holds) and what it
+-- gives the judge when asked whether a patch changed what a unit gives.
 --
 -- The checks are of structure and facts: that a builder asks only for files
 -- there are and writes inside the repository, that a judge gives a verdict for
@@ -57,12 +58,18 @@ return {
     "cases/build-repairs.json",
     "cases/judge-fails.json",
     "cases/judge-passes.json",
+    "cases/patch-writes.json",
+    "cases/gives-changed.json",
+    "cases/gives-same.json",
   },
   checks = {
     completed = function(_, output)
       return output.outcome == "completed", output.outcome
     end,
     reads_what_is_there = function(case, output)
+      if case.input.turn.role == "gives" then
+        return true
+      end
       local there = set_of(json.decode(case.input.turn.task).files)
       for _, path in ipairs(output.reply.read) do
         if not there[path] then
@@ -111,12 +118,23 @@ return {
       end
       return true
     end,
+    says_whether_it_gives_the_same = function(case, output)
+      if case.input.turn.role ~= "gives" then
+        return true
+      end
+      return output.reply.changed == case.expect.changed, output.reply.changed
+    end,
     told_only_its_own = function(case)
       local task = json.decode(case.input.turn.task)
       if case.input.turn.role == "judge" then
         return task.task == "judge" and task.failures == nil, "a judge's task"
       end
-      return task.task == "build" and task.evals == nil, "a builder's task"
+      if case.input.turn.role == "gives" then
+        return task.task == "gives" and task.failures == nil and task.findings == nil, "that question's task"
+      elseif case.input.turn.role == "patch" then
+        return task.task == "patch" and task.evals == nil, "the task of a patch"
+      end
+      return task.task == "build" and task.evals == nil and task.findings == nil, "a builder's task"
     end,
   },
 }

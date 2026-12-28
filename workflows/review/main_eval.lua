@@ -63,6 +63,9 @@ return {
         specs[unit.unit] = unit.spec
       end
       for _, finding in ipairs(output.reply.findings) do
+        if finding.quote ~= "" and finding.plan == "" then
+          return false, finding.title .. " has no plan of a patch"
+        end
         if #finding.evidence == 0 then
           return false, finding.title .. " shows nothing"
         end

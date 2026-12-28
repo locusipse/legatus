@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- `lgs build` patches what its review finds that blocks and breaks a line of a
+  unit's spec, and reviews again, at most two rounds in a run, inside the cost
+  limit. The units that require a patched one have their evals run again when
+  the patch changed what it gives. A patch is a commit of the unit with a
+  `Forma-Finding` line. What a review found and no later one found gone, and a
+  patch whose dependents are not checked, stay owed across runs, and the branch
+  is not ready. A reviewer names a finding that is gone by its ID. Merged work
+  owes nothing, unless what requires it is not merged.
+  With nothing to build, `lgs build` goes on from a recorded review, checks the
+  evals again without a reviewer, or checks what requires a unit whose patch was
+  not followed up. A review of an earlier design is not one of this design: a
+  new one is offered.
 - When every unit is built, `lgs build` has a reviewer that wrote none of it
   read the branch and report findings. With nothing to build and no review, it
   checks the evals and does the review. The result says the branch is ready to

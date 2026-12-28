@@ -162,11 +162,18 @@ func TestWhatStopsABuildEarly(t *testing.T) {
 // as it is now.
 func (b *builds) reviewed(id, branch string, lines ...string) {
 	b.t.Helper()
+	b.reviewedFor(b.d.Graph, id, branch, lines...)
+}
+
+// reviewedFor is reviewed, for the design with this graph, or for one that was
+// not kept when it is empty.
+func (b *builds) reviewedFor(graph, id, branch string, lines ...string) {
+	b.t.Helper()
 	tip, err := exec.Command("git", "-C", b.code, "rev-parse", branch).Output()
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	result, err := json.Marshal(map[string]any{"project": "PRJ-app", "reviewed": true,
+	result, err := json.Marshal(map[string]any{"project": "PRJ-app", "reviewed": true, "graph": graph,
 		"tips": map[string]string{"desk": strings.TrimSpace(string(tip))}, "lines": lines})
 	if err != nil {
 		b.t.Fatal(err)
@@ -242,6 +249,10 @@ func TestABuildThatIsCheckedOut(t *testing.T) {
 			b.reviewed("run-old", "forma/build-1", "Review: no blocking finding.")
 			git(b, "merge", "-q", "--ff-only", "forma/build-1")
 		}, "Review: no blocking finding.", "No review of"},
+		"checked out, reviewed for a design it did not keep": {func(b *builds) {
+			b.reviewedFor("", "run-old", "forma/build-1", "Review: no blocking finding.")
+			git(b, "checkout", "-q", "forma/build-1")
+		}, "does not say which design it was of", "Review: no"},
 		"built on after the review": {func(b *builds) {
 			b.reviewed("run-old", "forma/build-1", "Review: no blocking finding.")
 			git(b, "checkout", "-q", "forma/build-1")

@@ -36,7 +36,7 @@ var rehearsalLasts = 10 * time.Minute
 // The workflows of a build.
 const (
 	Workflow     = "legatus/build"
-	unitWorkflow = "legatus/build-unit"
+	UnitWorkflow = "legatus/build-unit"
 )
 
 // Rehearsed is what build-rehearse answers.
@@ -70,8 +70,11 @@ func (t Tools) rehearse(ctx context.Context, in stepInput) Rehearsed {
 	// out neither units nor the review.
 	j.MaxUSD = MostUSD
 	if j.Plan.Review != nil {
-		j.Plan.Review.Typical = 0
+		// Nor is what a recorded review would spare: the rehearsal has none.
+		j.Plan.Review.Typical, j.Plan.Review.Again, j.Plan.Review.Fix = 0, false, false
 	}
+	// What an earlier run left to check is of the real units.
+	j.Plan.Pending = nil
 	if j.Dir, err = os.MkdirTemp("", "lgs-rehearsal-"); err != nil {
 		return fail(err)
 	}
@@ -225,7 +228,7 @@ func (j job) run(ctx context.Context, units int) error {
 	if err := os.WriteFile(d.path("c", "config.toml"), []byte(config), 0o600); err != nil {
 		return err
 	}
-	if _, said, err := d.centurion(j.Centurion, "workflow", "install", Workflow, unitWorkflow, ReviewWorkflow); err != nil {
+	if _, said, err := d.centurion(j.Centurion, "workflow", "install", Workflow, UnitWorkflow, ReviewWorkflow); err != nil {
 		return step(loading, said, err)
 	}
 

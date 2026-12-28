@@ -141,6 +141,23 @@ func contained(ctx context.Context, repo, of, in string) (bool, error) {
 	return len(bytes.TrimSpace(outside)) == 0, nil
 }
 
+// Begins says whether a review of the span read covers one of the same tip: it
+// began no later.
+func (a Answer) Begins(ctx context.Context, read, now Span) (bool, error) {
+	if read.From == now.From {
+		return true, nil
+	}
+	i := slices.IndexFunc(a.Repositories, func(r Repository) bool { return r.Name == now.Repository })
+	if i < 0 || !objectName.MatchString(read.From) {
+		return false, nil
+	}
+	// A recorded commit can be of a clone that is gone: it covers nothing.
+	if _, err := tool.GitRead(ctx, a.Repositories[i].Path, nil, "--no-replace-objects", "cat-file", "-e", read.From+"^{commit}"); err != nil {
+		return false, nil
+	}
+	return contained(ctx, a.Repositories[i].Path, read.From, now.From)
+}
+
 // Covers says whether a review that read these tips read all that was built and
 // is in what is checked out: every tip is in it, and the commit of every unit
 // that is built is in the tip of its repository.
@@ -191,6 +208,7 @@ type reviewing struct {
 	spans []Span
 	units []*Unit // committed on the branches, in the order of the plan
 	gone  []goneUnit
+	open  []openFinding
 }
 
 // A goneUnit is a unit the design no longer has, whose build is on a branch.
@@ -490,6 +508,7 @@ type reviewTask struct {
 	EvalsMore    int                  `json:"evals_left_out_not_named,omitempty"`
 	UnitsGone    []goneUnit           `json:"units_gone"`
 	Opened       []openedFile         `json:"opened"`
+	Open         []openFinding        `json:"open_findings,omitempty"`
 }
 
 // The rooms of a task, in bytes: what does not fit in one is left out and named.
@@ -645,6 +664,7 @@ func (r *reviewing) view(read []ref, last bool) (task string, notShown []string,
 	}
 	for shift := 0; shift <= 20; shift++ {
 		t, unseen, err := r.at(read, roomsAt(shift))
+		t.Open = r.open
 		if err != nil {
 			return "", nil, err
 		}
@@ -786,14 +806,34 @@ type Evidence struct {
 // A Finding is one finding of a reviewer. Kind and Note are decided here, not
 // by the reviewer.
 type Finding struct {
+	ID       string     `json:"id,omitempty"` // by which a later reviewer names it
 	Units    []string   `json:"units"`
 	Blocking bool       `json:"blocking"`
 	Title    string     `json:"title"`
 	Detail   string     `json:"detail"`
 	Evidence []Evidence `json:"evidence"`
 	Quote    string     `json:"quote"`
+	Plan     string     `json:"plan,omitempty"` // of the patch, as the reviewer has it
 	Kind     string     `json:"kind,omitempty"`
 	Note     string     `json:"note,omitempty"`
+	Left     string     `json:"left,omitempty"` // why a patch of it was not made, when one was tried
+}
+
+// same reports whether two findings are one: the same words of the same units.
+func (f Finding) same(g Finding) bool {
+	sorted := func(units []string) []string { s := slices.Clone(units); slices.Sort(s); return s }
+	return f.Title == g.Title && f.Detail == g.Detail && slices.Equal(sorted(f.Units), sorted(g.Units))
+}
+
+// An openFinding is one that was reported and not fixed, as a later reviewer is
+// told of it.
+type openFinding struct {
+	ID     string   `json:"id"`
+	Units  []string `json:"units"`
+	Title  string   `json:"title"`
+	Detail string   `json:"detail"`
+	// A person has committed since: the reviewer says whether it is gone.
+	Changed bool `json:"changed,omitempty"`
 }
 
 // spaced is a text with every run of white space as one space.
@@ -901,7 +941,8 @@ func judged(f Finding, specs map[string]string) Finding {
 		}
 	}
 	out := Finding{Units: units, Blocking: f.Blocking, Title: line(f.Title, maxTitle), Detail: line(f.Detail, maxFound),
-		Evidence: []Evidence{}, Quote: line(f.Quote, maxFound), Kind: KindDesign}
+		Evidence: []Evidence{}, Quote: line(f.Quote, maxFound),
+		Plan: line(f.Plan, maxFound), Kind: KindDesign}
 	for i, e := range f.Evidence {
 		if i < maxEvidence {
 			out.Evidence = append(out.Evidence, Evidence{line(e.File, maxEvidenced), line(e.What, maxEvidenced)})
@@ -923,6 +964,37 @@ func judged(f Finding, specs map[string]string) Finding {
 	return out
 }
 
+// unasked says, of each finding whose code no repository of the review holds,
+// how it can leave: no reviewer can be asked whether it is gone.
+func (r *reviewing) unasked(findings []Finding) map[string]string {
+	out := map[string]string{}
+	for _, f := range findings {
+		var repositories, branches []string
+		reviewed := false
+		for _, u := range r.a.Units {
+			if slices.Contains(f.Units, u.Unit) && !slices.Contains(repositories, u.Repository) {
+				repositories = append(repositories, u.Repository)
+				reviewed = reviewed || slices.ContainsFunc(r.spans, func(s Span) bool { return s.Repository == u.Repository })
+			}
+		}
+		if reviewed || len(repositories) == 0 {
+			continue
+		}
+		// A build goes on only from a branch that holds all that is checked out,
+		// the latest such: a new one, numbered after all there are.
+		for _, repo := range r.a.Repositories {
+			if slices.Contains(repositories, repo.Name) {
+				branches = append(branches, fmt.Sprintf("%s%d of %s", BranchPrefix, repo.Last+1, repo.Name))
+			}
+		}
+		out[f.ID] = fmt.Sprintf("its code is merged, so no reviewer can be asked whether it is gone. Unless lgs build patches it, "+
+			"it stays until the design of %s changes, what requires it is merged too, or that repository is reviewed again: "+
+			"make a branch %s from what is checked out there, commit on it (an empty commit when the code is mended already) "+
+			"and check out your own branch again", strings.Join(f.Units, ", "), strings.Join(branches, ", "))
+	}
+	return out
+}
+
 // A verdict is what a review comes to.
 type verdict struct {
 	Ready bool     `json:"ready"`
@@ -933,7 +1005,9 @@ type verdict struct {
 // evidence is what a review comes to besides its findings.
 type evidence struct {
 	notShown, failing, unknown, unjudged, notRun []string
+	broken                                       []string // units not checked, or failing, with a patched unit they require
 	gone                                         []goneUnit
+	unasked                                      map[string]string // by finding ID, how one no reviewer is asked of leaves
 }
 
 // reviewSaid words a review of these findings, the blocking first, of which
@@ -952,6 +1026,9 @@ func reviewSaid(findings []Finding, listed int, e evidence) verdict {
 	}
 	if len(e.unknown) > 0 {
 		reasons = append(reasons, "it is not known whether the evals pass on the final code ("+strings.Join(capped(e.unknown), ", ")+")")
+	}
+	if len(e.broken) > 0 {
+		reasons = append(reasons, "a unit that requires a patched one was not checked, or does not pass, with it ("+strings.Join(capped(e.broken), ", ")+")")
 	}
 	if len(e.notShown) > 0 {
 		reasons = append(reasons, "part of the branch was not shown to the reviewer (named at the end)")
@@ -999,6 +1076,9 @@ func reviewSaid(findings []Finding, listed int, e evidence) verdict {
 		}
 		if f.Note != "" {
 			v.Lines = append(v.Lines, "  Note: "+f.Note+".")
+		}
+		if note := e.unasked[f.ID]; note != "" {
+			v.Lines = append(v.Lines, "  Note: "+note+".")
 		}
 	}
 	if over := len(findings) - listed; over > 0 {
@@ -1056,6 +1136,16 @@ func (x *step) review(spans []Span) (*reviewing, *stepRefusal, error) {
 	for _, u := range units {
 		names = append(names, u.Unit)
 	}
+	// And of what an open finding names, merged or not: a patch needs its spec.
+	if x.in.Prior != nil {
+		for _, f := range x.in.Prior.Findings {
+			for _, name := range f.Units {
+				if !slices.Contains(names, name) && slices.ContainsFunc(a.Units, func(u *Unit) bool { return u.Unit == name }) {
+					names = append(names, name)
+				}
+			}
+		}
+	}
 	if len(names) > 0 {
 		if a, refused, err = ask(names...); err != nil || refused != nil {
 			return nil, refused, err
@@ -1096,6 +1186,15 @@ func (x *step) reviewLook() (any, error) {
 	if err != nil || refused != nil {
 		return refused, err
 	}
+	owed, err := r.a.Owes(x.ctx, x.in.Prior, r.spans, nil)
+	if err != nil {
+		return nil, err
+	}
+	for i, f := range slices.Concat(owed.Stays, owed.Asked) {
+		if f.Blocking {
+			r.open = append(r.open, openFinding{f.ID, f.Units, f.Title, f.Detail, i >= len(owed.Stays)})
+		}
+	}
 	task, _, err := r.view(x.in.Read, x.in.Last)
 	if err != nil {
 		return nil, err
@@ -1128,9 +1227,36 @@ func (x *step) reviewSettle() (any, error) {
 	for _, u := range r.units {
 		specs[u.Unit] = u.Spec
 	}
+	owed, err := r.a.Owes(x.ctx, x.in.Prior, r.spans, x.in.Did)
+	if err != nil {
+		return nil, err
+	}
 	findings := []Finding{}
-	for _, f := range x.in.Findings {
-		findings = append(findings, judged(f, specs))
+	if x.in.Again {
+		// No reviewer read anything: all that the recorded one found stands.
+		findings = append(findings, slices.Concat(owed.Stays, owed.Asked)...)
+	} else {
+		for _, f := range owed.Stays {
+			if f.Blocking {
+				findings = append(findings, f)
+			}
+		}
+		for _, f := range owed.Asked {
+			if f.Blocking && !slices.Contains(x.in.Gone, f.ID) {
+				findings = append(findings, f)
+			}
+		}
+		open := slices.Clone(findings)
+		for _, f := range x.in.Findings {
+			f.ID = ""
+			if f = judged(f, specs); !slices.ContainsFunc(open, f.same) {
+				findings = append(findings, f)
+			}
+		}
+	}
+	last := 0
+	if x.in.Prior != nil {
+		last = lastID(identified(x.in.Prior.Findings))
 	}
 	slices.SortStableFunc(findings, func(a, b Finding) int {
 		switch {
@@ -1141,13 +1267,50 @@ func (x *step) reviewSettle() (any, error) {
 		}
 		return 1
 	})
-	said := evidence{notShown: notShown, gone: r.gone}
+	// Those that are new are numbered after all there were, in the order said.
+	for i := range findings {
+		if findings[i].ID == "" {
+			last++
+			findings[i].ID = "F" + strconv.Itoa(last)
+		}
+	}
+	said := evidence{notShown: notShown, gone: r.gone, unasked: r.unasked(findings)}
+	for _, p := range owed.Patches {
+		for _, name := range p.Unchecked {
+			if line := tool.Line(name, maxEvidenced); !slices.Contains(said.broken, line) {
+				said.broken = append(said.broken, line)
+			}
+		}
+	}
 	said.failing, said.unknown, said.unjudged, said.notRun = r.proven(x.in.RecordedTips)
+	units := []string{}
+	for _, u := range r.units {
+		units = append(units, u.Unit)
+	}
+	seen := map[string]string{}
+	for _, repo := range r.a.Repositories {
+		if repo.Base != "" {
+			seen[repo.Name] = repo.Base
+		}
+	}
+	for _, s := range r.spans {
+		seen[s.Repository] = s.Tip
+	}
 	// Fewer findings are written out while the answer is too large.
 	for listed := min(len(findings), maxFindings); ; listed-- {
 		v := reviewSaid(findings, listed, said)
-		answer := map[string]any{"findings": findings[:listed], "not_shown": capped(notShown),
-			"lines": v.Lines, "ready": v.Ready, "why": v.Why}
+		fix, err := x.fixes(r, findings[:listed])
+		if err != nil {
+			return nil, err
+		}
+		keys := map[string]string{}
+		for _, u := range r.a.Units {
+			keys[u.Unit] = u.Key
+		}
+		answer := map[string]any{"findings": findings[:listed], "not_shown": capped(notShown), "keys": keys, "seen": seen,
+			"lines": v.Lines, "ready": v.Ready, "why": v.Why, "units": units, "fix": fix,
+			// Whether checking the evals again could change the verdict.
+			"evals_open": len(said.failing)+len(said.unknown) > 0}
 		text, err := encoded(answer)
 		if err != nil {
 			return nil, err
@@ -1164,6 +1327,16 @@ type planReview struct {
 	Most float64 `json:"most_usd"` // the most the review may cost
 	// A review is not started with less than it typically costs.
 	Typical float64 `json:"typical_usd"`
+	// Nothing is built and a recorded review stands: it is not made again. Fix
+	// is that it has findings to patch.
+	Again bool `json:"again,omitempty"`
+	Fix   bool `json:"fix,omitempty"`
+}
+
+// reviewPlan is what a plan says of its review. The money for one is held back
+// here, for every plan.
+func reviewPlan(most, typical float64) *planReview {
+	return &planReview{Hold: reviewHoldUSD, Most: most, Typical: typical}
 }
 
 // evalSize is about the bytes of an eval in a task.

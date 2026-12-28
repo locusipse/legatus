@@ -243,6 +243,16 @@ func (a Answer) Current() (done int, all bool) {
 	return done, done == len(a.Selected)
 }
 
+// tooLow says why a limit of maxUSD does nothing of what a turn would, or "".
+func tooLow(maxUSD float64, does string) string {
+	least := reviewHoldUSD + LeastUSD
+	if maxUSD >= least-1e-9 {
+		return ""
+	}
+	return fmt.Sprintf("the limit of %.2f USD %s nothing: %.2f USD of it is held back for the review, and a turn needs %.2f. "+
+		"The least --max-cost that works is %.2f; --max-cost sets the limit, up to %.0f", maxUSD, does, reviewHoldUSD, LeastUSD, least, MostUSD)
+}
+
 // Ready says why the selected units that are not built cannot be built with a
 // limit of maxUSD, or gives the repositories they are in. Nothing is written: a
 // build is refused for it before it is started, and again by its plan.
@@ -302,9 +312,8 @@ func (a Answer) Ready(ctx context.Context, maxUSD float64) (kind, why string, in
 	}
 	// A limit need not pay for every unit: it builds what it can. With
 	// nothing to build, the review has all of it.
-	if least := reviewHoldUSD + LeastUSD; todo > 0 && maxUSD < least-1e-9 {
-		return "limit", fmt.Sprintf("the limit of %.2f USD builds nothing: %.2f USD of it is held back for the review, and a turn needs %.2f. "+
-			"The least --max-cost that works is %.2f; --max-cost sets the limit, up to %.0f", maxUSD, reviewHoldUSD, LeastUSD, least, MostUSD), nil, nil
+	if why := tooLow(maxUSD, "builds"); todo > 0 && why != "" {
+		return "limit", why, nil, nil
 	}
 	return "", "", in, nil
 }

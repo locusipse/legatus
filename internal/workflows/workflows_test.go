@@ -20,15 +20,15 @@ var frozen = map[string]struct {
 	version int
 	digest  string
 }{
-	"build":           {3, "63f8788580e356f5b2049faf5f3b834095f8786afe248ff66c2b8f4afd94097f"},
-	"build-unit":      {2, "740a5be41b788153fa765f389adbd0120494c8a6cf7dd1b83314d078340bdb5e"},
+	"build":           {4, "7043985a9a0693923bb46377df3995516e1b55d9f82a2cc1f7fbe885677c96a0"},
+	"build-unit":      {3, "df1770602c04212c81f0ae3c3e1d83ee4c4d59116a4018ab9ed8accaba99538c"},
 	"catch-up":        {3, "c10244d0aec7cbdcfb3e8f4023a3cbd14adb01fbda37d0200a67ae738a3e773d"},
 	"catch-up-draft":  {1, "b399c63f7415af9688dd6497721f3dec2a15ac9265f6b2ef5fbce3b7ec463570"},
 	"onboard":         {3, "2c0ef3053118d3440f88d720cf4b88011bc3d41b3fcdbfdf9a6e289f00b39a09"},
 	"onboard-propose": {1, "551590acab430cb2e51d6b46985195ab042784d894b84a94b3d30d6b7431e0cc"},
 	"repair":          {3, "6a0a06781ba30d4613715ca8a703c0f5fc8ef76b4fbf58cc1de91e3720b545ac"},
 	"repair-propose":  {1, "d2bbbd011a2494dd6c5604495af2dd44bd3ac11745f9b848d689c6839d4b1c0e"},
-	"review":          {1, "cdca5cfe3fd905fa396d3cdd646dd49f54c510895bfcb8cdc2a5f954fca7ff5a"},
+	"review":          {2, "142f794bd2bb4e169c0d9654673300452a8d610031f92066866ed8e9f35333dd"},
 }
 
 func TestAChangedWorkflowHasAChangedVersion(t *testing.T) {

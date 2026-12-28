@@ -119,7 +119,7 @@ func (a *app) tree() etcli.Cmd {
 				Run:         etcli.Handle(a.catchUp),
 			},
 			{
-				Name: "build", Desc: "Build the units of a project's design that are not built, and review them",
+				Name: "build", Desc: "Build the units of a project's design that are not built, review them and fix them",
 				LongDesc: "lgs build builds the units of the project, or of a node of its design and what it\n" +
 					"requires, that were never built or are stale. The node, or with none the whole\n" +
 					"project, must be green. It plans, rehearses against stand-ins, estimates the cost and\n" +
@@ -127,7 +127,9 @@ func (a *app) tree() etcli.Cmd {
 					"Each unit is built on a new branch, forma/build-<n>; nothing is merged or pushed.\n" +
 					"Eval commands run on this machine as you, with no sandbox.\n" +
 					"When every unit is built, a reviewer that wrote none of it reads the branch as a whole\n" +
-					"and reports findings; with nothing to build and no review, the run checks the evals and reviews.\n\n" +
+					"and reports findings; with nothing to build and no review, the run checks the evals and reviews.\n" +
+					"A unit whose code breaks a line of its spec is patched and the branch reviewed again, at most\n" +
+					"two times, inside the cost limit. The one question covers this too.\n\n" +
 					"One argument alone is a project when forma knows a project by it, and else a node of\n" +
 					"the current directory's project. Run it again to come back to a build under way.",
 				Flags: []etcli.Flag{

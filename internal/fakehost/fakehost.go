@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,17 @@ type Replies struct {
 	// Review is what the reviewer answers, a turn each: the answer of a turn is
 	// the one after the files it was given. With none it finds nothing.
 	Review []Review `json:"review"`
+	// Reviews is what the reviewer answers review by review, when it is set:
+	// those of the last count for all after it. It goes before Review.
+	Reviews [][]Review `json:"reviews"`
+	// Patch is what the builder of a patch writes, by unit: content by path. A
+	// unit with none writes the files of Build.
+	Patch map[string]map[string]string `json:"patch"`
+	// Wrong makes the builder of a patch say that a unit's finding is wrong.
+	Wrong map[string]string `json:"wrong"`
+	// Gives is what the judge answers when asked whether a patch changed what a
+	// unit gives, by unit: "yes", "no" or "unsure", else "no".
+	Gives map[string]string `json:"gives"`
 	// NoVerdicts makes the judge answer with none.
 	NoVerdicts bool `json:"no_verdicts"`
 }
@@ -51,6 +63,7 @@ type Replies struct {
 type Review struct {
 	Read     []map[string]string `json:"read"`
 	Findings []map[string]any    `json:"findings"`
+	Gone     []string            `json:"gone"` // the open findings it says are gone
 	Fails    string              `json:"fails,omitempty"`
 	USD      float64             `json:"usd,omitempty"`
 }
@@ -155,8 +168,9 @@ type task struct {
 	Opened   []struct {
 		Path, Content string
 	} `json:"opened"`
-	Evals []struct{ ID string }
-	Facts struct {
+	Evals    []struct{ ID string }
+	Findings []json.RawMessage `json:"findings"`
+	Facts    struct {
 		Repositories []struct{ Repository string }
 	}
 }
@@ -244,6 +258,33 @@ func answer(file string, in io.Reader, out io.Writer) error {
 			edits = append(edits, map[string]string{"node": x.Nodes[id].ID, "manifest": manifest, "text": e.Text})
 		}
 		said = map[string]any{"edits": edits, "why": reply.Why}
+	case "gives":
+		changed := r.Gives[x.Unit]
+		if changed == "" {
+			changed = "no"
+		}
+		said = map[string]any{"changed": changed, "why": "the stand-in says so"}
+	case "patch":
+		files := r.Patch[x.Unit]
+		if files == nil {
+			files = r.Build[x.Unit]
+		}
+		// "{n}" in a content is the number of the patch's turn.
+		turns := 1
+		if data, err := os.ReadFile(file + ".patches"); err == nil {
+			turns += len(data)
+		}
+		if err := os.WriteFile(file+".patches", []byte(strings.Repeat("x", turns)), 0o600); err != nil {
+			return err
+		}
+		write := []map[string]string{}
+		if r.Wrong[x.Unit] == "" {
+			for path, content := range files {
+				content = strings.ReplaceAll(content, "{n}", strconv.Itoa(turns))
+				write = append(write, map[string]string{"path": path, "content": content})
+			}
+		}
+		said = map[string]any{"read": []string{}, "write": write, "delete": []string{}, "wrong": r.Wrong[x.Unit]}
 	case "build":
 		files := r.Build[x.Unit]
 		if files == nil {
@@ -262,6 +303,20 @@ func answer(file string, in io.Reader, out io.Writer) error {
 		said = map[string]any{"read": read, "write": write, "delete": []string{}}
 	case "review":
 		reply := Review{}
+		if len(r.Reviews) > 0 {
+			// The first turn of a review is the one that has opened nothing.
+			n := 0
+			if data, err := os.ReadFile(file + ".reviews"); err == nil {
+				n = len(data)
+			}
+			if len(x.Opened) == 0 {
+				n++
+				if err := os.WriteFile(file+".reviews", []byte(strings.Repeat("x", n)), 0o600); err != nil {
+					return err
+				}
+			}
+			r.Review = r.Reviews[min(max(n, 1), len(r.Reviews))-1]
+		}
 		// A turn that is given what it asked for has had the answers before.
 		at := 0
 		for at < len(r.Review)-1 && len(r.Review[at].Read) > 0 && len(x.Opened) >= len(r.Review[at].Read) {
@@ -276,7 +331,15 @@ func answer(file string, in io.Reader, out io.Writer) error {
 		if reply.Findings == nil {
 			reply.Findings = []map[string]any{}
 		}
-		said = map[string]any{"read": reply.Read, "findings": reply.Findings}
+		for _, f := range reply.Findings {
+			if _, ok := f["plan"]; !ok {
+				f["plan"] = ""
+			}
+		}
+		if reply.Gone == nil {
+			reply.Gone = []string{}
+		}
+		said = map[string]any{"read": reply.Read, "findings": reply.Findings, "gone": reply.Gone}
 		switch reply.Fails {
 		case FailsDies:
 			return fmt.Errorf("it died")
@@ -306,7 +369,7 @@ func answer(file string, in io.Reader, out io.Writer) error {
 	default:
 		return fmt.Errorf("unknown task %q", x.Task)
 	}
-	if r.BuildUSD > 0 && (x.Task == "build" || x.Task == "judge" || x.Task == "review") {
+	if r.BuildUSD > 0 && slices.Contains([]string{"build", "judge", "review", "patch", "gives"}, x.Task) {
 		cost = r.BuildUSD
 	}
 	return standin.Result(out, said, cost)

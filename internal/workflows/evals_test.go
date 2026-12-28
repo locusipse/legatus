@@ -21,12 +21,14 @@ func TestMain(m *testing.M) {
 var replies = fakehost.Replies{
 	// The builder of the model reads before it writes.
 	Reads: map[string][]string{"model": {"README.md"}},
+	Patch: map[string]map[string]string{"search": {"search.txt": "find\n"}},
+	Gives: map[string]string{"search": "yes", "model": "no"},
 	// The reviewer opens a file, then finds a line of a spec broken.
 	Review: []fakehost.Review{
 		{Read: []map[string]string{{"repository": "desk", "path": "README.md"}}},
 		{Findings: []map[string]any{{"units": []string{"model"}, "blocking": true, "title": "A book can be lost",
 			"detail": "The file says so.", "evidence": []any{map[string]any{"file": "model.txt", "what": "its line"}},
-			"quote": "A book is never lost."}}},
+			"quote": "A book is never lost.", "plan": "Keep the book in model.txt."}}},
 	},
 	Repair: map[string][]fakehost.Repair{
 		"create_order": {{Items: []string{"place_order"}, Why: "It creates an order from a cart."}},

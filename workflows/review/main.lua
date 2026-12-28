@@ -14,6 +14,15 @@
 --          fails and nothing was left unseen,
 --          "cost_usd", "notes"}
 --
+-- With input "prior": {"findings", "tips", "keys", "seen"}, what the latest completed
+-- review of this work kept: `lgs step` decides from the commits since what of it
+-- the branch still owes, and the reviewer is told. "did" is what the runs of the
+-- unit workflow did to units. With input "again": {"read",
+-- "unopened"} no model is called: the findings of "prior" stand, and the verdict
+-- follows from them and the results as they are now; with other commits than the
+-- "tips" it read there is no review. The result also has "keys", "seen", "fix": the
+-- units a round of fixing would work on, and "findings": all that is owed.
+--
 -- With input {"turn": {"task", "budget_usd"}} it takes that one model turn and
 -- answers it: the eval beside this file checks what a review sends.
 --
@@ -23,6 +32,29 @@
 local wf = require("centurion.workflow")
 
 local TURN_BUDGET, LEAST_BUDGET = 1, 0.05
+
+-- An empty list must stay a list when it is written again, and one that was
+-- read is no list until it is said to be.
+local function listed_findings(findings)
+  for _, each in ipairs(findings) do
+    each.units, each.evidence = json.array(each.units or {}), json.array(each.evidence or {})
+  end
+  return json.array(findings)
+end
+
+local function listed_fix(waves)
+  for _, wave in ipairs(waves) do
+    for _, u in ipairs(wave) do
+      u.waits = json.array(u.waits)
+      for _, each in ipairs(u.findings) do
+        each.evidence = json.array(each.evidence or {})
+      end
+      u.findings = json.array(u.findings)
+    end
+    json.array(wave)
+  end
+  return json.array(waves)
+end
 
 local turns = 0
 local function model_turn(task, budget_usd)
@@ -58,13 +90,19 @@ Rules:
 - "blocking" is true only when the branch must not be merged as it is.
 - "quote" is the line of a unit's spec that the code breaks, copied exactly, and empty when no line of a spec says
   otherwise. A finding about what the specs do not say has no quote.
-- "evidence" names what shows the finding: a file and what in it.]]
+- "evidence" names what shows the finding: a file and what in it.
+- "open_findings", when the task has them, were reported before and not fixed: do not report them again. A person has
+  changed the code since one that is marked "changed": name its "id" in "gone" when it is no longer so. Every other one
+  stays, and so does one that you do not name.
+- "plan" says for a finding with a quote how the unit's code is patched: which files change and how, in a few sentences.
+  It is empty for any other finding.]]
 
-  local schema = object({ "read", "findings" }, {
+  local schema = object({ "read", "findings", "gone" }, {
+    gone = list(text),
     read = list(object({ "repository", "path" }, { repository = text, path = text })),
-    findings = list(object({ "units", "blocking", "title", "detail", "evidence", "quote" }, {
+    findings = list(object({ "units", "blocking", "title", "detail", "evidence", "quote", "plan" }, {
       units = list(text), blocking = { type = "boolean" }, title = text, detail = text,
-      evidence = list(object({ "file", "what" }, { file = text, what = text })), quote = text,
+      evidence = list(object({ "file", "what" }, { file = text, what = text })), quote = text, plan = text,
     })),
   })
 
@@ -116,7 +154,8 @@ Rules:
   end
   for _, each in ipairs(said.findings) do
     if type(each) ~= "table" or type(each.units) ~= "table" or type(each.blocking) ~= "boolean" or type(each.title) ~= "string"
-      or type(each.detail) ~= "string" or type(each.evidence) ~= "table" or type(each.quote) ~= "string" then
+      or type(each.detail) ~= "string" or type(each.evidence) ~= "table" or type(each.quote) ~= "string"
+      or type(each.plan) ~= "string" then
       return invalid()
     end
     for _, unit in ipairs(each.units) do
@@ -131,7 +170,14 @@ Rules:
     end
     each.units, each.evidence = json.array(each.units), json.array(each.evidence)
   end
-  done.reply = { read = json.array(said.read), findings = json.array(said.findings) }
+  local gone = {}
+  for _, id in ipairs(type(said.gone) == "table" and said.gone or {}) do
+    if type(id) ~= "string" then
+      return invalid()
+    end
+    gone[#gone + 1] = id
+  end
+  done.reply = { read = json.array(said.read), findings = json.array(said.findings), gone = json.array(gone) }
   return done
 end
 
@@ -188,19 +234,43 @@ if #scope.scope == 0 then
   return ended({ why = "no build branch holds anything that is not checked out" })
 end
 local spans = json.array(scope.scope)
-
+local prior = nil
+if input.prior then
+  prior = { findings = listed_findings(input.prior.findings or {}), tips = input.prior.tips or {},
+    keys = input.prior.keys or {}, seen = input.prior.seen }
+end
+-- A verdict is said again only of the commits it is of.
+if input.again then
+  local read_then, now = prior and prior.tips or {}, scope.tips
+  local same = true
+  for name, tip in pairs(read_then) do
+    same = same and now[name] == tip
+  end
+  for name, tip in pairs(now) do
+    same = same and read_then[name] == tip
+  end
+  if not same then
+    return ended({ why = "the branch changed since its review" })
+  end
+end
 local read, asked = json.array({}), {}
 local why, findings, retried = nil, nil, false
+local again = input.again
 -- The findings of a turn that also asked for files, and what it asked for that
 -- it was never given: they count when no turn follows it.
 local held, unopened = nil, json.array({})
-for turn = 1, scope.turns do
+local gone = json.array({})
+if again then
+  findings, held, unopened = json.array({}), nil, json.array(again.unopened or {})
+  read = json.array(again.read or {})
+end
+for turn = 1, again and 0 or scope.turns do
   local money = math.min(TURN_BUDGET, input.budget_usd - cost)
   if money < LEAST_BUDGET then
     why, findings = "the cost limit leaves no turn", held
     break
   end
-  local given = step("look", { scope = spans, read = read, last = turn == scope.turns })
+  local given = step("look", { scope = spans, read = read, last = turn == scope.turns, prior = prior })
   if given.refused then
     why = given.why
     break
@@ -213,6 +283,7 @@ for turn = 1, scope.turns do
     cost = cost + done.cost_usd
   end
   if done.outcome == "completed" then
+    gone = done.reply.gone
     if #done.reply.read == 0 then
       findings = done.reply.findings
       break
@@ -253,12 +324,15 @@ end
 
 local settled = step("settle", {
   scope = spans, read = read, findings = findings, unopened = unopened,
-  recorded_tips = input.recorded_tips,
+  recorded_tips = input.recorded_tips, again = again ~= nil, round = input.round, prior = prior, gone = gone,
+  did = json.array(input.did or {}),
 })
 if settled.refused then
   return ended({ why = settled.why })
 end
 return ended({
-  reviewed = true, ready = settled.ready, why = settled.why, tips = scope.tips, findings = json.array(settled.findings),
+  reviewed = true, ready = settled.ready, why = settled.why, tips = scope.tips, findings = listed_findings(settled.findings),
   not_shown = json.array(settled.not_shown), lines = json.array(settled.lines),
+  graph = input.graph, scope = spans, read = read, unopened = unopened, units = json.array(settled.units),
+  fix = listed_fix(settled.fix), evals_open = settled.evals_open, keys = settled.keys, seen = settled.seen,
 })
