@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/locusipse/legatus/internal/links"
 	"github.com/locusipse/legatus/internal/tool"
 )
 
@@ -52,6 +53,13 @@ type stepInput struct {
 	Last     bool      `json:"last"`
 	Findings []Finding `json:"findings"`
 	Unopened []ref     `json:"unopened"` // asked for by a last turn, and not given
+	// Of settle: the findings were sorted, and what the second looks answered.
+	Sorted bool     `json:"sorted"`
+	Looks  []second `json:"looks"`
+	// Of steer: what the review says waits in Forma.
+	Waits []string `json:"waits"`
+	// Of the draft steps: what a model drafted.
+	Draft links.Draft `json:"draft"`
 	// Of plan: the recorded review of the branches as they are.
 	Recorded *Recorded `json:"recorded"`
 	// Of record: the judged evals of units that were checked after a patch.
@@ -128,7 +136,13 @@ var needs = map[string][]string{
 	"build-clean":   {"branch"},
 	"build-gives":   {"unit", "graph", "base"},
 	"build-say":     nil,
+	"build-steer":   {"graph"},
+	"build-answers": nil,
+	"build-draft":   nil,
+	"build-follow":  nil,
 	"review-scope":  {"graph"},
+	"review-sort":   {"graph"},
+	"review-check":  {"graph"},
 	"review-look":   {"graph"},
 	"review-settle": {"graph"},
 }
@@ -188,8 +202,16 @@ func (x *step) dispatch(name string) (any, error) {
 		return x.reviewScope()
 	case "review-look":
 		return x.reviewLook()
+	case "review-sort":
+		return x.reviewSort()
+	case "review-check":
+		return x.reviewCheck()
 	case "review-settle":
 		return x.reviewSettle()
+	case "build-answers":
+		return x.answers()
+	case "build-draft", "build-follow":
+		return x.draft(name == "build-follow")
 	}
 	spec := ""
 	if name == "build-look" || name == "build-gives" {
@@ -205,6 +227,8 @@ func (x *step) dispatch(name string) (any, error) {
 		return stepRefusal{"graph-changed", "the design changed since the build was planned"}, nil
 	case name == "build-record":
 		return x.record()
+	case name == "build-steer":
+		return x.steer()
 	}
 	u := x.find(x.in.Unit)
 	if u.ID == "" {

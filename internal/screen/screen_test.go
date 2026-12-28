@@ -16,6 +16,7 @@ import (
 	etui "github.com/locusipse/etui-go"
 
 	"github.com/locusipse/legatus/internal/fakedaemon"
+	"github.com/locusipse/legatus/internal/links"
 	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/run"
 	"github.com/locusipse/legatus/internal/service"
@@ -85,6 +86,42 @@ func newWorld(t *testing.T) *world {
 	t.Cleanup(w.s.end)
 	w.projects([]map[string]any{project("PRJ-lib", "lib"), project("PRJ-app", "app", "api", "web")})
 	return w
+}
+
+// What the latest build left to the person is said on its project, and that it
+// can go on once all of it is decided.
+func TestAProjectWhoseBuildWaits(t *testing.T) {
+	w := newWorld(t)
+	const open, down = "a-book-is-lost-11111111-22222222", "the-hour-differs-11111111-33333333"
+	w.s.Left = func(context.Context, []links.Project) (map[string][]string, error) {
+		return map[string][]string{"PRJ-lib": {open, down}}, nil
+	}
+	record := func(id, name, status string) string {
+		return `{"id":"` + id + `","kind":"question","name":"` + name + `","status":"` + status + `","options":["` + links.LeaveDesign + `"],"answer":"` + links.LeaveDesign + `"}`
+	}
+	query := func(first string) {
+		w.write("l/bin/forma", "#!/bin/sh\ncase \"$1 $3 $4\" in\n"+
+			"'query status '*) echo '{\"nodes\":["+record("Q-1", open, "")+","+record("Q-2", down, "")+"]}'; exit ;;\n"+
+			"'query record Q-1') echo '{\"records\":["+record("Q-1", open, first)+"]}'; exit ;;\n"+
+			"'query record Q-2') echo '{\"records\":["+record("Q-2", down, "answered")+"]}'; exit ;;\nesac\n"+
+			strings.TrimPrefix(formaStand, "#!/bin/sh\n"), 0o755)
+	}
+	status := func() string {
+		for _, i := range w.items(viewProjects) {
+			if i.ID == "PRJ-lib" {
+				return i.Status
+			}
+		}
+		return "no line"
+	}
+	query("open")
+	if got := status(); got != "1 to decide" || !strings.Contains(w.detail(viewProjects, "PRJ-lib"), open) {
+		t.Error(got, w.detail(viewProjects, "PRJ-lib"))
+	}
+	query("answered")
+	if got := status(); got != "can go on" || !strings.Contains(w.detail(viewProjects, "PRJ-lib"), "b goes on with it") {
+		t.Error(got, w.detail(viewProjects, "PRJ-lib"))
+	}
 }
 
 // repository makes a repository with a commit, and returns its path.

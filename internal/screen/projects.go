@@ -35,10 +35,49 @@ func (s *Source) projectList(ctx context.Context) (list []links.Project, partial
 	for _, p := range list {
 		names[p.ID] = p.Name
 	}
+	decisions := s.decisions(ctx, forma, list)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.names = names
+	s.names, s.left = names, decisions
 	return list, partial, nil
+}
+
+// left is what the latest build of a project left to the person.
+type left struct {
+	open []string // the names in Forma of what is not decided
+}
+
+// decisions reads what is left of the builds that wait for the person. The list
+// is as good without it, so what cannot be read in time is not said.
+func (s *Source) decisions(ctx context.Context, forma string, list []links.Project) map[string]left {
+	if s.Left == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, extraWait)
+	defer cancel()
+	of, err := s.Left(ctx, list)
+	if err != nil {
+		return nil
+	}
+	out := map[string]left{}
+	for _, p := range list {
+		names := of[p.ID]
+		if len(names) == 0 {
+			continue
+		}
+		asked, err := links.Tools{Forma: forma, Home: s.Home}.Asked(ctx, p)
+		if err != nil {
+			continue
+		}
+		l := left{}
+		for _, a := range asked {
+			if a.Waits() && slices.Contains(names, a.Name) {
+				l.open = append(l.open, a.Name)
+			}
+		}
+		out[p.ID] = l
+	}
+	return out
 }
 
 // listing is one read of the projects for their section. Its answer is set
@@ -255,6 +294,23 @@ func (s *Source) project(l *lines, p links.Project, here, old bool, about string
 			item.Status, item.Tone = "here, old", etui.Neutral
 		}
 		d.WriteString("It is the project of the current directory.\n")
+	}
+	s.mu.Lock()
+	of, waits := s.left[p.ID]
+	s.mu.Unlock()
+	if waits {
+		// The list has room for a few words, so they stand for "here", which the
+		// detail says too.
+		item.Status, item.Tone = "can go on", etui.Attention
+		if n := len(of.open); n > 0 {
+			item.Status = fmt.Sprintf("%d to decide", n)
+			d.WriteString("Its last build waits for you to decide in Forma, which o opens. b says how to settle one that was answered without an option:\n")
+			for _, name := range of.open {
+				d.WriteString("  " + quoted(name) + "\n")
+			}
+		} else {
+			d.WriteString("All that its last build left to you is decided: b goes on with it.\n")
+		}
 	}
 	fmt.Fprintf(&d, "Folder: %s\nRepositories: %d\n", quotedPath(p.Folder), len(p.Repositories))
 	for _, r := range p.Repositories {

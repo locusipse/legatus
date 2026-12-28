@@ -37,6 +37,7 @@ var needBuild = []run.Need{
 	{Tool: "forma", Args: []string{"units", "-h"}},
 	{Tool: "forma", Args: []string{"green", "-h"}},
 	{Tool: "forma", Args: []string{"results", "-h"}},
+	{Tool: "forma", Args: []string{"ask", "-h"}},
 	{Tool: "centurion", Args: []string{"delivery", "start", "--help"}},
 }
 
@@ -119,7 +120,17 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	}
 	p, node, err := named(ctx, t, args.Node, args.Project)
 	if err != nil {
-		return err
+		// A change that was cut short may leave a design that forma cannot read.
+		notes, failed := t.RecoverAll(ctx)
+		for _, note := range notes {
+			a.say("%s", note)
+		}
+		if len(notes) == 0 || failed != nil {
+			return errors.Join(err, failed)
+		}
+		if p, node, err = named(ctx, t, args.Node, args.Project); err != nil {
+			return err
+		}
 	}
 	// One build of a project at a time.
 	req := run.Request{
@@ -138,6 +149,12 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	}
 	// What an earlier build left when it was stopped with nobody looking.
 	a.tidy(ctx, c, t, req, p.ID)
+	switch note, err := t.Recover(ctx, p.ID); {
+	case err != nil:
+		return err
+	case note != "":
+		a.say("%s", note)
+	}
 
 	g, err := t.Green(ctx, p.Folder, node)
 	if err != nil {
@@ -156,6 +173,24 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	case !answer.Committed:
 		return fmt.Errorf("the design has changes that are not committed: commit or restore them in %s, then run lgs build again", p.Folder)
 	}
+	asked, err := t.Asked(ctx, answer)
+	if err != nil {
+		return err
+	}
+	// An answer whose change is not made comes first: what is built follows it.
+	drafts := answer.Unfollowed(node, asked)
+	for _, line := range build.Undecided(asked, p.Folder) {
+		a.say("%s", line)
+	}
+	if node != "" {
+		if line := answer.Elsewhere(asked); line != "" {
+			a.say("%s", line)
+		}
+	}
+	if drafts > 0 {
+		req.Limit = fmt.Sprintf("the models cost at most %.2f USD in all; %s; planning and the rehearsal call none, and nothing is built before you approve",
+			max, build.DraftCost(drafts, max))
+	}
 	var recorded, prior *review
 	var did []build.Did
 	done, all := answer.Current()
@@ -164,7 +199,8 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		return err
 	}
 	switch {
-	case all:
+	case drafts > 0 && len(unmerged) == 0:
+	case all && drafts == 0:
 		if len(unmerged) == 0 {
 			return a.checkedOut(ctx, c, p.ID, answer, done)
 		}
@@ -201,13 +237,20 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		if did, err = didBefore(ctx, c, answer); err != nil {
 			return err
 		}
-		owed, err := answer.Owes(ctx, &prior.Recorded, unmerged, did)
+		owed, err := answer.Owes(ctx, &prior.Recorded, unmerged, did, asked)
 		if err != nil {
 			return err
 		}
-		// Something is left to do: fixing, checking the evals again, or what
+		// What a review found and did not keep is found again by another, and by
+		// nothing else: without it the branch is never called ready.
+		if prior.Cut > 0 && !owed.Blocks() {
+			a.say("the last review found more than is kept: the branch is reviewed again")
+			break
+		}
+		// Something is left to do: fixing, checking the evals again, asking what
+		// was not asked, saying the verdict without what was turned down, or what
 		// requires a patched unit.
-		if prior.Fixable() || prior.EvalsOpen || len(owed.Patches) > 0 {
+		if owed.Patchable() || prior.EvalsOpen || owed.Changes(prior.Recorded) {
 			recorded = prior
 			break
 		}
@@ -248,7 +291,7 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 			return err
 		}
 	}
-	input := map[string]any{"project": p.ID, "node": node, "max_cost_usd": max, "env": env, "did": did}
+	input := map[string]any{"project": p.ID, "node": node, "max_cost_usd": max, "env": env, "did": did, "drafts": drafts > 0}
 	if prior != nil {
 		prior.Lines = nil
 		input["prior"] = prior

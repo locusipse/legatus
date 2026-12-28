@@ -89,21 +89,27 @@ func TestAReviewWithOneRepositoryMerged(t *testing.T) {
 // The patch that the latest review read is amended: what it found is still asked
 // of, not the review before it.
 func TestTheLatestReviewCountsAfterARewrite(t *testing.T) {
+	// Its second patch writes what is there, so it is none: the finding stays. One
+	// about the design would be asked in Forma, and no build starts then.
+	latest := breaks("shelf.model", "")
+	latest["title"] = "Another line is wrong"
 	w := newInstall(t, fakehost.Replies{Patch: patched("shelf.model"),
-		Reviews: reviews(found(breaks("shelf.model", "")), found(aboutDesign("shelf.model")), found())})
+		Reviews: reviews(found(breaks("shelf.model", "")), found(latest), found())})
 	_, repo := w.shelf(part{name: "model"})
 	w.wrapHost()
 	term := w.begin(repo)
 	approve(term)
 	finished(t, term, "Built: shelf.model")
+	says(t, term, "Another line is wrong", "not ready to merge: 1 blocking finding")
 	w.onBuildBranch(repo, "forma/build-1", func(tmp string) {
 		w.write("person/shelf.model.txt", "amended\n")
 		w.run(tmp, "git", "commit", "-q", "-a", "--amend", "--no-edit")
 	})
+	w.replies(fakehost.Replies{Wrong: map[string]string{"shelf.model": "The line holds."}, Reviews: reviews(found())})
 	term = w.begin(repo)
 	approve(term)
 	finished(t, term, "Nothing was built now")
-	says(t, term, "The design is silent", "not ready to merge")
+	says(t, term, "Another line is wrong", "not ready to merge")
 	if got := w.result(repo).Review; got.Ready {
 		t.Errorf("%+v", got)
 	}
@@ -112,11 +118,13 @@ func TestTheLatestReviewCountsAfterARewrite(t *testing.T) {
 // Two findings of one title: saying one is gone keeps the other.
 func TestOneGoneOfTwoFindingsWithOneTitle(t *testing.T) {
 	same := func(unit string) map[string]any {
-		f := aboutDesign(unit)
+		f := breaks(unit, "")
 		f["title"], f["detail"] = "An error is dropped", "It is dropped in "+unit
 		return f
 	}
-	w := newInstall(t, fakehost.Replies{Reviews: reviews(found(same("shelf.model"), same("shelf.clock")))})
+	// Neither is patched.
+	wrong := map[string]string{"shelf.model": "The line holds.", "shelf.clock": "The line holds."}
+	w := newInstall(t, fakehost.Replies{Wrong: wrong, Reviews: reviews(found(same("shelf.model"), same("shelf.clock")))})
 	_, repo := w.shelf(part{name: "model"}, part{name: "clock"})
 	w.wrapHost()
 	term := w.begin(repo)
@@ -128,7 +136,7 @@ func TestOneGoneOfTwoFindingsWithOneTitle(t *testing.T) {
 	})
 	// The reviewer names model's by what the task calls it: its ID, else its title.
 	gone := "An error is dropped"
-	w.replies(fakehost.Replies{Reviews: [][]fakehost.Review{{{Gone: []string{"F1", gone}}}}})
+	w.replies(fakehost.Replies{Wrong: wrong, Reviews: [][]fakehost.Review{{{Gone: []string{"F1", gone}}}}})
 	term = w.begin(repo)
 	approve(term)
 	finished(t, term, "Nothing was built now")

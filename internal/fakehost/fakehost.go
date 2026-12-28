@@ -54,6 +54,12 @@ type Replies struct {
 	// Gives is what the judge answers when asked whether a patch changed what a
 	// unit gives, by unit: "yes", "no" or "unsure", else "no".
 	Gives map[string]string `json:"gives"`
+	// Second is what a second look answers, by the title of the finding: a turn
+	// each, as Review. With none it says that the design has a gap.
+	Second map[string][]Second `json:"second"`
+	// Answers is the drafts of the change that follows from answered questions,
+	// with none one that edits nothing.
+	Answers []CatchUp `json:"answers"`
 	// NoVerdicts makes the judge answer with none.
 	NoVerdicts bool `json:"no_verdicts"`
 }
@@ -66,6 +72,23 @@ type Review struct {
 	Gone     []string            `json:"gone"` // the open findings it says are gone
 	Fails    string              `json:"fails,omitempty"`
 	USD      float64             `json:"usd,omitempty"`
+}
+
+// Second is one answer of a second look. An edit names its node by the name of
+// its unit. Fails is as for a Repair.
+type Second struct {
+	Read      []map[string]string `json:"read"`
+	Is        string              `json:"is"`
+	Unit      string              `json:"unit"`
+	Quote     string              `json:"quote"`
+	Plan      string              `json:"plan"`
+	Question  string              `json:"question"`
+	Options   []string            `json:"options"`
+	Recommend int                 `json:"recommend"`
+	Undo      string              `json:"undo"`
+	Edits     []Edit              `json:"edits"`
+	Why       string              `json:"why"`
+	Fails     string              `json:"fails,omitempty"`
 }
 
 // Repair is what replaces an item.
@@ -170,9 +193,33 @@ type task struct {
 	} `json:"opened"`
 	Evals    []struct{ ID string }
 	Findings []json.RawMessage `json:"findings"`
+	Finding  struct{ Title string }
+	Units    []struct{ Unit, Node string }
+	Last     bool
 	Facts    struct {
 		Repositories []struct{ Repository string }
 	}
+}
+
+// edits words the edits as a model gives them.
+func (x task) edits(list []Edit) ([]map[string]string, error) {
+	edits := []map[string]string{}
+	for _, e := range list {
+		id := slices.IndexFunc(x.Nodes, func(n struct{ ID, Name string }) bool { return n.Name == e.Node })
+		if id < 0 {
+			continue
+		}
+		manifest := ""
+		if e.Manifest != nil {
+			m, err := json.Marshal(e.Manifest)
+			if err != nil {
+				return nil, err
+			}
+			manifest = string(m)
+		}
+		edits = append(edits, map[string]string{"node": x.Nodes[id].ID, "manifest": manifest, "text": e.Text})
+	}
+	return edits, nil
 }
 
 func pick[T any](list []T, at int) (T, bool) {
@@ -241,23 +288,47 @@ func answer(file string, in io.Reader, out io.Writer) error {
 		if !ok {
 			return fmt.Errorf("no draft")
 		}
-		edits := []map[string]string{}
-		for _, e := range reply.Edits {
-			id := slices.IndexFunc(x.Nodes, func(n struct{ ID, Name string }) bool { return n.Name == e.Node })
-			if id < 0 {
-				continue
-			}
-			manifest := ""
-			if e.Manifest != nil {
-				m, err := json.Marshal(e.Manifest)
-				if err != nil {
-					return err
-				}
-				manifest = string(m)
-			}
-			edits = append(edits, map[string]string{"node": x.Nodes[id].ID, "manifest": manifest, "text": e.Text})
+		edits, err := x.edits(reply.Edits)
+		if err != nil {
+			return err
 		}
 		said = map[string]any{"edits": edits, "why": reply.Why}
+	case "answers":
+		reply, _ := pick(r.Answers, len(x.Feedback))
+		edits, err := x.edits(reply.Edits)
+		if err != nil {
+			return err
+		}
+		said = map[string]any{"edits": edits, "why": reply.Why}
+	case "check", "question":
+		reply, ok := pick(r.Second[x.Finding.Title], 0)
+		if x.Last && ok {
+			reply = r.Second[x.Finding.Title][len(r.Second[x.Finding.Title])-1]
+		}
+		if !ok {
+			reply = Second{Is: "gap", Question: "What is meant?", Options: []string{"Say it in the design."}, Recommend: 1, Undo: "cheap"}
+		}
+		for _, u := range x.Units {
+			x.Nodes = append(x.Nodes, struct{ ID, Name string }{u.Node, u.Unit})
+		}
+		edits, err := x.edits(reply.Edits)
+		if err != nil {
+			return err
+		}
+		if reply.Read == nil {
+			reply.Read = []map[string]string{}
+		}
+		if reply.Options == nil {
+			reply.Options = []string{}
+		}
+		said = map[string]any{"read": reply.Read, "is": reply.Is, "unit": reply.Unit, "quote": reply.Quote, "plan": reply.Plan,
+			"question": reply.Question, "options": reply.Options, "recommend": reply.Recommend, "undo": reply.Undo, "edits": edits, "why": reply.Why}
+		switch reply.Fails {
+		case FailsDies:
+			return fmt.Errorf("it died")
+		case FailsShape:
+			said = map[string]any{"is": "code"}
+		}
 	case "gives":
 		changed := r.Gives[x.Unit]
 		if changed == "" {
@@ -332,8 +403,10 @@ func answer(file string, in io.Reader, out io.Writer) error {
 			reply.Findings = []map[string]any{}
 		}
 		for _, f := range reply.Findings {
-			if _, ok := f["plan"]; !ok {
-				f["plan"] = ""
+			for _, name := range []string{"plan", "repeats"} {
+				if _, ok := f[name]; !ok {
+					f[name] = ""
+				}
 			}
 		}
 		if reply.Gone == nil {
@@ -369,7 +442,7 @@ func answer(file string, in io.Reader, out io.Writer) error {
 	default:
 		return fmt.Errorf("unknown task %q", x.Task)
 	}
-	if r.BuildUSD > 0 && slices.Contains([]string{"build", "judge", "review", "patch", "gives"}, x.Task) {
+	if r.BuildUSD > 0 && slices.Contains([]string{"build", "judge", "review", "patch", "gives", "check", "question"}, x.Task) {
 		cost = r.BuildUSD
 	}
 	return standin.Result(out, said, cost)

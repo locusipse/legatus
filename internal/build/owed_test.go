@@ -265,7 +265,7 @@ func (c owedCase) check(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	owed, err := a.Owes(ctx, prior, spans, did)
+	owed, err := a.Owes(ctx, prior, spans, did, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

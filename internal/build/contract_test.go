@@ -87,7 +87,7 @@ func TestTheAnswerOfGreenOfTheContract(t *testing.T) {
 	}
 
 	no := green("green.json", 1)
-	if no.Green || no.Graph != "65488907720a1291f505fd8cb546ad1df0a6db3b16d4e0c7bee55783444ed380" || no.Node == nil || no.Node.Name != "desk-rules" {
+	if no.Green || no.Graph != "9865cb80d04fde5dca2c5212b76ce082401dfdf027cb0f48c0ba41f64c881c8e" || no.Node == nil || no.Node.Name != "desk-rules" {
 		t.Fatalf("%+v %+v", no, no.Node)
 	}
 	want := []string{

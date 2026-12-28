@@ -1,0 +1,13 @@
+{
+  "name": "second-conflict",
+  "expect": {
+    "is": "conflict"
+  },
+  "input": {
+    "turn": {
+      "second": true,
+      "task": "{\"task\": \"check\", \"last\": true, \"finding\": {\"units\": [\"clock\", \"model\"], \"title\": \"No unit gives the day\", \"detail\": \"The model keeps a day and the clock gives hours only.\", \"evidence\": [{\"file\": \"clock.txt\", \"what\": \"what it gives\"}]}, \"units\": [{\"unit\": \"clock\", \"repository\": \"desk\", \"path\": \"\", \"spec\": \"# clock\\n\\ntells the hour\\n\\n## Invariants\\n\\n- The hour is given from 0 to 23.\\n\", \"node\": \"LIB-2\", \"manifest\": \"{\\\"intent\\\": \\\"tells the hour\\\"}\", \"text\": \"\"}, {\"unit\": \"model\", \"repository\": \"desk\", \"path\": \"\", \"spec\": \"# model\\n\\nkeeps when a book was lent\\n\\n## Invariants\\n\\n- A day is kept with each book.\\n\", \"node\": \"LIB-1\", \"manifest\": \"{\\\"intent\\\": \\\"keeps when a book was lent\\\"}\", \"text\": \"\"}], \"files\": [\"desk: clock.txt\", \"desk: model.txt\"], \"opened\": [{\"repository\": \"desk\", \"path\": \"clock.txt\", \"content\": \"gives the hour from 0 to 23\\n\"}, {\"repository\": \"desk\", \"path\": \"model.txt\", \"content\": \"asks the clock for the day\\n\"}]}",
+      "budget_usd": 0.5
+    }
+  }
+}

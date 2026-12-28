@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `lgs build` asks you in Forma what its review finds that the design has to
+  say. A blocking finding about more than one unit gets a second look, which
+  says whether the code of one breaks its spec. A gap becomes an open question
+  and a conflict a proposed change, and the run ends waiting. A finding you turn
+  down blocks nothing until a spec of its units changes. A unit that such a
+  finding names is not patched before you decided. After any other answer
+  the next `lgs build` drafts the change of the design and asks you to accept it
+  before it plans. A review now costs at most 3 USD. The screen says which
+  projects wait for you and which can go on.
 - `lgs build` patches what its review finds that blocks and breaks a line of a
   unit's spec, and reviews again, at most two rounds in a run, inside the cost
   limit. The units that require a patched one have their evals run again when
@@ -27,6 +36,8 @@
   reads, so that an approval is not taken for a plan that is stale.
 - A stopped or killed `lgs repair` or `lgs catch-up` is put back again with a
   Forma that commits what it accepts, also one left stuck by an earlier `lgs`.
+- A stopped `lgs repair` or `lgs catch-up` leaves no empty folder in `graph/`,
+  which kept Forma from reading the project.
 - Ctrl-C in a program opened from the screen no longer closes the screen on a
   busy machine, nor answers the "Press Enter" that follows.
 - Planar's map opens projects with the install's Forma when `~/.legatus/bin` is

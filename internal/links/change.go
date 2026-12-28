@@ -186,17 +186,36 @@ func (t Tools) drop(ctx context.Context, folder, text string) (drop, error) {
 	return d, t.ask(ctx, &d, "intake", folder, d.id)
 }
 
+// A statement names the lines of a drop, counted from 1, whose words say a part
+// of a node.
+type statement struct {
+	Node  string `json:"node"`
+	Part  string `json:"part"`
+	First int    `json:"first"`
+	Last  int    `json:"last"`
+	Words string `json:"words"`
+}
+
 // propose makes an open proposal of the edits in the graph of folder, under
-// name, and returns its ID. An error says why forma refused them.
-func (t Tools) propose(ctx context.Context, folder string, d drop, name, why string, edits []Edit) (string, error) {
+// name, and returns its ID. An error says why forma refused them. A decision
+// that they add needs a statement: words of the drop that say it.
+func (t Tools) propose(ctx context.Context, folder string, d drop, name, why string, edits []Edit, said ...statement) (string, error) {
+	if said == nil {
+		said = []statement{}
+	}
 	set, err := json.Marshal(map[string]any{
 		"graph": d.Graph, "name": name, "text": why, "undo": "cheap",
-		"edits": edits, "statements": []any{},
+		"edits": edits, "statements": said,
 	})
 	if err != nil {
 		return "", err
 	}
 	out, err := t.forma(ctx, set, "propose", "--edits", "-", "--from", d.id, "--json", folder)
+	return proposed(out, err)
+}
+
+// proposed reads the answer of forma propose.
+func proposed(out []byte, err error) (string, error) {
 	var made struct {
 		ID      string `json:"id"`
 		Applies bool   `json:"applies"`
@@ -218,13 +237,13 @@ func (t Tools) propose(ctx context.Context, folder string, d drop, name, why str
 
 // apply proposes the edits, accepts them and commits the graph. forma commits
 // what it accepted (an older one does not), and git what is left.
-func (t Tools) apply(ctx context.Context, tx *transaction, d drop, why, message string, edits []Edit) error {
+func (t Tools) apply(ctx context.Context, tx *transaction, d drop, why, message string, edits []Edit, said ...statement) error {
 	// Written down first: forma's commit is known by it.
 	tx.j.Proposal = "lgs-" + random()
 	if err := tx.t.save(tx.j); err != nil {
 		return err
 	}
-	id, err := t.propose(ctx, tx.j.Project.Folder, d, tx.j.Proposal, why, edits)
+	id, err := t.propose(ctx, tx.j.Project.Folder, d, tx.j.Proposal, why, edits, said...)
 	if err != nil {
 		return err
 	}

@@ -29,7 +29,9 @@ Offered by each component; relied on by `lgs install`
 ### Links between projects
 
 Used by `lgs repair` and `lgs catch-up` ([internal/links](../internal/links)).
-`lgs` opens no file of a project.
+`lgs` opens no file of a project but the specs, which Forma generates: before it
+commits the ones a change of the design makes, it compares what is there and not
+committed with what Forma writes, to leave the person's work alone.
 
 | Relied on | Used for |
 |---|---|
@@ -101,10 +103,12 @@ The repositories themselves are only read, with git, at `HEAD`: `config --get`,
 ### What a build reads and writes
 
 Used by `lgs build` ([internal/build](../internal/build)). `lgs` reads no file
-of Forma's and imports none of its code.
+of Forma's but the generated specs, as [above](#links-between-projects), when
+the change that follows from an answer is made. It imports none of Forma's code.
 
 What a build reads was built and tested against Forma
-`70356d1ea3fe27830c6c041bf23102c5830d66db`; an older Forma has no `forma units`.
+`4f03f4d4d62df605d496c492fc0397c3bea28496`. An older Forma may have no
+`forma ask`, and `lgs build` refuses one without it.
 
 | Relied on | Used for |
 |---|---|
@@ -114,7 +118,15 @@ What a build reads was built and tested against Forma
 | `head`, `base`, `from`, `last` of a repository and `built.commit` of a unit, with git's `merge-base` and `rev-list` | what a review reads: from where the build's branch left `head` to its tip, and the units committed in that; whether a recorded review read what is checked out; the units, by the `Forma-Unit` trailer of the branch's commits, that the design no longer has; what a branch owes, by the `Forma-Unit`, `Forma-Key` and `Forma-Finding` trailers of the commits in the history of each repository |
 | `results` of `forma units`, with the graph it is of | the evals that fail on the final code or have no pass of it, and what the reviewer is told of each |
 | `forma results <folder> <file>` | loading what was found; the builder writes the whole file, with what it keeps of the loaded one, as runner `lgs build` |
-| `-h` of the three succeeds | refusing an older Forma |
+| `forma ask --json <folder> -` with `name`, `text`, `about`, `options`, `recommend`, `undo`: writes a question and commits nothing, answers `id`; leaves `graph` and the units' keys as they are | asking what a review leaves to the person |
+| `forma propose --base <copy> --name N --text - --undo U --json <folder> <changed copy>`: a proposed change without a drop; `id`, `applies` | proposing the change that settles a conflict. From a drop, a rejected change would make the drop new again |
+| `forma query <folder> status` (`nodes` with `id`, `kind`, `name`) and `forma query <folder> record <id>` (`records` with `status`, `text`, `options`, `answer`, `notes`, `about`) | what was asked before, and what was decided. `about` has the IDs and the names of now. A proposal's is only what it writes, so all the units of its finding are read from the line `Unit IDs:` of the text, which `lgs` wrote: an ID outlives a rename |
+| A question whose `about` names a node that is not there is an error of the graph | what was asked of a deleted unit cannot be lost: the person names another node in it first |
+| `key` of a unit changes when its spec says something else, or that of a unit it requires, or when the placement gives it another repository, path or language, and not when a node's file has another form | whether a decision still holds. The name of a question also ends in the digest of these keys and that of the finding's title and detail, so what is asked of other specs has another name |
+| `forma units` with `FORMA_HOME` naming a folder whose `projects/` holds a copy of the project: `id` and `key` of each unit, with no repository there | whether the specs of what was asked about say something else since it was decided, or asked while it is open: the keys at the commit that first holds the question or proposal with the status and `answer` it has now, against those of the last commit |
+| A decision that `cites` a question (`ref`), as `forma intake` shows a decision's manifest | whether the change that follows from an answer was made, also of a question that `forma record <folder> <id> answered` closed without `--answer` |
+| `forma propose --edits` with an added decision and its statement, `forma record <folder> <id> accepted`, `forma spec <copy>` | drafting and making that change, as `lgs repair` does. The specs are written in a copy of the commit and taken over from there |
+| `-h` of `units`, `green`, `results` and `ask` succeeds | refusing an older Forma |
 
 The record of what is built is the commits of the branches `forma/build-<n>`,
 numbered over all of a project's repositories. One commit is one unit, also
@@ -212,7 +224,7 @@ on the daemon's socket `<database>.sock`, with the scope `local`
 | `run.start_bundle` with `bundle`, `input`, `request_key` and `budget` (the members of the delivery profile); the same key and input give the same run | starting |
 | `daemon.hold` keeps the daemon up while its connection is open | following |
 | `centurion.run.get` (`centurion.run.v1`) and `run.follow` of each run in it, with sequences without gaps | following |
-| `run.list` with `status` `completed` and `bundle.list`, which lists every installed version that is not retired, each with its own `definition_id`; a run's `result` | whether a build's branch was reviewed: a completed `legatus/review` run of the project whose `reviewed` is true, whose `tips` are the branches' tips and whose `scope` begins no later than the difference now does, or, for what is checked out, are in it and hold every built unit. Its `graph`, `findings`, `fix` and `evals_open` say what is left to do, and are given to the next run as its input; the findings, `keys` and `tips` of the latest of this work, also when the tips are no longer the branches', are what the next review goes on from. `lgs` keeps no record of its own, so a run Centurion no longer holds counts for nothing |
+| `run.list` with `status` `completed` and `bundle.list`, which lists every installed version that is not retired, each with its own `definition_id`; a run's `result` | whether a build's branch was reviewed: a completed `legatus/review` run of the project whose `reviewed` is true, whose `tips` are the branches' tips and whose `scope` begins no later than the difference now does, or, for what is checked out, are in it and hold every built unit. Its `graph`, `findings`, `fix`, `evals_open` and `waits` say what is left to do, and are given to the next run as its input; the findings, `keys` and `tips` of the latest of this work, also when the tips are no longer the branches', are what the next review goes on from. `lgs` keeps no record of its own, so a run Centurion no longer holds counts for nothing |
 | the same of completed `legatus/build-unit` runs, their `units`' `unit`, `state`, `commit`, `changed` and `at` | what a branch owes: a `changed` that is false settles that `commit` alone; a unit that `holds`, was `patched` or `built` was checked with every commit that its `at` holds |
 | `turns` with `run_id` and `started_at_ms`; `centurion.run.get` of a turn's run gives its latest `step.key` and its own `turns` | naming the unit each model of a build works on |
 | `result.result` is what the workflow finished with; a failure's `error.message` says why | the run screen |
@@ -224,7 +236,7 @@ on the daemon's socket `<database>.sock`, with the scope `local`
 | `centurion.turn@1` over `turn.call` with `response_schema` and `max_budget_usd`; `workflow.children` with narrowed `grants`; `wf.gate`, whose answer has the reason | the model turns and approvals |
 | A run starts at most 64 child runs | putting a large build's units in fewer of them |
 | `centurion --daemon never --database D delivery start <name> --input J --key K --local --wait --json` runs in its own process up to a gate or the end; `gate approve <run> --local`; `workflow install` | a build's rehearsal |
-| `workflow.children` of `legatus/build-unit@3` and `legatus/review@2`; a bundle's version rises with every change to its files: `legatus/build` is at 4, `legatus/build-unit` at 3, `legatus/review` at 2 | the units, the patches and the reviews of a build |
+| `workflow.children` of `legatus/build-draft@1`, `legatus/build-unit@3` and `legatus/review@3`; a bundle's version rises with every change to its files: `legatus/build` is at 5, `legatus/build-draft` at 1, `legatus/build-unit` at 3, `legatus/review` at 3 | the drafts that follow from answers, the units, the patches and the reviews of a build |
 | `centurion eval` replays `testdata/<entry>_eval/recordings.jsonl` beside a bundle; a function of an eval's `checks` returns true or false | the evals of the model steps |
 | An agent host is the program `CENTURION_CLAUDE` or `CENTURION_CODEX` names, else `claude` or `codex` on the daemon's `PATH` | checking before a start |
 
@@ -247,6 +259,7 @@ runs when its section is shown, or on its key.
 | `planar map -h` succeeds with the help of `map` when there is one; a planar without it says `unknown subcommand`, or answers with its own help, whose first line is `planar`. `planar map` shows the map and writes nothing | `m` |
 | Of a serving daemon: `welcome.ops` lists `run.list` and `bundle.list`; `run.list` with `status` `live`, `limit` and `after` (`runs` with `id`, `definition_id`, `root_run_id`, `status`, `input`, `created_at`, and `next`); `bundle.list` (`bundles` with `name`, `definition_id`; a retired bundle is not listed, and its runs are named from the home's records or counted); a run that waits for the person is `waiting_user` | Work |
 | With no daemon: `centurion --database <database> --daemon never --json run list`, an array of the unfinished runs with the same fields, `[]` when there is none | Work |
+| `run.list` with `status` `completed`, or with no daemon `run list --all`: the `result` of the latest `legatus/build` of a project, whose `waiting` names what it asked; `forma query` as [a build](#what-a-build-reads-and-writes) uses it, for those projects only | whether a project waits for a decision or can go on |
 | A run's `input` names what it works on as `project`, `projects`, `folder` and `node` | Work |
 | What `lgs ps` relies on | Services |
 

@@ -480,7 +480,7 @@ func TestABuildIsReviewed(t *testing.T) {
 	_, repo := w.shelf(part{name: "model"}, part{name: "search", requires: "model"})
 	w.wrapReview()
 	term := w.begin(repo)
-	says(t, term, "The review: typically", "at most 2.00; 1.00 USD is held back for it")
+	says(t, term, "The review: typically", "at most 3.00; 1.00 USD is held back for it")
 	approve(term)
 	finished(t, term, "Built: shelf.model")
 	said := []string{"Review: the branch is not ready to merge: 1 blocking finding.", "No file (the code of shelf.model breaks its spec)",
@@ -497,11 +497,10 @@ func TestABuildIsReviewed(t *testing.T) {
 		t.Fatal(got)
 	}
 	refs, turns := w.refsOf(repo), w.turns()
-	out := w.run(repo, w.lgs, "build")
-	for _, want := range append(said, "their branch was reviewed", "nothing was changed and no model was called") {
-		if !strings.Contains(out, want) {
-			t.Error("no", want, "in", out)
-		}
+	// What is between the units waits for the person, and is not asked again.
+	out, err := w.lgsIn(repo, "build").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "open question: apart-") {
+		t.Error(err, string(out))
 	}
 	if w.turns() != turns || w.refsOf(repo) != refs {
 		t.Error("asking again called a model or wrote")
@@ -611,7 +610,9 @@ func TestAReviewThatIsCutShort(t *testing.T) {
 
 // result is the result of the latest build's run, as Centurion keeps it.
 func (w *world) result(repo string) (out struct {
-	Review struct {
+	State   string            `json:"state"`
+	Waiting []json.RawMessage `json:"waiting"`
+	Review  struct {
 		Reviewed bool     `json:"reviewed"`
 		Ready    bool     `json:"ready"`
 		Why      string   `json:"why"`
@@ -791,7 +792,7 @@ func TestAReviewOfAnOlderBundleStillCounts(t *testing.T) {
 	if err != nil || rerr != nil {
 		t.Fatal(manifest, err, rerr)
 	}
-	newer := strings.Replace(string(data), `"version": 2,`, `"version": 3,`, 1)
+	newer := strings.Replace(string(data), `"version": 3,`, `"version": 4,`, 1)
 	if newer == string(data) {
 		t.Fatal(string(data))
 	}

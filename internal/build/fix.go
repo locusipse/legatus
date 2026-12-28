@@ -40,8 +40,10 @@ type fixUnit struct {
 	Was        string   `json:"was"`      // its commit
 	Waits      []string `json:"waits"`    // what it requires directly, of the units here
 	Required   bool     `json:"required"` // a built unit requires it
-	Findings   []fixed  `json:"findings"`
-	Typical    float64  `json:"typical_usd"`
+	// A finding about its design waits for the person: it is not patched.
+	Held     bool    `json:"held,omitempty"`
+	Findings []fixed `json:"findings"`
+	Typical  float64 `json:"typical_usd"`
 	// Of a unit whose patch was not followed up: whether what it gives changed
 	// is asked. Through: what requires a changed unit is checked also through it,
 	// whether it changed or not.
@@ -77,12 +79,12 @@ func judgedUnit(u *Unit) bool {
 }
 
 // fixes are the units a round would work on, in waves: those with a finding
-// that is patched, and every built unit that requires one of them, also through
-// others. Units of one wave do not require each other.
-func (x *step) fixes(r *reviewing, findings []Finding) ([][]fixUnit, error) {
+// that may be patched now, and every built unit that requires one of them, also
+// through others. Units of one wave do not require each other.
+func (x *step) fixes(r *reviewing, findings []Finding, held map[string]bool) ([][]fixUnit, error) {
 	of := map[string][]fixed{}
-	for _, f := range findings {
-		if fixable(f) && len(of[f.Units[0]]) < maxPatched {
+	for _, f := range patchable(findings, held) {
+		if len(of[f.Units[0]]) < maxPatched {
 			of[f.Units[0]] = append(of[f.Units[0]], fixed{f.Title, f.Detail, f.Quote, f.Plan, f.Evidence})
 		}
 	}
@@ -99,6 +101,7 @@ func (x *step) fixes(r *reviewing, findings []Finding) ([][]fixUnit, error) {
 		var units []fixUnit
 		for _, u := range wave {
 			f := fixUnitOf(r.a, u, in)
+			f.Held = held[u.Unit]
 			if of[u.Unit] != nil {
 				f.Findings = of[u.Unit]
 				tip := f.Base
@@ -167,7 +170,7 @@ func (x *step) pending(owed Owed) [][]fixUnit {
 	if len(owed.Patches) == 0 {
 		return nil
 	}
-	patches := map[string]OwedPatch{}
+	patches, held := map[string]OwedPatch{}, held(owed.findings())
 	var names []string
 	for _, p := range owed.Patches {
 		patches[p.Unit], names = p, append(names, p.Unit)
@@ -178,6 +181,7 @@ func (x *step) pending(owed Owed) [][]fixUnit {
 		var units []fixUnit
 		for _, u := range wave {
 			f := fixUnitOf(x.u, u, in)
+			f.Held = held[u.Unit]
 			p, ok := patches[u.Unit]
 			f.Ask, f.Gave, f.Through = ok && !p.Changed, ok && p.Changed, len(f.Waits) > 0
 			if f.Ask {
@@ -201,7 +205,7 @@ func followUp(pending [][]fixUnit) string {
 			if u.Ask {
 				asked = append(asked, u.Unit)
 			}
-			if u.Through {
+			if u.Through && !u.Held {
 				checked = append(checked, u.Unit)
 			}
 		}
@@ -218,11 +222,11 @@ func followUp(pending [][]fixUnit) string {
 }
 
 // triedBefore names the findings of a review that were tried and not fixed:
-// approving a run tries those on a unit's code again.
+// approving a run tries them again.
 func triedBefore(findings []Finding) string {
 	var out []string
 	for _, f := range findings {
-		if f.Left != "" && fixable(f) {
+		if f.Left != "" {
 			out = append(out, fmt.Sprintf("%s: %s (%s)", f.Units[0], tool.Quoted(f.Title), tool.Line(f.Left, maxSaid)))
 		}
 	}

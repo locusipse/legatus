@@ -340,7 +340,7 @@ func TestThePlanOfAReview(t *testing.T) {
 		return p, p["cost"].(string)
 	}
 	p, cost := plan(10)
-	if !strings.Contains(cost, "The review: typically 0.") || !strings.Contains(cost, "at most 2.00; 1.00 USD is held back") || p["review"].(map[string]any)["hold_usd"] != 1.0 {
+	if !strings.Contains(cost, "The review: typically 0.") || !strings.Contains(cost, "at most 3.00; 1.00 USD is held back") || p["review"].(map[string]any)["hold_usd"] != 1.0 {
 		t.Fatal(cost)
 	}
 	// Also at a low limit: the units are what builds less, and the question
