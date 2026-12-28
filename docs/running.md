@@ -290,10 +290,16 @@ accept the node, or all of the design with no node: when it does not, `lgs`
 says what is open and starts nothing. An open question is decided in Forma's
 queue, which `forma` on the project shows; a missing or stale spec is written
 with `forma spec`. With nothing to build it says so and starts no run, unless
-something is left to do with the build's branch: it has no review yet, its
-review found something to [patch](#fixing), a patch was not
-[followed up](#what-a-branch-owes), or evals did not pass or were not known
-to.
+something is left to do:
+
+- an answer of yours changes the design and the change is not made: it is
+  [drafted](#what-you-decide) first;
+- the build's branch has no review, or none of the design as it is now;
+- its review found something to [patch](#fixing), or more than is kept;
+- its review left something to you that is not asked in Forma yet, or that you
+  have [decided](#what-you-decide) since;
+- a patch was not [followed up](#what-a-branch-owes);
+- evals did not pass or were not known to.
 
 Asking again while a build of the project is under way joins it: it keeps the
 node and the options it was started with, and says so when others are given. To
@@ -310,15 +316,21 @@ require them, and no other.
 
 ### What happens
 
-1. One run plans, then rehearses: the same workflows against stand-ins, in a
+When you answered a question of an earlier build so that the design changes, the
+run starts with that change: a model drafts it, a gate of its own shows it, and
+once you accept it, it is applied and committed in the project's folder
+([what you decide](#what-you-decide)). Without such an answer there is no draft
+and no first gate.
+
+1. The run plans, then rehearses: the same workflows against stand-ins, in a
    temporary home and database, with no model and no eval's command. A
    rehearsal that fails stops the run.
-2. One gate shows the units in order, the repositories and the new branch, the
+2. A gate shows the units in order, the repositories and the new branch, the
    commands the evals run, the rehearsal's result, what the models are likely to
    cost, the typical and the most one review can cost, and the most they may
    cost in all, reviews and rounds of fixing included, with what a round
-   typically costs. Until you approve, nothing is written in a repository and no
-   model is called.
+   typically costs. Until you approve, nothing is written in a repository, and
+   no model is called but for the draft above.
 3. Units that do not require each other are built at the same time, four at
    most. Each has a detached worktree under `work/builds/` of the Legatus home.
 4. The builder is a model with no tool. It is given the unit's spec, the names
@@ -337,6 +349,9 @@ require them, and no other.
    are loaded into Forma (`forma results`), and the worktrees are removed.
 8. When every unit of the run is built, the branch is [reviewed](#the-review),
    and what the review finds the code to break is [patched](#fixing).
+9. What the design has to say is asked in Forma, after the last commit of the
+   run. While anything there waits for you the run ends **waiting**, and the
+   branch is not ready to merge ([what you decide](#what-you-decide)).
 
 The branch is `forma/build-<n>`, from your `HEAD`, or from an earlier build
 branch that holds it. Your checkout and your branches are not touched, and
@@ -586,7 +601,8 @@ Then run `lgs build` again:
   compares Forma's keys of the units with those at the commit that holds your
   decision. When one says something else, also of a unit they require, the finding
   blocks and you are asked anew; a node's file in another form is no change. A new
-  name of a unit or of what is above it is in its spec, so that counts as one. A
+  name of a unit or of what is above it is in its spec, so that counts as one, and
+  so does moving the unit in the placement: another repository, path or language. A
   finding that the code breaks a line of a spec is never turned down this way: a
   design that stays as it is still binds.
 - **A change accepted**: its units are stale. They are built again and the whole
@@ -600,7 +616,9 @@ Then run `lgs build` again:
   its own question. Drafting takes at most three turns of 0.50 USD, inside the
   limit; what it typically costs is printed before the run starts. A node over
   20 KB, or past 100 KB in all, is not given to the model and not edited: the
-  question names it, and the decision alone is made for it.
+  question names it, and the decision alone is made for it. `lgs build <node>`
+  drafts only for the answers about its units, and names the others: a build
+  without a node drafts for all.
 
 Forma answers a question once. What no command does any more, you write in the
 project's folder, and `lgs build` goes on from it. It prints these with the
