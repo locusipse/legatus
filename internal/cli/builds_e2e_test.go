@@ -57,8 +57,10 @@ func (w *world) shelf(parts ...part) (folder, repo string) {
 		}
 		w.node(folder, ids[p.name], "library", p.name, deskSystem, more)
 	}
-	w.commitDesign(folder)
+	// Committed with the design, so that the folder is clean for a test that
+	// looks: lgs itself leaves a profile uncommitted.
 	w.profiled(folder, "desk", "two")
+	w.commitDesign(folder)
 	return folder, repo
 }
 

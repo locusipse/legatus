@@ -56,9 +56,9 @@ func (w *world) desk() (folder, repo string) {
 		"invariants": []string{"A loan names one book."}})
 	w.forma(folder, "fmt", folder)
 	w.forma(folder, "spec", folder)
+	w.profiled(folder, "desk")
 	w.run(folder, "git", "add", "--all")
 	w.run(folder, "git", "commit", "-q", "-m", "the graph")
-	w.profiled(folder, "desk")
 	return folder, repo
 }
 
