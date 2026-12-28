@@ -1161,6 +1161,14 @@ func TestABuildRunsItsCommandsByItsProfile(t *testing.T) {
 		t.Error(planned["cost"], err)
 	}
 
+	// A commit made while a question waited: the plan does not take the profile.
+	stale := profiles(1)
+	stale["profiles"] = strings.Replace(stale["profiles"].(string), strings.TrimSpace(gitIn(t, b.code, "rev-parse", "HEAD:Makefile")), strings.Repeat("0", 40), 1)
+	stale["project"], stale["node"], stale["max_cost_usd"] = "PRJ-app", "model", 10
+	if refused, err := b.call("plan", stale); err != nil || refused["refused"] != "profile" || !strings.Contains(fmt.Sprint(refused["why"]), "Makefile") {
+		t.Error("the plan took a profile that is out of date:", refused, err)
+	}
+
 	ready := b.step("prepare", "model")
 	// The build changes the file the profile was drawn from.
 	if err := os.WriteFile(filepath.Join(ready["worktree"].(string), "Makefile"), []byte("b:\n"), 0o644); err != nil {

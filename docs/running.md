@@ -360,14 +360,26 @@ limit.
 - The profile is out of date when a file in `files` has another hash at the
   commit to be built. A change to any other file leaves it good.
 - A build file that is added does not make it out of date: `lgs build` says in a
-  line that one is there that the profile was not drawn from. To have the
-  profile drafted again, remove the repository's entry from the file.
+  line that one is there that was not there when the profile was drafted. To
+  have it drafted again, add that file to the entry's `files` with an empty
+  hash (`"CMakeLists.txt": ""`): the entry is then out of date, and stays until
+  you approve a new one.
 - It is kept for a repository and the branch you have checked out there, or the
   earlier build branch that a build goes on from. A branch with none uses that
   of another branch whose files still match, and `lgs build` names it: the one
   whose tip lacks the fewest of this branch's commits, and of those alike, the
   one with the fewest of its own. Git does not record which branch one left, so
   a branch made from this one can be taken for it.
+- An entry is a branch's own only while the commit it was made at is in that
+  branch's history, so a name that is used again, a rebased branch and a
+  detached HEAD elsewhere do not take it. When a build goes on from a build
+  branch, an entry whose commit your checkout already holds is that of an
+  earlier branch of the same number. `lgs build` says when it uses a profile
+  made for an earlier detached HEAD.
+- It has to be current when the build starts: `lgs build` reads the
+  repositories again after you approve a profile, and the plan checks once
+  more. One that went out of date meanwhile stops the build, and the next
+  `lgs build` drafts it.
 - So after you merge a build branch that changed a build file, the branch you
   merged into has its profile drafted once more.
 - You may edit the file. One that cannot be read, or has a key that is not

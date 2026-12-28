@@ -57,27 +57,39 @@ func profiles(ctx context.Context, answer build.Answer) (found map[string]profil
 		if branch == "" {
 			branch = profile.Branch(ctx, r.Path)
 		}
-		f, err := doc.Find(ctx, r.Path, r.Name, branch, r.Base)
+		merged := ""
+		if r.From != "" {
+			merged = r.Head
+		}
+		f, err := doc.Find(ctx, r.Path, r.Name, branch, r.Base, merged)
 		if err != nil {
 			return nil, nil, nil, nil, err
 		}
 		switch f.State {
 		case profile.Current:
 			found[r.Name] = f.Entry
-			if f.Entry.Branch != branch {
+			switch {
+			case f.Entry.Branch != branch:
 				notes = append(notes, fmt.Sprintf("the profile of %s is that of %s: %s has none of its own", r.Name, onBranch(f.Entry.Branch), onBranch(branch)))
+			case branch == "" && f.Entry.Commit != r.Base:
+				notes = append(notes, fmt.Sprintf("the profile of %s is that made for a detached HEAD at %s", r.Name, tool.Line(f.Entry.Commit[:min(12, len(f.Entry.Commit))], tool.MaxName)))
 			}
 			added, err := profile.Added(ctx, r.Path, r.Base, f.Entry)
 			if err != nil {
 				return nil, nil, nil, nil, err
 			}
 			if len(added) > 0 {
-				notes = append(notes, fmt.Sprintf("%s of %s: a build file that the profile was not drawn from; to have it drafted again, remove the repository's entry from %s",
-					tool.Line(strings.Join(added, ", "), tool.MaxName), r.Name, profile.Path(answer.Project.Folder)))
+				notes = append(notes, fmt.Sprintf("%s of %s: a build file that the profile was not drawn from. To have it drafted again, "+
+					"add %s: \"\" to \"files\" of the entry for %s in %s: the entry stays until you approve a new one",
+					tool.Line(strings.Join(added, ", "), tool.MaxName), r.Name, tool.Quoted(added[0]), onBranch(f.Entry.Branch), profile.Path(answer.Project.Folder)))
 			}
 			continue
 		case profile.Missing:
-			why = append(why, fmt.Sprintf("there is no profile of %s yet", r.Name))
+			if f.Stale {
+				why = append(why, fmt.Sprintf("the profile of %s under %s was made at a commit that is not of this branch", r.Name, onBranch(branch)))
+			} else {
+				why = append(why, fmt.Sprintf("there is no profile of %s yet", r.Name))
+			}
 		case profile.OutOfDate:
 			why = append(why, fmt.Sprintf("the profile of %s is out of date: %s changed since it was made",
 				r.Name, tool.Line(strings.Join(f.Changed, ", "), tool.MaxName)))
@@ -97,8 +109,9 @@ func onBranch(name string) string {
 
 // profiled gives the profiles a build of a project runs with, and first has
 // those drafted and approved that are missing or out of date. It reports
-// whether the build may start.
-func (a *app) profiled(ctx context.Context, c *run.Client, project string, answer build.Answer, env map[string]string, maxUSD float64) (map[string]profile.Entry, bool, error) {
+// whether the build may start. reread reads the design and the repositories
+// again.
+func (a *app) profiled(ctx context.Context, c *run.Client, project string, answer build.Answer, reread func() (build.Answer, error), env map[string]string, maxUSD float64) (map[string]profile.Entry, bool, error) {
 	found, need, why, notes, err := profiles(ctx, answer)
 	if err != nil {
 		return nil, false, err
@@ -117,7 +130,15 @@ func (a *app) profiled(ctx context.Context, c *run.Client, project string, answe
 		if err := c.Start(ctx, req); err != nil {
 			return nil, false, err
 		}
-		if found, need, _, notes, err = profiles(ctx, answer); err != nil {
+		// The approval can wait a day: a profile has to be current for what is
+		// there to build now. It is not drafted again here, so nothing loops.
+		if answer, err = reread(); err != nil {
+			return nil, false, err
+		}
+		if answer.Refused != "" {
+			return nil, false, fmt.Errorf("%s; no build was started", answer.Why)
+		}
+		if found, need, why, notes, err = profiles(ctx, answer); err != nil {
 			return nil, false, err
 		}
 		if len(need) > 0 {
@@ -130,6 +151,9 @@ func (a *app) profiled(ctx context.Context, c *run.Client, project string, answe
 			if id, err := c.Active(ctx, req); err == nil && id != "" {
 				a.say("%s; answer what the run asks, then run lgs build again", said)
 				return nil, false, nil
+			}
+			for _, line := range why {
+				a.say("%s", line)
 			}
 			return nil, false, fmt.Errorf("%s: run lgs build again to have it drafted, or write it in %s", said, profile.Path(answer.Project.Folder))
 		}

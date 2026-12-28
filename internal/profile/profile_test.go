@@ -58,7 +58,7 @@ func TestAProfileIsOutOfDateOnlyWhenAFileItWasDrawnFromChanges(t *testing.T) {
 	d := Document{Profiles: []Entry{entry}}
 	find := func(branch, commit string) Found {
 		t.Helper()
-		f, err := d.Find(ctx, r.dir, "desk", branch, commit)
+		f, err := d.Find(ctx, r.dir, "desk", branch, commit, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,7 +84,7 @@ func TestAProfileIsOutOfDateOnlyWhenAFileItWasDrawnFromChanges(t *testing.T) {
 	if f := find("topic", changed); f.State != OutOfDate {
 		t.Fatal("a new branch after a change:", f)
 	}
-	if f, err := d.Find(ctx, r.dir, "two", "main", changed); err != nil || f.State != Missing {
+	if f, err := d.Find(ctx, r.dir, "two", "main", changed, ""); err != nil || f.State != Missing {
 		t.Fatal(f, err)
 	}
 	// Among several that match, that made nearest in the history.
@@ -215,7 +215,7 @@ func TestABranchGetsTheProfileOfTheBranchItLeft(t *testing.T) {
 	d := Document{Profiles: []Entry{of("sibling", sibling), of("main", made)}}
 	find := func() string {
 		t.Helper()
-		f, err := d.Find(ctx, r.dir, "desk", "topic", r.git("rev-parse", "HEAD"))
+		f, err := d.Find(ctx, r.dir, "desk", "topic", r.git("rev-parse", "HEAD"), "")
 		if err != nil || f.State != Current {
 			t.Fatal(f, err)
 		}
@@ -267,5 +267,118 @@ func TestABuildFileWhosePathIsNotUTF8IsNotDrawnFrom(t *testing.T) {
 	given, _, err := drawn(ctx, r.dir, r.git("rev-parse", "HEAD"))
 	if err != nil || len(given) != 1 || given[0].Path != "Makefile" {
 		t.Fatal(given, err)
+	}
+}
+
+// A name that is used again, and a detached HEAD, do not take the profile of a
+// branch that is gone.
+func TestAnEntryIsABranchsOwnOnlyInItsHistory(t *testing.T) {
+	r, ctx := newRepository(t), context.Background()
+	made := r.commit("Makefile", "a")
+	files := map[string]string{"Makefile": r.git("rev-parse", made+":Makefile")}
+	of := func(branch, commit string) Entry {
+		return Entry{Repository: "desk", Branch: branch, Commit: commit, Files: files}
+	}
+	find := func(d Document, branch, commit, merged string) Found {
+		t.Helper()
+		f, err := d.Find(ctx, r.dir, "desk", branch, commit, merged)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	// The first forma/build-1 is merged and deleted, main gets a profile of its
+	// own, and a new forma/build-1 leaves it.
+	r.git("checkout", "-q", "-b", "forma/build-1")
+	dead := r.commit("one.go", "1")
+	r.git("checkout", "-q", "main")
+	r.git("merge", "-q", "--no-ff", "-m", "merge", "forma/build-1")
+	r.git("branch", "-q", "-d", "forma/build-1")
+	later := r.commit("two.go", "2")
+	r.git("checkout", "-q", "-b", "forma/build-1")
+	again := r.commit("three.go", "3")
+	r.git("checkout", "-q", "main")
+	d := Document{Profiles: []Entry{of("forma/build-1", dead), of("main", later)}}
+	if f := find(d, "forma/build-1", again, later); f.State != Current || f.Entry.Branch != "main" {
+		t.Error("a reused build branch:", f)
+	}
+	// One that lives, and is not merged, keeps its own.
+	d.Profiles[0] = of("forma/build-1", again)
+	if f := find(d, "forma/build-1", again, later); f.State != Current || f.Entry.Branch != "forma/build-1" {
+		t.Error("its own:", f)
+	}
+	// A detached HEAD elsewhere does not take the entry of this one, and an
+	// entry of its own name alone is said to be of another.
+	d = Document{Profiles: []Entry{of("", again)}}
+	if f := find(d, "", later, ""); f.State != Missing || !f.Stale {
+		t.Error("a detached HEAD:", f)
+	}
+	d.Profiles = append(d.Profiles, of("main", later))
+	if f := find(d, "", later, ""); f.State != Current || f.Entry.Branch != "main" {
+		t.Error("a detached HEAD falls back:", f)
+	}
+}
+
+// The files a draft was not given for its limits were there when it was made.
+func TestOnlyFilesAddedSinceTheDraftAreSaid(t *testing.T) {
+	r, ctx := newRepository(t), context.Background()
+	for _, dir := range []string{"a", "b", "c", "d", "e"} {
+		r.commit(dir+"/CMakeLists.txt", strings.Repeat("#", 17000))
+	}
+	commit := r.git("rev-parse", "HEAD")
+	given, _, err := drawn(ctx, r.dir, commit)
+	if err != nil || len(given) >= 5 {
+		t.Fatal("the limit left none out:", len(given), err)
+	}
+	entry := Entry{Commit: commit, Files: map[string]string{}}
+	for _, s := range given {
+		entry.Files[s.Path] = s.hash
+	}
+	if added, err := Added(ctx, r.dir, commit, entry); err != nil || len(added) != 0 {
+		t.Fatal("right after the draft:", added, err)
+	}
+	later := r.commit("f/CMakeLists.txt", "new")
+	if added, err := Added(ctx, r.dir, later, entry); err != nil || !slices.Equal(added, []string{"f/CMakeLists.txt"}) {
+		t.Fatal("added since:", added, err)
+	}
+}
+
+// What the line about an added file advises: the entry is out of date and stays,
+// and the next draft is given its commands, also from another branch.
+func TestAMarkedEntryIsDraftedAgainWithItsCommands(t *testing.T) {
+	r, folder, ctx := newRepository(t), t.TempDir(), context.Background()
+	made := r.commit("Makefile", "a")
+	commit := r.commit("CMakeLists.txt", "b")
+	for _, e := range []Entry{
+		{Repository: "desk", Branch: "other", Commit: made, Commands: []Command{{Argv: []string{"other"}}}},
+		{Repository: "desk", Branch: "main", Commit: made, Commands: []Command{{Argv: []string{"edited"}, TimeoutSeconds: 3000}},
+			Files: map[string]string{"Makefile": r.git("rev-parse", made+":Makefile"), "CMakeLists.txt": ""}},
+	} {
+		if err := Keep(folder, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, err := Load(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f, err := d.Find(ctx, r.dir, "desk", "main", commit, ""); err != nil || f.State != OutOfDate {
+		t.Fatal(f, err)
+	}
+	for _, branch := range []string{"main", "topic"} {
+		task, err := stepInput{Repository: "desk", Branch: branch}.read(Design{Folder: folder}, nil, nil)
+		if err != nil || !strings.Contains(task.(map[string]any)["task"].(string), `"previous_commands":[{"argv":["edited"],"timeout_seconds":3000}]`) {
+			t.Error(branch, task, err)
+		}
+	}
+}
+
+// With a tag of its name, git's short name of a branch is heads/<name>.
+func TestABranchWithATagOfItsNameKeepsItsName(t *testing.T) {
+	r := newRepository(t)
+	r.commit("a", "a")
+	r.git("tag", "main")
+	if got := Branch(context.Background(), r.dir); got != "main" {
+		t.Fatal(got)
 	}
 }

@@ -171,11 +171,12 @@ func Limit(commands []Command, argv []string, otherwise time.Duration) time.Dura
 
 // Branch is the branch a repository has checked out, "" for a detached HEAD.
 func Branch(ctx context.Context, repo string) string {
-	out, err := tool.GitRead(ctx, repo, nil, "symbolic-ref", "--quiet", "--short", "HEAD")
+	// Not --short: with a tag of the same name it answers heads/<name>.
+	out, err := tool.GitRead(ctx, repo, nil, "symbolic-ref", "--quiet", "HEAD")
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimPrefix(strings.TrimSpace(string(out)), "refs/heads/")
 }
 
 // The states of the profile that a build looks for.
@@ -190,25 +191,38 @@ type Found struct {
 	State   int
 	Entry   Entry    // of a current one
 	Changed []string // of one that is out of date
+	// Of a missing one: there is an entry under the branch's name that is not of
+	// this branch.
+	Stale bool
 }
 
 // Find is the profile of a branch of a repository for a build of commit: that
 // of the branch, and with none that of the branch it left, while the files it
 // was drawn from have the same hashes. The entry's Branch says whose it is.
 //
+// An entry is the branch's own only while the commit it was made at is in the
+// history of commit: a name is used again, and a detached HEAD has none. merged
+// is "", or what is checked out when the build goes on from another branch,
+// and then an entry that is in its history is not the branch's own: it was made
+// for an earlier branch of that name, which is merged. One under the branch's
+// name that is not its own is not used at all.
+//
 // Git does not record which branch one left. It is taken to be, among those
 // whose profile still matches, the one whose tip lacks the fewest commits of
 // commit; of those alike, the one with the fewest commits of its own. A branch
 // made from this one can look the same, so who uses the answer names it.
-func (d Document) Find(ctx context.Context, repo, repository, branch, commit string) (Found, error) {
+func (d Document) Find(ctx context.Context, repo, repository, branch, commit, merged string) (Found, error) {
 	var own, others []Entry
+	stale := false
 	for _, e := range d.Profiles {
 		switch {
 		case e.Repository != repository:
-		case e.Branch == branch:
+		case e.Branch != branch:
+			others = append(others, e)
+		case within(ctx, repo, e.Commit, commit) && (merged == "" || !within(ctx, repo, e.Commit, merged)):
 			own = append(own, e)
 		default:
-			others = append(others, e)
+			stale = true
 		}
 	}
 	candidates := own
@@ -233,16 +247,23 @@ func (d Document) Find(ctx context.Context, repo, repository, branch, commit str
 			out, nearest = Found{State: Current, Entry: e}, far
 		}
 	}
+	out.Stale = out.State == Missing && stale
 	return out, nil
 }
 
-// tip is where the branch of an entry stands now, and with no such branch the
-// commit the entry was made at.
+// within reports whether git can tell that of is in the history of commit.
+func within(ctx context.Context, repo, of, commit string) bool {
+	_, err := tool.GitRead(ctx, repo, nil, "merge-base", "--is-ancestor", "--end-of-options", of, commit)
+	return err == nil
+}
+
+// tip is where the branch of an entry stands now. With no such branch, or one
+// of that name that does not hold the entry's commit, it is that commit.
 func tip(ctx context.Context, repo string, e Entry) string {
 	if e.Branch != "" {
 		out, err := tool.GitRead(ctx, repo, nil, "rev-parse", "--verify", "--quiet", "--end-of-options", "refs/heads/"+e.Branch+"^{commit}")
-		if err == nil {
-			return strings.TrimSpace(string(out))
+		if at := strings.TrimSpace(string(out)); err == nil && within(ctx, repo, e.Commit, at) {
+			return at
 		}
 	}
 	return e.Commit
@@ -263,16 +284,24 @@ func distance(ctx context.Context, repo, from, to string) []int {
 	return []int{ours, theirs}
 }
 
-// Added are the build files of a commit that an entry was not drawn from. They
-// do not make it out of date: a build only says that they are there.
+// Added are the build files of a commit that were not there to draw from when
+// an entry was made: those a draft was not given for its limits were there. With
+// the entry's commit gone, they are those it was not drawn from. They do not
+// make it out of date: a build only says that they are there.
 func Added(ctx context.Context, repo, commit string, e Entry) ([]string, error) {
 	all, err := list(ctx, repo, commit)
 	if err != nil {
 		return nil, err
 	}
+	offered := map[string]bool{}
+	if then, err := list(ctx, repo, e.Commit); err == nil {
+		for _, f := range buildFiles(then) {
+			offered[f.path] = true
+		}
+	}
 	var out []string
 	for _, f := range buildFiles(all) {
-		if _, drawn := e.Files[f.path]; !drawn {
+		if _, drawn := e.Files[f.path]; !drawn && !offered[f.path] {
 			out = append(out, f.path)
 		}
 	}

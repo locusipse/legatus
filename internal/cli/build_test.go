@@ -531,7 +531,7 @@ func TestABuildNeedsACurrentProfile(t *testing.T) {
 	// A build file that is added is said, and the profile stays.
 	commit("CMakeLists.txt", "project(x)\n")
 	if code, out := b.run(b.code, "build", "app"); code != ExitOK || asked.Load() != 2 ||
-		!strings.Contains(out, "CMakeLists.txt of desk: a build file that the profile was not drawn from") {
+		!strings.Contains(out, "CMakeLists.txt of desk: a build file that the profile was not drawn from") || !strings.Contains(out, `"CMakeLists.txt": "" to "files"`) {
 		t.Fatal(code, out, asked.Load())
 	}
 	commit("Makefile", "test:\n\tfalse\n")
@@ -568,5 +568,76 @@ func TestTheHelpOfBuildSaysWhatIsAskedOfAModelFirst(t *testing.T) {
 	code, out := b.run(b.code, "build", "-h")
 	if code != ExitOK || strings.Contains(out, "no model is called") || !strings.Contains(out, "only to draft a profile") {
 		t.Fatal(code, out)
+	}
+}
+
+// A commit made while a profile waited for approval: no build starts on it, and
+// nothing is drafted again without the person.
+func TestAProfileThatWentOutOfDateWhileItWaitedStartsNoBuild(t *testing.T) {
+	b := newBuilds(t)
+	if err := os.Remove(profile.Path(b.d.Folder)); err != nil {
+		t.Fatal(err)
+	}
+	commit := func(content string) {
+		if err := os.WriteFile(filepath.Join(b.code, "Makefile"), []byte(content), 0o600); err != nil {
+			t.Error(err)
+		}
+		for _, args := range [][]string{{"add", "Makefile"}, {"commit", "-q", "-m", "Makefile"}} {
+			cmd := exec.Command("git", append([]string{"-C", b.code, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Error(string(out))
+			}
+		}
+	}
+	commit("a:\n")
+	b.linked.d.Script(func(id string) {
+		var in struct {
+			Project      string            `json:"project"`
+			Env          map[string]string `json:"env"`
+			Repositories []unprofiled      `json:"repositories"`
+		}
+		if json.Unmarshal([]byte(b.linked.d.Input(id)), &in) == nil && len(in.Repositories) > 0 {
+			r := in.Repositories[0]
+			step := b.steps("assess", b.command().Env, in.Env)
+			commit("b:\n")
+			step("assess-write", map[string]any{"project": in.Project, "repository": r.Name, "branch": r.Branch, "commit": r.Commit})
+		}
+		b.linked.d.End(id, "completed", `{"summary":"Done."}`)
+	}, nil)
+	code, out := b.run(b.code, "build", "app")
+	if code != ExitFailed || !strings.Contains(out, "out of date: Makefile changed") || !strings.Contains(out, "no build was started") || len(b.linked.d.Runs()) != 1 {
+		t.Fatal(code, out, b.linked.d.Runs())
+	}
+}
+
+// A build that goes on from a build branch whose number was used before is not
+// given the profile of the earlier one, and is told whose it has.
+func TestAReusedBuildBranchGetsNoDeadProfile(t *testing.T) {
+	b := newBuilds(t)
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", b.code, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatal(string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	main, head := git("symbolic-ref", "--short", "HEAD"), git("rev-parse", "HEAD")
+	b.committed("model", "forma/build-1")
+	if err := os.Remove(profile.Path(b.d.Folder)); err != nil {
+		t.Fatal(err)
+	}
+	for _, branch := range []string{"forma/build-1", main} {
+		if err := profile.Keep(b.d.Folder, profile.Entry{Repository: "desk", Branch: branch, Commit: head, Commands: []profile.Command{}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answer := build.Answer{Repositories: []build.Repository{{Name: "desk", Path: b.code, Head: head, Base: git("rev-parse", "forma/build-1"), From: "forma/build-1"}},
+		Units:    []*build.Unit{{Unit: "model", Repository: "desk", Evals: []build.Eval{{Method: build.ByCommand, Commands: [][]string{{"true"}}}}}},
+		Selected: []string{"model"}}
+	answer.Project.Folder = b.d.Folder
+	found, _, _, notes, err := profiles(t.Context(), answer)
+	if err != nil || found["desk"].Branch != main || !strings.Contains(strings.Join(notes, "\n"), "is that of branch "+main) {
+		t.Fatal(found, notes, err)
 	}
 }

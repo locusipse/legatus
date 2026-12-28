@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -195,9 +196,14 @@ func (x stepInput) read(d Design, given []source, names []string) (any, error) {
 	}
 	// What there was before, so that what a person wrote is not lost unseen.
 	var previous []Command
-	for _, e := range doc.Profiles {
-		if e.Repository == x.Repository && (previous == nil || e.Branch == x.Branch) {
-			previous = e.Commands
+	// The branch's own, else one that was marked to be drafted again: a file
+	// with no hash.
+	for _, marked := range []bool{false, true} {
+		for _, e := range doc.Profiles {
+			asked := slices.Contains(slices.Collect(maps.Values(e.Files)), "")
+			if e.Repository == x.Repository && (!marked && previous == nil || marked && asked || e.Branch == x.Branch) {
+				previous = e.Commands
+			}
 		}
 	}
 	task := struct {

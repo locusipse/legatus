@@ -130,7 +130,8 @@ What a build reads was built and tested against Forma
 | A project folder may hold files Forma does not know, in `legatus/`: Forma neither reads nor commits them, and `committed` of `forma units` is of `graph/` alone. Tried against a build of Forma with `project list`, `units`, `green`, `query`, `link list`, `lint`, `fmt`, `spec`, `drop` and `ask -h` | the [profile](running.md#the-profile), `legatus/profile.json` |
 
 For the profile, a build also reads each repository with `symbolic-ref`,
-`ls-tree`, `cat-file`, `rev-parse` and `rev-list`, and writes nothing there.
+`ls-tree`, `cat-file`, `rev-parse`, `rev-list` and `merge-base`, and writes
+nothing there.
 The profiles a run starts with are the text `profiles` of its input, which every
 step that runs commands is given.
 Centurion has no pools to take a place of yet, so nothing of a heavy command is

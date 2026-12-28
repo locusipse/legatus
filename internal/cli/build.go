@@ -284,7 +284,7 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		return err
 	}
 	// Before the one question of the build: the profiles its commands are run by.
-	found, ready, err := a.profiled(ctx, c, p.ID, answer, env, max)
+	found, ready, err := a.profiled(ctx, c, p.ID, answer, func() (build.Answer, error) { return t.Units(ctx, p.ID, node, nil) }, env, max)
 	if err != nil || !ready {
 		return err
 	}

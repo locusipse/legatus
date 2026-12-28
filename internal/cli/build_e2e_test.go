@@ -201,7 +201,7 @@ func TestABuildEndsACommandAtTheProfilesLimit(t *testing.T) {
 	w.forma(folder, "spec", folder)
 	w.commit(folder, "a slow eval")
 	if err := profile.Keep(folder, profile.Entry{Repository: "desk", Branch: strings.TrimSpace(w.run(repo, "git", "symbolic-ref", "--short", "HEAD")),
-		Commit: strings.Repeat("0", 40), Commands: []profile.Command{{Argv: []string{"sleep"}, TimeoutSeconds: 1}}}); err != nil {
+		Commit: w.head(repo), Commands: []profile.Command{{Argv: []string{"sleep"}, TimeoutSeconds: 1}}}); err != nil {
 		t.Fatal(err)
 	}
 	term := faketerm.Start(t, w.lgsIn(repo, "build"))

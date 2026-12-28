@@ -186,6 +186,13 @@ func (x *step) plan() (any, error) {
 		return refusal("uncommitted", "the design has changes that are not committed: commit or restore them in "+x.u.Project.Folder+", then run lgs build again")
 	}
 
+	switch why, err := x.stale(); {
+	case err != nil:
+		return nil, err
+	case why != "":
+		return refusal("profile", why)
+	}
+
 	// Only the units to build and those they wait on can refuse the build.
 	kind, why, in, err := x.u.Ready(x.ctx, x.in.MaxUSD)
 	switch {

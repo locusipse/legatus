@@ -63,6 +63,32 @@ func (x *step) limits(repository string) (func([]string) time.Duration, error) {
 	return func(argv []string) time.Duration { return profile.Limit(commands, argv, commandLimit) }, nil
 }
 
+// stale says why the plan cannot run by the profiles the run was started with:
+// a file one was drawn from has another hash at what would be built, as after a
+// commit made while a question waited. "" when none has.
+func (x *step) stale() (string, error) {
+	all, err := x.profiles()
+	if err != nil {
+		return "", err
+	}
+	bases := x.bases()
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		repo, refused := x.repo(name)
+		if refused != nil || bases[name] == "" {
+			continue
+		}
+		changed, err := profile.Changed(x.ctx, repo.Dir, bases[name], all[name].Files)
+		if err != nil {
+			return "", err
+		}
+		if len(changed) > 0 {
+			return fmt.Sprintf("the profile of %s went out of date: %s is not what it was drawn from. Run lgs build again to have it drafted; "+
+				"nothing was built", name, tool.Line(strings.Join(changed, ", "), maxText)), nil
+		}
+	}
+	return "", nil
+}
+
 // unprofiled is what the question of a build says of the repositories whose
 // commands it runs with no profile, as when the change of the design that was
 // just made gives one its first command.
