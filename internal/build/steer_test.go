@@ -192,6 +192,15 @@ func TestWhatIsPatchedBesideADesignFinding(t *testing.T) {
 	if n := strings.Count(strings.Join(v.Lines, "\n"), "It is patched once you have decided what is asked about clock."); n != 1 {
 		t.Error(v.Lines)
 	}
+	// How a finding of merged code leaves is not said of one that a decision
+	// settles.
+	silent.ID, silent.Asked = "F1", "silent-of-clock"
+	mended := code("model")
+	mended.ID = "F2"
+	v = reviewSaid([]Finding{silent, mended}, 2, evidence{unasked: map[string]string{"F1": "no reviewer", "F2": "no reviewer"}})
+	if n := strings.Count(strings.Join(v.Lines, "\n"), "Note: no reviewer."); n != 1 {
+		t.Error(v.Lines)
+	}
 }
 
 // What a review found and did not keep is never forgotten.
@@ -240,7 +249,7 @@ func TestWhatIsDecidedInFormaIsOwed(t *testing.T) {
 		"all merged": {asked: []links.Asked{ask(f, "open", ""), other}, merged: all, stays: 0},
 	} {
 		var o Owed
-		o.Stays, _ = owedFindings([]Finding{f, g}, keys, units, c.merged, nil)
+		o.Stays, _ = owedFindings([]Finding{f, g}, keys, units, c.merged, nil, nil)
 		o.decided(units, c.merged, c.asked)
 		if len(o.Stays) != c.stays || len(o.Down) != c.down || len(o.Open) != c.open || len(o.Unfollowed) != c.followed {
 			t.Errorf("%s: %+v", why, o)
@@ -275,7 +284,7 @@ func TestWhatIsDecidedInFormaIsOwed(t *testing.T) {
 func TestAFindingOfNoUnitLeavesWithTheDesign(t *testing.T) {
 	f := Finding{Blocking: true, Kind: KindDesign, Title: "Silent", Units: []string{}, About: []string{"clock"}}
 	for key, stays := range map[string]bool{"1": true, "2": false} {
-		got, _ := owedFindings([]Finding{f}, map[string]string{"clock": "1"}, []*Unit{{Unit: "clock", Key: key}}, nil, map[string]since{})
+		got, _ := owedFindings([]Finding{f}, map[string]string{"clock": "1"}, []*Unit{{Unit: "clock", Key: key}}, nil, map[string]since{}, nil)
 		if (len(got) == 1) != stays {
 			t.Errorf("key %s: %+v", key, got)
 		}

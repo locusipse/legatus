@@ -580,7 +580,7 @@ local function round(number, waves, reserve, allowance, known)
         for i, u in ipairs(list) do
           sent[i] = { unit = u.unit, base = (plan.bases or {})[u.repository] or u.base, was = u.was,
             waits = json.array(u.waits), findings = json.array(u.findings), required = u.required,
-            ask = u.ask, through = u.through }
+            ask = u.ask, asked = u.asked, through = u.through }
         end
         budgets[at] = math.floor(room * #list / #units * 100) / 100
         items[at] = { key = "b" .. at, input = json.encode({

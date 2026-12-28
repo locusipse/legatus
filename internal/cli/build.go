@@ -226,7 +226,7 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		}
 		// A review of an earlier design is not one of this design.
 		if prior.otherDesign(answer.Graph) {
-			a.say("the review was of an earlier design%s: the branch is not reviewed for this one", dropped(prior.Units, answer))
+			a.say("the review %s%s: the branch is not reviewed for this one", prior.itsDesign(), dropped(prior.Units, answer))
 			break
 		}
 		if did, err = didBefore(ctx, c, answer); err != nil {
@@ -236,15 +236,15 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		if err != nil {
 			return err
 		}
-		// Something is left to do: fixing, checking the evals again, asking what
-		// was not asked, saying the verdict without what was turned down, or what
-		// requires a patched unit.
 		// What a review found and did not keep is found again by another, and by
 		// nothing else: without it the branch is never called ready.
 		if prior.Cut > 0 && !owed.Blocks() {
 			a.say("the last review found more than is kept: the branch is reviewed again")
 			break
 		}
+		// Something is left to do: fixing, checking the evals again, asking what
+		// was not asked, saying the verdict without what was turned down, or what
+		// requires a patched unit.
 		if owed.Patchable() || prior.EvalsOpen || owed.Changes(prior.Recorded) {
 			recorded = prior
 			break
@@ -321,9 +321,9 @@ func (a *app) checkedOut(ctx context.Context, c *run.Client, project string, ans
 		return nil
 	}
 	if reviewed.otherDesign(answer.Graph) {
-		a.say("%s; nothing was changed. The review of the build that is in your checkout was of an earlier design%s: what is "+
+		a.say("%s; nothing was changed. The review of the build that is in your checkout %s%s: what is "+
 			"checked out is not reviewed for this one. To have it reviewed, check out the commit its branch started from, then "+
-			"run lgs build again", built, dropped(reviewed.Units, answer))
+			"run lgs build again", built, reviewed.itsDesign(), dropped(reviewed.Units, answer))
 		return nil
 	}
 	a.say("%s; nothing was changed and no model was called. The review of the build that is in your checkout said:", built)
@@ -347,8 +347,16 @@ type review struct {
 	Fix      json.RawMessage   `json:"fix"`
 }
 
-// otherDesign reports whether the review is known to be of another design.
-func (r review) otherDesign(graph string) bool { return r.Graph != "" && r.Graph != graph }
+// otherDesign reports whether the review is not known to be of this design.
+func (r review) otherDesign(graph string) bool { return r.Graph != graph }
+
+// itsDesign says why a review of another design is one.
+func (r review) itsDesign() string {
+	if r.Graph == "" {
+		return "does not say which design it was of"
+	}
+	return "was of an earlier design"
+}
 
 // read says whether a review read all that unmerged holds: the same tips, from
 // no later than where each difference now begins. One of a part does not count

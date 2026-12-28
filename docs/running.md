@@ -291,8 +291,9 @@ says what is open and starts nothing. An open question is decided in Forma's
 queue, which `forma` on the project shows; a missing or stale spec is written
 with `forma spec`. With nothing to build it says so and starts no run, unless
 something is left to do with the build's branch: it has no review yet, its
-review found something to [patch](#fixing), or evals did not pass or were not
-known to.
+review found something to [patch](#fixing), a patch was not
+[followed up](#what-a-branch-owes), or evals did not pass or were not known
+to.
 
 Asking again while a build of the project is under way joins it: it keeps the
 node and the options it was started with, and says so when others are given. To
@@ -303,7 +304,7 @@ the unit it is patching.
 
 No run is started for a design or a repository with changes that are not
 committed, a repository git cannot commit in, a unit that cannot be built
-where it is, or a limit under 0.05 USD a unit. A repository that cannot be
+where it is, or a limit under 1.05 USD in all. A repository that cannot be
 read, such as a shallow clone, stops the builds of its units and of those that
 require them, and no other.
 
@@ -421,8 +422,9 @@ the next `lgs build` does only the review, after its own question. A branch
 counts as reviewed when Centurion holds a completed review run of this design
 that read the same commit of each repository and began no later: a review of
 part of a branch does not count for the whole, and a review of an earlier design
-does not count. `lgs build` then says that the review was of an earlier design,
-names the units it read that the design no longer has, and offers a new review.
+does not count, nor does one that does not say which design it was of. `lgs
+build` then says which of the two it is, names the units it read that the design
+no longer has, and offers a new review.
 
 A reviewed branch's findings are said again and no model is called, unless there
 is something left to do:
@@ -468,7 +470,8 @@ runs did to units. A finding leaves when:
 - the units it names, and those that require them, are merged;
 - a person has committed since, and the next reviewer, who is given the finding
   with its ID, names that ID as gone. A rewritten history counts as such a
-  commit;
+  commit. No reviewer is asked of a finding whose repositories are all merged,
+  since it could not look: the result says how that finding can leave;
 - you [turned it down](#what-you-decide).
 
 It also owes what was asked in Forma about its units and is not decided, or

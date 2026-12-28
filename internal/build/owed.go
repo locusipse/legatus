@@ -22,7 +22,8 @@ import (
 //   - a finding, when the design changed for a unit it names;
 //   - a finding, when the units it names and what requires them are merged;
 //   - a finding, when a person has committed since and the next reviewer, who is
-//     asked of it by its ID, says that it is gone;
+//     asked of it by its ID, says that it is gone. One whose repositories are all
+//     merged is asked of no reviewer, who could not look;
 //   - a finding, when a person turned it down in Forma;
 //   - a patch, when what it changed of the unit is nothing, as answered of that
 //     very commit, or when every unit that requires the patched one was checked
@@ -127,8 +128,10 @@ func titled(findings []Finding) map[string]map[string]int {
 
 // owedFindings sorts the findings of a review, whose units had the keys of then,
 // by what has happened since. One that a patch answers, or that names only what
-// is merged, is in neither list.
-func owedFindings(findings []Finding, then map[string]string, units []*Unit, merged map[string]bool, history map[string]since) (stays, asked []Finding) {
+// is merged, is in neither list. A reviewer is asked of one only when it can
+// look: a repository of its units is among the reviewed.
+func owedFindings(findings []Finding, then map[string]string, units []*Unit, merged map[string]bool,
+	history map[string]since, reviewed map[string]bool) (stays, asked []Finding) {
 	now := map[string]*Unit{}
 	for _, u := range units {
 		now[u.Unit] = u
@@ -171,7 +174,7 @@ func owedFindings(findings []Finding, then map[string]string, units []*Unit, mer
 		}
 		switch {
 		case patched:
-		case person:
+		case person && (len(of) == 0 || slices.ContainsFunc(of, func(r string) bool { return reviewed[r] })):
 			asked = append(asked, f)
 		default:
 			stays = append(stays, f)
@@ -396,7 +399,7 @@ func (a Answer) Owes(ctx context.Context, prior *Recorded, spans []Span, did []D
 			}
 			history[name] = after
 		}
-		owed.Stays, owed.Asked = owedFindings(identified(prior.Findings), prior.Keys, a.Units, merged, history)
+		owed.Stays, owed.Asked = owedFindings(identified(prior.Findings), prior.Keys, a.Units, merged, history, unmerged)
 	}
 	owed.decided(a.Units, merged, asked)
 	owed.Patches = owedPatches(a.Units, logs, did, merged, has, landed)
