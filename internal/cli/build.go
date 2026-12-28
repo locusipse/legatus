@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/locusipse/legatus/internal/build"
+	"github.com/locusipse/legatus/internal/config"
 	"github.com/locusipse/legatus/internal/links"
 	"github.com/locusipse/legatus/internal/route"
 	"github.com/locusipse/legatus/internal/run"
@@ -97,7 +98,12 @@ func named(ctx context.Context, t build.Tools, node, project *string) (links.Pro
 
 func (a *app) build(ctx context.Context, args *buildArgs) error {
 	max := build.DefaultUSD
-	if args.MaxCost != nil {
+	if args.MaxCost == nil && !args.Stop {
+		var err error
+		if max, err = configured(config.BuildMaxCost, max); err != nil {
+			return err
+		}
+	} else if args.MaxCost != nil {
 		v, err := usd(*args.MaxCost, math.Inf(1))
 		if err != nil {
 			return err

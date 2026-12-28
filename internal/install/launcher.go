@@ -29,7 +29,12 @@ func launcher(dir, component, name string) []byte {
 	// on PATH, which is not where this install's Centurion is.
 	if component == "forma" {
 		set("CENTURION_HOME", filepath.Join(dir, "centurion"))
-		set("CENTURION", filepath.Join(dir, "bin", "centurion"))
+		centurion := filepath.Join(dir, "bin", "centurion")
+		set("FORMA_INSTALLED_CENTURION", centurion)
+		// A Forma from before that variable has no config command, and is told
+		// with the variable it knows.
+		fmt.Fprintf(&b, "[ -n \"${CENTURION:-}\" ] || %s config -h </dev/null >/dev/null 2>&1 || { CENTURION=%s; export CENTURION; }\n",
+			quote(filepath.Join(dir, "current", component, "bin", name)), quote(centurion))
 	}
 	// Explorer's own launcher looks for the daemon in <home>/bin, and the
 	// programs are not in Centurion's home. It finds Centurion's store
@@ -41,12 +46,13 @@ func launcher(dir, component, name string) []byte {
 		b.WriteString(explorerStore)
 		onPath(&b, bin)
 	}
-	// Planar's web page is the program PLANAR_EXPLORER names. An install of
-	// an earlier release has none, and planar then looks for it itself.
+	// Planar's web page is the program PLANAR_INSTALLED_EXPLORER names, unless
+	// the person has set another. A Planar from before that variable finds it
+	// on PATH below. An install of an earlier release has no page.
 	if component == "planar" {
 		page := quote(filepath.Join(dir, "bin", "planar-explorer"))
-		fmt.Fprintf(&b, "[ -n \"${PLANAR_EXPLORER:-}\" ] || [ ! -x %s ] || PLANAR_EXPLORER=%s\n", page, page)
-		b.WriteString("[ -z \"${PLANAR_EXPLORER:-}\" ] || export PLANAR_EXPLORER\n")
+		fmt.Fprintf(&b, "[ -n \"${PLANAR_INSTALLED_EXPLORER:-}\" ] || [ ! -x %s ] || PLANAR_INSTALLED_EXPLORER=%s\n", page, page)
+		b.WriteString("[ -z \"${PLANAR_INSTALLED_EXPLORER:-}\" ] || export PLANAR_INSTALLED_EXPLORER\n")
 		// Its map opens a project with the forma on PATH.
 		onPath(&b, filepath.Join(dir, "bin"))
 	}

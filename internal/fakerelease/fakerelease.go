@@ -44,7 +44,7 @@ func Script(name, rel string) string {
 	}
 	s += "echo 'program=" + name + " release=" + rel + "'\n"
 	for _, v := range []string{"FORMA_HOME", "PLANAR_HOME", "CENTURION_HOME", "EXPLORER_DAEMON_COMMAND", "EXPLORER_CENTURION",
-		"PLANAR_EXPLORER", "PLANAR_EXPLORER_PLANAR", "PLANAR_EXPLORER_FORMA"} {
+		"PLANAR_EXPLORER", "PLANAR_EXPLORER_PLANAR", "PLANAR_EXPLORER_FORMA", "PLANAR_INSTALLED_EXPLORER"} {
 		s += `echo "` + v + `=${` + v + `:-}"` + "\n"
 	}
 	return s + "for a in \"$@\"; do printf 'arg=[%s]\\n' \"$a\"; done\nexit \"${FAKE_EXIT:-0}\"\n"
