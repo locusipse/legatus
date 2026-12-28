@@ -410,8 +410,9 @@ the next `lgs build` does only the review, after its own question. A branch
 counts as reviewed when Centurion holds a completed review run of this design
 that read the same commit of each repository and began no later: a review of
 part of a branch does not count for the whole, and a review of an earlier design
-does not count. `lgs build` then says that the review was of an earlier design,
-names the units it read that the design no longer has, and offers a new review.
+does not count, nor does one that does not say which design it was of. `lgs
+build` then says which of the two it is, names the units it read that the design
+no longer has, and offers a new review.
 
 A reviewed branch's findings are said again and no model is called, unless there
 is something left to do:
