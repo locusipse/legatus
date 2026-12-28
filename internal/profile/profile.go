@@ -21,7 +21,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -32,16 +31,15 @@ import (
 
 // The limits of what a profile says.
 const (
-	// MostSeconds is the most one command may be given: a step of a build that
-	// runs commands lasts an hour at most.
-	MostSeconds = 3600
+	// MostSeconds is the most one command may be given. A step of a build that
+	// runs commands lasts an hour at most, the making of its worktree included:
+	// a command that is cut off at its own limit must fail its eval, not end
+	// the step.
+	MostSeconds = 3300
 	maxCommands = 40
 	maxWords    = 30
 	maxWord     = 200
 )
-
-// Heavy is the pool a heavy command takes a place of.
-const Heavy = "heavy"
 
 // A Command says what applies to every command that begins with its words.
 type Command struct {
@@ -171,16 +169,6 @@ func Limit(commands []Command, argv []string, otherwise time.Duration) time.Dura
 	return otherwise
 }
 
-// Uses is what a step that runs these commands takes of Centurion's pools: a
-// place of the pool "heavy" when one of them is heavy, else nothing. It is not
-// sent: the Centurion this is built for has no pools.
-func Uses(commands []Command, run [][]string) map[string]int {
-	if slices.ContainsFunc(run, func(argv []string) bool { return Match(commands, argv).Heavy }) {
-		return map[string]int{Heavy: 1}
-	}
-	return nil
-}
-
 // Branch is the branch a repository has checked out, "" for a detached HEAD.
 func Branch(ctx context.Context, repo string) string {
 	out, err := tool.GitRead(ctx, repo, nil, "symbolic-ref", "--quiet", "--short", "HEAD")
@@ -206,9 +194,12 @@ type Found struct {
 
 // Find is the profile of a branch of a repository for a build of commit: that
 // of the branch, and with none that of the branch it left, while the files it
-// was drawn from have the same hashes. Git does not record which branch one
-// left: it is taken to be the one whose profile was made nearest in commit's
-// history among those that still match.
+// was drawn from have the same hashes. The entry's Branch says whose it is.
+//
+// Git does not record which branch one left. It is taken to be, among those
+// whose profile still matches, the one whose tip lacks the fewest commits of
+// commit; of those alike, the one with the fewest commits of its own. A branch
+// made from this one can look the same, so who uses the answer names it.
 func (d Document) Find(ctx context.Context, repo, repository, branch, commit string) (Found, error) {
 	var own, others []Entry
 	for _, e := range d.Profiles {
@@ -224,7 +215,8 @@ func (d Document) Find(ctx context.Context, repo, repository, branch, commit str
 	if len(own) == 0 {
 		candidates = others
 	}
-	out, nearest := Found{}, math.MaxInt
+	out := Found{}
+	var nearest []int
 	for _, e := range candidates {
 		changed, err := Changed(ctx, repo, commit, e.Files)
 		if err != nil {
@@ -236,29 +228,55 @@ func (d Document) Find(ctx context.Context, repo, repository, branch, commit str
 			}
 			continue
 		}
-		if far := distance(ctx, repo, e.Commit, commit); out.State != Current || far < nearest {
+		far := distance(ctx, repo, tip(ctx, repo, e), commit)
+		if order := slices.Compare(far, nearest); out.State != Current || order < 0 || order == 0 && e.Branch < out.Entry.Branch {
 			out, nearest = Found{State: Current, Entry: e}, far
 		}
 	}
 	return out, nil
 }
 
-// distance is how many commits of to are not in the history it shares with
-// from, the most there is when that cannot be told.
-func distance(ctx context.Context, repo, from, to string) int {
-	base, err := tool.GitRead(ctx, repo, nil, "merge-base", "--end-of-options", from, to)
-	if err != nil {
-		return math.MaxInt
+// tip is where the branch of an entry stands now, and with no such branch the
+// commit the entry was made at.
+func tip(ctx context.Context, repo string, e Entry) string {
+	if e.Branch != "" {
+		out, err := tool.GitRead(ctx, repo, nil, "rev-parse", "--verify", "--quiet", "--end-of-options", "refs/heads/"+e.Branch+"^{commit}")
+		if err == nil {
+			return strings.TrimSpace(string(out))
+		}
 	}
-	out, err := tool.GitRead(ctx, repo, nil, "rev-list", "--count", strings.TrimSpace(string(base))+".."+to)
+	return e.Commit
+}
+
+// distance is how many commits of to are not in from, then how many of from
+// are not in to; the most there is when that cannot be told.
+func distance(ctx context.Context, repo, from, to string) []int {
+	unknown := []int{math.MaxInt, math.MaxInt}
+	out, err := tool.GitRead(ctx, repo, nil, "rev-list", "--left-right", "--count", "--end-of-options", from+"..."+to)
 	if err != nil {
-		return math.MaxInt
+		return unknown
 	}
-	n, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	var theirs, ours int
+	if _, err := fmt.Sscan(string(out), &theirs, &ours); err != nil {
+		return unknown
+	}
+	return []int{ours, theirs}
+}
+
+// Added are the build files of a commit that an entry was not drawn from. They
+// do not make it out of date: a build only says that they are there.
+func Added(ctx context.Context, repo, commit string, e Entry) ([]string, error) {
+	all, err := list(ctx, repo, commit)
 	if err != nil {
-		return math.MaxInt
+		return nil, err
 	}
-	return n
+	var out []string
+	for _, f := range buildFiles(all) {
+		if _, drawn := e.Files[f.path]; !drawn {
+			out = append(out, f.path)
+		}
+	}
+	return out, nil
 }
 
 // Changed are the files that do not have these hashes at a commit.

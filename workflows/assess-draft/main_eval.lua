@@ -51,7 +51,7 @@ return {
     end,
     times_in_range = function(case, output)
       for _, c in ipairs(output.commands) do
-        if c.timeout_seconds < 0 or c.timeout_seconds > 3600 then
+        if c.timeout_seconds < 0 or c.timeout_seconds > 3300 then
           return false, "a time is out of range"
         end
       end

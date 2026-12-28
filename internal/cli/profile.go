@@ -34,15 +34,16 @@ type unprofiled struct {
 }
 
 // profiles are those a build of answer runs with, by repository, and the
-// repositories that have none that is current, each with why.
-func profiles(ctx context.Context, answer build.Answer) (found map[string]profile.Entry, need []unprofiled, why []string, err error) {
+// repositories that have none that is current, each with why. notes are what
+// is to be said of those found.
+func profiles(ctx context.Context, answer build.Answer) (found map[string]profile.Entry, need []unprofiled, why, notes []string, err error) {
 	commands := answer.Commands(true)
 	if len(commands) == 0 {
-		return nil, nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
 	doc, err := profile.Load(answer.Project.Folder)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	found = map[string]profile.Entry{}
 	for _, r := range answer.Repositories {
@@ -50,14 +51,30 @@ func profiles(ctx context.Context, answer build.Answer) (found map[string]profil
 		if len(commands[r.Name]) == 0 || r.Path == "" || r.Problem != "" || r.Base == "" {
 			continue
 		}
-		branch := profile.Branch(ctx, r.Path)
+		// A build that goes on from a branch of an earlier one is of that branch,
+		// not of the one that is checked out.
+		branch := r.From
+		if branch == "" {
+			branch = profile.Branch(ctx, r.Path)
+		}
 		f, err := doc.Find(ctx, r.Path, r.Name, branch, r.Base)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, nil, nil, err
 		}
 		switch f.State {
 		case profile.Current:
 			found[r.Name] = f.Entry
+			if f.Entry.Branch != branch {
+				notes = append(notes, fmt.Sprintf("the profile of %s is that of %s: %s has none of its own", r.Name, onBranch(f.Entry.Branch), onBranch(branch)))
+			}
+			added, err := profile.Added(ctx, r.Path, r.Base, f.Entry)
+			if err != nil {
+				return nil, nil, nil, nil, err
+			}
+			if len(added) > 0 {
+				notes = append(notes, fmt.Sprintf("%s of %s: a build file that the profile was not drawn from; to have it drafted again, remove the repository's entry from %s",
+					tool.Line(strings.Join(added, ", "), tool.MaxName), r.Name, profile.Path(answer.Project.Folder)))
+			}
 			continue
 		case profile.Missing:
 			why = append(why, fmt.Sprintf("there is no profile of %s yet", r.Name))
@@ -67,16 +84,24 @@ func profiles(ctx context.Context, answer build.Answer) (found map[string]profil
 		}
 		need = append(need, unprofiled{r.Name, branch, r.Base})
 	}
-	return found, need, why, nil
+	return found, need, why, notes, nil
 }
 
-// profiled pins the profiles a build of a project runs with, and first has
+// onBranch names a branch in a line, also none.
+func onBranch(name string) string {
+	if name == "" {
+		return "a detached HEAD"
+	}
+	return "branch " + tool.Line(name, tool.MaxName)
+}
+
+// profiled gives the profiles a build of a project runs with, and first has
 // those drafted and approved that are missing or out of date. It reports
 // whether the build may start.
-func (a *app) profiled(ctx context.Context, c *run.Client, t build.Tools, project string, answer build.Answer, env map[string]string, maxUSD float64) (bool, error) {
-	found, need, why, err := profiles(ctx, answer)
+func (a *app) profiled(ctx context.Context, c *run.Client, project string, answer build.Answer, env map[string]string, maxUSD float64) (map[string]profile.Entry, bool, error) {
+	found, need, why, notes, err := profiles(ctx, answer)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	if len(need) > 0 {
 		for _, line := range why {
@@ -90,10 +115,10 @@ func (a *app) profiled(ctx context.Context, c *run.Client, t build.Tools, projec
 				assessTurns, len(need), math.Min(turnUSD, limit), limit),
 		}
 		if err := c.Start(ctx, req); err != nil {
-			return false, err
+			return nil, false, err
 		}
-		if found, need, _, err = profiles(ctx, answer); err != nil {
-			return false, err
+		if found, need, _, notes, err = profiles(ctx, answer); err != nil {
+			return nil, false, err
 		}
 		if len(need) > 0 {
 			var names []string
@@ -104,13 +129,15 @@ func (a *app) profiled(ctx context.Context, c *run.Client, t build.Tools, projec
 			// One that still waits for an answer was only left.
 			if id, err := c.Active(ctx, req); err == nil && id != "" {
 				a.say("%s; answer what the run asks, then run lgs build again", said)
-				return false, nil
+				return nil, false, nil
 			}
-			return false, fmt.Errorf("%s: run lgs build again to have it drafted, or write it in %s", said, profile.Path(answer.Project.Folder))
+			return nil, false, fmt.Errorf("%s: run lgs build again to have it drafted, or write it in %s", said, profile.Path(answer.Project.Folder))
 		}
 	}
-	// Also when there is none: nothing of an earlier build's stays.
-	return true, t.Pin(project, found)
+	for _, line := range notes {
+		a.say("%s", line)
+	}
+	return found, true, nil
 }
 
 func (a *app) assessStep(ctx context.Context, name string) error {

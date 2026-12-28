@@ -342,7 +342,7 @@ limit.
       "files": { "Makefile": "<git's hash of it>" },
       "commands": [
         { "argv": ["make"], "timeout_seconds": 600 },
-        { "argv": ["make", "asan"], "heavy": true, "timeout_seconds": 3600 }
+        { "argv": ["make", "asan"], "heavy": true, "timeout_seconds": 3300 }
       ]
     }
   ]
@@ -354,20 +354,34 @@ limit.
   has five minutes.
 - A command is light unless it is marked `heavy`. Heavy has no effect yet: it
   is for a Centurion that limits how many heavy steps run at once.
-- `timeout_seconds` is from 1 to 3600, or 0 or absent for five minutes. A step
-  of a build also ends after an hour, so the commands of one step share that.
+- `timeout_seconds` is from 1 to 3300, or 0 or absent for five minutes. A step
+  of a build ends after an hour, the making of its worktrees included, so the
+  commands of one step share that.
 - The profile is out of date when a file in `files` has another hash at the
   commit to be built. A change to any other file leaves it good.
-- It is kept for a repository and the branch you have checked out there. A
-  branch with none uses that of another branch whose files still match: of
-  several, the one made nearest in its history.
+- A build file that is added does not make it out of date: `lgs build` says in a
+  line that one is there that the profile was not drawn from. To have the
+  profile drafted again, remove the repository's entry from the file.
+- It is kept for a repository and the branch you have checked out there, or the
+  earlier build branch that a build goes on from. A branch with none uses that
+  of another branch whose files still match, and `lgs build` names it: the one
+  whose tip lacks the fewest of this branch's commits, and of those alike, the
+  one with the fewest of its own. Git does not record which branch one left, so
+  a branch made from this one can be taken for it.
+- So after you merge a build branch that changed a build file, the branch you
+  merged into has its profile drafted once more.
 - You may edit the file. One that cannot be read, or has a key that is not
   known, stops the build and is not written over.
 - `lgs` writes the file and does not commit it: commit it in the project's
   folder for it to travel with the project.
-- A run keeps the profile it started with. When the build itself changes a file
+- A run keeps the profile it started with: it is part of the run's input, and
+  another `lgs build` does not change it. When the build itself changes a file
   the profile was drawn from, the result says so, and a later build that starts
   from that code has it drafted again.
+- A build that first drafts a change of the design takes the profiles before it
+  drafts. When the change gives a repository its first command, its question
+  says that those commands run with no profile, as light and with five minutes
+  each.
 
 ### What happens
 
@@ -385,7 +399,7 @@ and no first gate.
    cost, the typical and the most one review can cost, and the most they may
    cost in all, reviews and rounds of fixing included, with what a round
    typically costs. Until you approve, nothing is written in a repository, and
-   no model is called but for the draft above.
+   no model is called but for the draft above and that of a [profile](#the-profile).
 3. Units that do not require each other are built at the same time, four at
    most. Each has a detached worktree under `work/builds/` of the Legatus home.
 4. The builder is a model with no tool. It is given the unit's spec, the names

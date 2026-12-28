@@ -161,6 +161,10 @@ func TestRepairOnATerminal(t *testing.T) {
 	}
 	// A step has an empty home: it is told where the tools keep their data and
 	// who commits, and is given nothing else of the person's.
+	// Their grants only allow PATH: it reaches a step through the input.
+	if in.Env["PATH"] == "" {
+		t.Error("the input holds no PATH")
+	}
 	if in.Env["FORMA_HOME"] != l.root+"/.forma" || in.Env["PLANAR_HOME"] != l.root+"/.planar" ||
 		!strings.Contains(in.Env["LGS_GIT"], `"author_email":"t@example.invalid"`) {
 		t.Errorf("%+v", in.Env)
@@ -229,7 +233,7 @@ func TestCatchUpWithNoModel(t *testing.T) {
 	if err != nil || !strings.Contains(string(out), "no model is called") || !strings.Contains(string(out), "app was brought forward.") {
 		t.Fatal(err, string(out))
 	}
-	if in := l.input("run-1"); in.Project != "PRJ-app" || in.MaxCost != 0 {
+	if in := l.input("run-1"); in.Project != "PRJ-app" || in.MaxCost != 0 || in.Env["PATH"] == "" {
 		t.Errorf("%+v", in)
 	}
 }

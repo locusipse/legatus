@@ -391,6 +391,63 @@ func TestABuildOnATerminal(t *testing.T) {
 	finished(t, term, "Nothing is merged or pushed.")
 }
 
+// steps runs a step of a run as Centurion does: the command is given HOME,
+// GIT_CONFIG_NOSYSTEM, what its grant passes on from the daemon's environment
+// and what the run's input holds and the grant allows, and nothing else.
+func (b *builds) steps(bundle string, daemon []string, input map[string]string) func(step string, in map[string]any) map[string]any {
+	b.t.Helper()
+	data, err := os.ReadFile(filepath.Join("../../workflows", bundle, "bundle.json"))
+	if err != nil {
+		b.t.Error(err)
+	}
+	var manifest struct {
+		Grants []struct {
+			Capability string
+			Limits     struct {
+				Env struct{ Pass, Allow []string }
+			}
+		}
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		b.t.Error(err)
+	}
+	// The test program is lgs when this says so.
+	env := []string{commandEnv + "=1", "HOME=" + b.root + "/run-home", "GIT_CONFIG_NOSYSTEM=1"}
+	for _, g := range manifest.Grants {
+		if g.Capability != "process.exec" {
+			continue
+		}
+		for _, v := range daemon {
+			if name, _, _ := strings.Cut(v, "="); slices.Contains(g.Limits.Env.Pass, name) {
+				env = append(env, v)
+			}
+		}
+		for name, value := range input {
+			if !slices.Contains(g.Limits.Env.Allow, name) {
+				b.t.Errorf("%s: the grant does not allow %s, which the input holds", bundle, name)
+			}
+			env = append(env, name+"="+value)
+		}
+	}
+	return func(step string, in map[string]any) map[string]any {
+		said, err := json.Marshal(in)
+		if err != nil {
+			b.t.Error(err)
+		}
+		cmd := b.command("step", step)
+		cmd.Env, cmd.Stdin = env, strings.NewReader(string(said))
+		var out, stderr strings.Builder
+		cmd.Stdout, cmd.Stderr = &out, &stderr
+		answer := map[string]any{}
+		if err := cmd.Run(); err != nil {
+			b.t.Errorf("%s: %v: %s", step, err, stderr.String())
+		} else if err := json.Unmarshal([]byte(out.String()), &answer); err != nil {
+			b.t.Errorf("%s: %v: %s", step, err, out.String())
+		}
+		return answer
+	}
+}
+
 // A build whose repository has no profile, or one that is out of date, says so
 // and has it drafted before it starts. Only an approved one starts the build.
 func TestABuildNeedsACurrentProfile(t *testing.T) {
@@ -420,20 +477,22 @@ func TestABuildNeedsACurrentProfile(t *testing.T) {
 	var asked atomic.Int32
 	b.linked.d.Script(func(id string) {
 		var in struct {
-			Repositories []unprofiled `json:"repositories"`
+			Project      string            `json:"project"`
+			Env          map[string]string `json:"env"`
+			Repositories []unprofiled      `json:"repositories"`
 		}
 		if json.Unmarshal([]byte(b.linked.d.Input(id)), &in) == nil && len(in.Repositories) > 0 {
 			asked.Add(1)
 			if approve.Load() {
 				r := in.Repositories[0]
-				drawn, err := exec.Command("git", "-C", b.code, "rev-parse", r.Commit+":Makefile").Output()
-				if err != nil {
-					t.Error(err)
-				}
-				if err := profile.Keep(b.d.Folder, profile.Entry{Repository: r.Name, Branch: r.Branch, Commit: r.Commit,
-					Files: map[string]string{"Makefile": strings.TrimSpace(string(drawn))}, Commands: []profile.Command{{Argv: []string{"true"}, Heavy: true}}}); err != nil {
-					t.Error(err)
-				}
+				// The steps of the run write it, with the environment Centurion
+				// would give them.
+				step := b.steps("assess", b.command().Env, in.Env)
+				of := map[string]any{"project": in.Project, "repository": r.Name, "branch": r.Branch, "commit": r.Commit}
+				step("assess-read", of)
+				of["commands"] = []profile.Command{{Argv: []string{"true"}, Heavy: true}}
+				step("assess-check", of)
+				step("assess-write", of)
 			}
 		}
 		b.linked.d.End(id, "completed", `{"summary":"Done."}`)
@@ -446,14 +505,68 @@ func TestABuildNeedsACurrentProfile(t *testing.T) {
 	if code, out := b.run(b.code, "build", "app"); code != ExitOK || len(b.linked.d.Runs()) != 3 {
 		t.Fatal(code, out, b.linked.d.Runs())
 	}
-	// A change to another file leaves it good, also on a new branch.
+	// The run's input holds what was approved.
+	runs := b.linked.d.Runs()
+	var given struct {
+		Profiles string `json:"profiles"`
+	}
+	var held map[string]profile.Entry
+	for _, id := range runs {
+		if err := json.Unmarshal([]byte(b.linked.d.Input(id)), &given); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := json.Unmarshal([]byte(given.Profiles), &held); err != nil || len(held["desk"].Commands) != 1 || !held["desk"].Commands[0].Heavy {
+		t.Fatal(given.Profiles, err)
+	}
+	// A change to another file leaves it good, also on a new branch, which is
+	// told whose it uses.
+	main := git("symbolic-ref", "--short", "HEAD")
 	git("checkout", "-q", "-b", "topic")
 	commit("README.md", "read me")
-	if code, out := b.run(b.code, "build", "app"); code != ExitOK || strings.Contains(out, "profile") || asked.Load() != 2 {
+	if code, out := b.run(b.code, "build", "app"); code != ExitOK || asked.Load() != 2 ||
+		!strings.Contains(out, "the profile of desk is that of branch "+main+": branch topic has none of its own") {
+		t.Fatal(code, out, asked.Load())
+	}
+	// A build file that is added is said, and the profile stays.
+	commit("CMakeLists.txt", "project(x)\n")
+	if code, out := b.run(b.code, "build", "app"); code != ExitOK || asked.Load() != 2 ||
+		!strings.Contains(out, "CMakeLists.txt of desk: a build file that the profile was not drawn from") {
 		t.Fatal(code, out, asked.Load())
 	}
 	commit("Makefile", "test:\n\tfalse\n")
 	if code, out := b.run(b.code, "build", "app"); code != ExitOK || !strings.Contains(out, "out of date: Makefile changed") || asked.Load() != 3 {
 		t.Fatal(code, out, asked.Load())
+	}
+}
+
+// A build that goes on from a build branch keeps its profile under that
+// branch: the one of the branch that is checked out stays as it was.
+func TestAProfileOfABuildBranchIsKeptUnderIt(t *testing.T) {
+	b := newBuilds(t)
+	b.committed("model", "forma/build-1")
+	entries, _, _, _, err := profiles(t.Context(), build.Answer{Repositories: []build.Repository{{Name: "desk", Path: b.code, Base: "forma/build-1", From: "forma/build-1"}}})
+	if err != nil || entries != nil {
+		t.Fatal(entries, err) // no unit, no command, no profile
+	}
+	answer := build.Answer{Repositories: []build.Repository{{Name: "desk", Path: b.code, Base: "forma/build-1", From: "forma/build-1"}},
+		Units: []*build.Unit{{Unit: "model", Repository: "desk",
+			Evals: []build.Eval{{Method: build.ByCommand, Commands: [][]string{{"true"}}}}}},
+		Selected: []string{"model"}}
+	answer.Project.Folder = b.d.Folder
+	if err := os.Remove(profile.Path(b.d.Folder)); err != nil {
+		t.Fatal(err)
+	}
+	_, need, _, _, err := profiles(t.Context(), answer)
+	if err != nil || len(need) != 1 || need[0].Branch != "forma/build-1" {
+		t.Fatal(need, err)
+	}
+}
+
+func TestTheHelpOfBuildSaysWhatIsAskedOfAModelFirst(t *testing.T) {
+	b := newBuilds(t)
+	code, out := b.run(b.code, "build", "-h")
+	if code != ExitOK || strings.Contains(out, "no model is called") || !strings.Contains(out, "only to draft a profile") {
+		t.Fatal(code, out)
 	}
 }

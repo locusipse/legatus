@@ -187,3 +187,26 @@ func TestABuildDraftsAMissingProfile(t *testing.T) {
 		t.Fatal(doc, err)
 	}
 }
+
+// The time the profile gives a command reaches the steps that run it, through
+// the run's input and the workflows: model's eval passes with five minutes and
+// cannot with one second, so nothing is built.
+func TestABuildEndsACommandAtTheProfilesLimit(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	folder, repo := w.desk()
+	w.node(folder, deskModel, "data-model", "model", deskSystem, map[string]any{"intent": "It is model.",
+		"pattern": map[string]any{"name": "plain", "version": "1"}, "exposes": []any{map[string]any{"names": []string{"Book"}}},
+		"invariants": []string{"`sleep 3` succeeds"}})
+	w.forma(folder, "fmt", folder)
+	w.forma(folder, "spec", folder)
+	w.commit(folder, "a slow eval")
+	if err := profile.Keep(folder, profile.Entry{Repository: "desk", Branch: strings.TrimSpace(w.run(repo, "git", "symbolic-ref", "--short", "HEAD")),
+		Commit: strings.Repeat("0", 40), Commands: []profile.Command{{Argv: []string{"sleep"}, TimeoutSeconds: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	term := faketerm.Start(t, w.lgsIn(repo, "build"))
+	term.Wait("Approve to start")
+	approve(term)
+	term.Wait("no unit passed")
+	term.Exit()
+}

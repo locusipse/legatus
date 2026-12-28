@@ -1,24 +1,19 @@
 package build
 
 // What a build takes from the profile of its repositories: how long a command
-// of an eval may take, and which are heavy. `lgs build` finds the profile
-// before it starts the run and pins it for the run's steps, so that the run
-// keeps what was approved when it began.
+// of an eval may take. `lgs build` finds the profiles before it starts the run
+// and puts them in the run's input, from which each step is given them: the run
+// keeps what was approved when it began, whatever another lgs does meanwhile.
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/locusipse/legatus/internal/atomicfile"
 	"github.com/locusipse/legatus/internal/profile"
 	"github.com/locusipse/legatus/internal/tool"
 )
@@ -46,32 +41,16 @@ func (a Answer) Commands(running bool) map[string][][]string {
 	return out
 }
 
-func (t Tools) pinned(project string) string {
-	return filepath.Join(t.Home, buildsDir, project+".profile.json")
-}
-
-// Pin keeps the profiles a project's next build runs with, by repository.
-func (t Tools) Pin(project string, entries map[string]profile.Entry) error {
-	data, err := json.Marshal(entries)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Join(t.Home, buildsDir), 0o700); err != nil {
-		return err
-	}
-	return atomicfile.Write(t.pinned(project), data, 0o600)
-}
-
-// profiles are those pinned for the run, none when nothing was.
+// profiles are those the run was started with, by repository.
 func (x *step) profiles() (map[string]profile.Entry, error) {
 	out := map[string]profile.Entry{}
-	data, err := os.ReadFile(x.t.pinned(x.u.Project.ID))
-	if errors.Is(err, fs.ErrNotExist) {
+	if x.in.Profiles == "" {
 		return out, nil
-	} else if err != nil {
-		return nil, err
 	}
-	return out, json.Unmarshal(data, &out)
+	if err := json.Unmarshal([]byte(x.in.Profiles), &out); err != nil {
+		return nil, fmt.Errorf("the profiles of the run cannot be read: %w", err)
+	}
+	return out, nil
 }
 
 // limits is how long each command of a repository may take.
@@ -84,20 +63,25 @@ func (x *step) limits(repository string) (func([]string) time.Duration, error) {
 	return func(argv []string) time.Duration { return profile.Limit(commands, argv, commandLimit) }, nil
 }
 
-// uses is what a step that runs these evals of a repository takes of
-// Centurion's pools. A step answers it, and no workflow sends it yet.
-func (x *step) uses(repository string, evals []Eval) (map[string]int, error) {
+// unprofiled is what the question of a build says of the repositories whose
+// commands it runs with no profile, as when the change of the design that was
+// just made gives one its first command.
+func (x *step) unprofiled() (string, error) {
 	all, err := x.profiles()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	var run [][]string
-	for _, e := range evals {
-		if e.Method == ByCommand {
-			run = append(run, e.Commands...)
+	var none []string
+	for _, name := range slices.Sorted(maps.Keys(x.u.Commands(true))) {
+		if _, ok := all[name]; !ok {
+			none = append(none, name)
 		}
 	}
-	return profile.Uses(all[repository].Commands, run), nil
+	if len(none) == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf(" No profile of %s was taken for this run: each of its commands has %d minutes and counts as light. "+
+		"An lgs build after this one takes it, or has it drafted.", strings.Join(none, ", "), int(commandLimit.Minutes())), nil
 }
 
 // outdated says of each repository whose build changed a file its profile was

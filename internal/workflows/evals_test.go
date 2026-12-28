@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/locusipse/legatus/internal/fakehost"
@@ -49,7 +50,7 @@ var replies = fakehost.Replies{
 		{Node: "core.totals", Manifest: map[string]any{"intent": "adds prices given in whole euros"}},
 	}, Why: "The price changed."}},
 	Assess: map[string][]fakehost.Assess{
-		"engine": {{Commands: []map[string]any{{"argv": []string{"make", "asan"}, "heavy": true, "timeout_seconds": 3600},
+		"engine": {{Commands: []map[string]any{{"argv": []string{"make", "asan"}, "heavy": true, "timeout_seconds": 3300},
 			{"argv": []string{"make", "check"}, "heavy": false, "timeout_seconds": 0}}, Why: "The sanitizer run builds everything."}},
 		"notes": {{Commands: []map[string]any{{"argv": []string{"go", "test"}, "heavy": false, "timeout_seconds": 0}}, Why: "A small module."}},
 	},
@@ -68,6 +69,35 @@ func grouping(projects string) fakehost.Onboard {
 	return fakehost.Onboard{Reply: []byte(`{"projects":[` + projects + `],"requires":[]}`)}
 }
 
+// evalled are the workflows with an eval beside their model steps.
+var evalled = []string{"repair-propose", "catch-up-draft", "onboard-propose", "assess-draft", "build-unit", "review", "build-draft"}
+
+// unrecorded says that an eval has no recordings, or "".
+func unrecorded(folder string) string {
+	if _, err := os.Stat(filepath.Join(folder, "testdata", "main_eval", "recordings.jsonl")); err == nil {
+		return ""
+	}
+	return "MISSING RECORDINGS: the eval of " + filepath.Base(folder) + " cannot be replayed and checks nothing; " +
+		"record it with LGS_RECORD=1 and LGS_E2E_CENTURION set (docs: AGENTS.md)"
+}
+
+// A skip that says which are missing, shown with -v. With a built Centurion,
+// TestEvals fails for each.
+func TestEveryEvalHasRecordings(t *testing.T) {
+	if unrecorded(t.TempDir()) == "" {
+		t.Fatal("a folder with no recordings is not said to have none")
+	}
+	var missing []string
+	for _, name := range evalled {
+		if why := unrecorded(filepath.Join(root, name)); why != "" {
+			missing = append(missing, why)
+		}
+	}
+	if len(missing) > 0 {
+		t.Skip(strings.Join(missing, "\n"))
+	}
+}
+
 // The evals beside the model steps replay their recordings with a built
 // Centurion. With LGS_RECORD set, they are made again against the stand-in.
 func TestEvals(t *testing.T) {
@@ -75,8 +105,11 @@ func TestEvals(t *testing.T) {
 	if centurion == "" {
 		t.Skip("set LGS_E2E_CENTURION to a built Centurion")
 	}
-	for _, name := range []string{"repair-propose", "catch-up-draft", "onboard-propose", "assess-draft", "build-unit", "review", "build-draft"} {
+	for _, name := range evalled {
 		t.Run(name, func(t *testing.T) {
+			if why := unrecorded(filepath.Join(root, name)); why != "" && os.Getenv("LGS_RECORD") == "" {
+				t.Fatal(why)
+			}
 			tmp := t.TempDir()
 			args := []string{"--daemon", "never", "--database", filepath.Join(tmp, "unused.db"), "eval", "--out", filepath.Join(tmp, "out")}
 			if os.Getenv("LGS_RECORD") != "" {

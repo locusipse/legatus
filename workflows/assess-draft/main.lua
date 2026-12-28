@@ -17,7 +17,7 @@ one run of each may take.
   files give.
 - "heavy" is true for a command that keeps most of the machine busy, such as a C or C++ build, a sanitizer run or a
   full end-to-end suite. A command that is over in a minute or two is not heavy.
-- "timeout_seconds" is the most one run may take on a busy machine, from 0 to 3600; 0 leaves the build's own limit of
+- "timeout_seconds" is the most one run may take on a busy machine, from 0 to 3300; 0 leaves the build's own limit of
   five minutes. Be generous: a command that is cut off fails its check.
 - "previous_commands" were approved before, perhaps edited by a person: keep what still holds.
 - Say in "why", in a few sentences, what marks the heavy ones and the long ones.

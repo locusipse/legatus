@@ -78,6 +78,9 @@ type stepInput struct {
 	// Of prepare and commit: the unit's commit, when the work is on a unit that
 	// is built.
 	Was string `json:"was"`
+	// The profiles the run was started with, by repository, as a JSON text: the
+	// workflows pass it on as it is.
+	Profiles string `json:"profiles"`
 	// The commits whose results the last step of the build recorded.
 	RecordedTips map[string]string `json:"recorded_tips"`
 	// Of settle and commit.
@@ -243,8 +246,7 @@ func (x *step) dispatch(name string) (any, error) {
 	}
 	switch name {
 	case "build-unit":
-		uses, err := x.uses(u.Repository, u.Evals)
-		return map[string]any{"unit": u.Unit, "evals": u.Evals, "uses": uses}, err
+		return map[string]any{"unit": u.Unit, "evals": u.Evals}, nil
 	case "build-settle":
 		return x.settle(u)
 	}

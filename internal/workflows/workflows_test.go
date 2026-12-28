@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -20,11 +22,11 @@ var frozen = map[string]struct {
 	version int
 	digest  string
 }{
-	"assess-draft":    {1, "d667d5d10a644700bfb7c70ca50aafe500a965483bc73331407ea3b4de79fd1b"},
-	"assess":          {1, "97c68f89a4c3a5011cf249fc15ea5bfd20a049a274f7bbe28490b03e3aff70d6"},
-	"build":           {6, "be0a83b5d29402a016a8ad1dad61f6650c6b3608f2af948c13e81068adbcce76"},
+	"assess-draft":    {1, "266c9fea49f0eb1b7e84c929edc328373a350371c04918aabd5c05f8cdbedc5e"},
+	"assess":          {1, "08b6c1d32680d13677212074a5ca8a2ddd0a5b3c6f585815e257c8a48a171132"},
+	"build":           {6, "e3de7a8ef9e154761dbbb4bcc19efe5a725d16c85982c87cf5adbbae9e53cd3c"},
 	"build-draft":     {1, "8ce240d19717a5f1f50a8a67f3e7f39d8276e3d875c4866961e6ee680aec8d34"},
-	"build-unit":      {3, "df1770602c04212c81f0ae3c3e1d83ee4c4d59116a4018ab9ed8accaba99538c"},
+	"build-unit":      {4, "7b363ea4b7e38f045baf580fbe0aa40063d70652b7ee6542f9452b28cec296d1"},
 	"catch-up":        {3, "c10244d0aec7cbdcfb3e8f4023a3cbd14adb01fbda37d0200a67ae738a3e773d"},
 	"catch-up-draft":  {1, "b399c63f7415af9688dd6497721f3dec2a15ac9265f6b2ef5fbce3b7ec463570"},
 	"onboard":         {3, "2c0ef3053118d3440f88d720cf4b88011bc3d41b3fcdbfdf9a6e289f00b39a09"},
@@ -62,6 +64,66 @@ func TestAChangedWorkflowHasAChangedVersion(t *testing.T) {
 		got := hex.EncodeToString(sum.Sum(nil))
 		if want := frozen[name]; b.Name != name || b.Entry != "main.lua" || b.Version != want.version || got != want.digest {
 			t.Errorf("%s: name %s, version %d, digest %s", name, b.Name, b.Version, got)
+		}
+	}
+}
+
+// A command of a step gets PATH only when the grant passes it from the daemon,
+// or allows it and whoever starts the run puts it in the input. lgs does not
+// put it in the input of an assessment, a build or a review; that it does for
+// the others is tested where their runs are started, in internal/cli.
+func TestAStepIsGivenPATH(t *testing.T) {
+	sent := map[string]bool{"catch-up": true, "onboard": true, "repair": true}
+	bundles, err := filepath.Glob(filepath.Join(root, "*", "bundle.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range bundles {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b struct {
+			Grants []struct {
+				Capability string
+				Limits     struct {
+					Env struct{ Pass, Allow []string }
+				}
+			}
+		}
+		if err := json.Unmarshal(data, &b); err != nil {
+			t.Fatal(p, err)
+		}
+		name := filepath.Base(filepath.Dir(p))
+		for _, g := range b.Grants {
+			env := g.Limits.Env
+			if g.Capability == "process.exec" && !slices.Contains(env.Pass, "PATH") && !(sent[name] && slices.Contains(env.Allow, "PATH")) {
+				t.Errorf("%s: the steps get no PATH", name)
+			}
+		}
+	}
+}
+
+// Without a built Centurion the workflows do not run here: this holds them to
+// giving every step and every unit run the profiles the build was started with.
+func TestTheWorkflowsPassTheProfilesOn(t *testing.T) {
+	for name, wants := range map[string][]string{
+		"build":      {"value.project, value.profiles = input.project, input.profiles", "env = input.env, profiles = input.profiles,"},
+		"build-unit": {"value.profiles = input.profiles"},
+	} {
+		data, err := os.ReadFile(filepath.Join(root, name, "main.lua"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Each place that starts unit runs: the build and the patches.
+		for _, want := range wants {
+			least := 1
+			if strings.HasPrefix(want, "env = ") {
+				least = 2
+			}
+			if strings.Count(string(data), want) < least {
+				t.Errorf("%s: %q is there fewer than %d times", name, want, least)
+			}
 		}
 	}
 }

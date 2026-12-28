@@ -123,7 +123,9 @@ func (a *app) tree() etcli.Cmd {
 				LongDesc: "lgs build builds the units of the project, or of a node of its design and what it\n" +
 					"requires, that were never built or are stale. The node, or with none the whole\n" +
 					"project, must be green. It plans, rehearses against stand-ins, estimates the cost and\n" +
-					"asks once; before you approve, no repository is written to and no model is called.\n" +
+					"asks once; before you approve that, no repository is written to and no unit is built.\n" +
+					"A model is called earlier only to draft a profile, or the change of the design that\n" +
+					"follows from what you decided, and you approve each.\n" +
 					"How long each command may take, and which are heavy, is in the project's profile. One that\n" +
 					"is missing or out of date is drafted by a model first, and you approve it.\n" +
 					"Each unit is built on a new branch, forma/build-<n>; nothing is merged or pushed.\n" +

@@ -5,7 +5,8 @@
 --
 -- Input: {"project", "graph": the graph hash of the plan, "branch": the build's
 --         branch, "units": [{"unit", "base": the commit it starts from,
---         "waits"}], "budget_usd": the most the turns may cost, "env"}
+--         "waits"}], "budget_usd": the most the turns may cost, "env",
+--         "profiles": as the build was given them, or nothing}
 -- Result: {"units": [{"unit", "state": "built" | "failed" | "cost" | "stop" |
 --          "blocked", "why", "on", "commit", "results": what did
 --          not pass}], "cost_usd", "notes"}. "stop" ends the whole build: the
@@ -226,6 +227,7 @@ local was, findings
 local function step(name, value, deadline_ms)
   value = value or {}
   value.project, value.unit, value.graph, value.branch = input.project, unit, input.graph, input.branch
+  value.profiles = input.profiles
   steps = steps + 1
   local key = name .. "-" .. steps
   deadline_ms = deadline_ms or 900000

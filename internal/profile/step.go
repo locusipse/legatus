@@ -42,6 +42,24 @@ var buildNames = []string{"go.mod", "go.work", "Makefile", "makefile", "GNUmakef
 
 var skipped = []string{"vendor", "node_modules", "third_party", "extern", "testdata"}
 
+// buildFiles are those of files that say how a repository is built, the ones
+// nearest the root first. A path that is not UTF-8 is none: the profile, which
+// is JSON, could not keep its name, and it would never match again.
+func buildFiles(files []file) []file {
+	var out []file
+	for _, f := range files {
+		base := path.Base(f.path)
+		if !utf8.ValidString(f.path) || !slices.Contains(buildNames, base) && path.Ext(base) != ".mk" {
+			continue
+		}
+		if !slices.ContainsFunc(strings.Split(path.Dir(f.path), "/"), func(dir string) bool { return slices.Contains(skipped, dir) }) {
+			out = append(out, f)
+		}
+	}
+	slices.SortStableFunc(out, func(a, b file) int { return strings.Count(a.path, "/") - strings.Count(b.path, "/") })
+	return out
+}
+
 // A source is a build file as the turn is given it.
 type source struct {
 	Path    string `json:"path"`
@@ -57,23 +75,14 @@ func drawn(ctx context.Context, repo, commit string) (given []source, names []st
 	if err != nil {
 		return nil, nil, err
 	}
-	var build []file
 	size := 0
 	for _, f := range all {
 		if size += len(f.path) + 3; size <= maxNames {
 			names = append(names, f.path)
 		}
-		base := path.Base(f.path)
-		if !slices.Contains(buildNames, base) && path.Ext(base) != ".mk" {
-			continue
-		}
-		if !slices.ContainsFunc(strings.Split(path.Dir(f.path), "/"), func(dir string) bool { return slices.Contains(skipped, dir) }) {
-			build = append(build, f)
-		}
 	}
-	slices.SortStableFunc(build, func(a, b file) int { return strings.Count(a.path, "/") - strings.Count(b.path, "/") })
 	given, room := []source{}, maxGiven
-	for _, f := range build {
+	for _, f := range buildFiles(all) {
 		if len(given) == maxBuildFiles || room <= 0 {
 			break
 		}
@@ -220,9 +229,9 @@ func (x stepInput) summary(d Design, given []source) string {
 		files = append(files, tool.Line(s.Path, tool.MaxName))
 	}
 	if len(files) == 0 {
-		lines = append(lines, "No build file was found: it is drawn from none and never goes out of date.")
+		lines = append(lines, "No build file was found: it is drawn from none and never goes out of date. A build says when one is there.")
 	} else {
-		lines = append(lines, "Drawn from "+strings.Join(files, ", ")+". It is out of date when one of them changes.")
+		lines = append(lines, "Drawn from "+strings.Join(files, ", ")+". It is out of date when one of them changes, not when a build file is added.")
 	}
 	lines = append(lines, "", "Commands:")
 	if len(x.Commands) == 0 {

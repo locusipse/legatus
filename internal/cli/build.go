@@ -284,7 +284,8 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		return err
 	}
 	// Before the one question of the build: the profiles its commands are run by.
-	if ready, err := a.profiled(ctx, c, t, p.ID, answer, env, max); err != nil || !ready {
+	found, ready, err := a.profiled(ctx, c, p.ID, answer, env, max)
+	if err != nil || !ready {
 		return err
 	}
 	for name, value := range toolCaches(ctx) {
@@ -296,6 +297,14 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		}
 	}
 	input := map[string]any{"project": p.ID, "node": node, "max_cost_usd": max, "env": env, "did": did, "drafts": drafts > 0}
+	// As a text, which the workflows pass on as it is: an empty list stays one.
+	if len(found) > 0 {
+		data, err := json.Marshal(found)
+		if err != nil {
+			return err
+		}
+		input["profiles"] = string(data)
+	}
 	if prior != nil {
 		prior.Lines = nil
 		input["prior"] = prior

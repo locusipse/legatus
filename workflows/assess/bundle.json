@@ -27,9 +27,11 @@
           "@LGS@"
         ],
         "env": {
-          "allow": [
+          "pass": [
             "PATH",
-            "TMPDIR",
+            "TMPDIR"
+          ],
+          "allow": [
             "LEGATUS_HOME",
             "FORMA_HOME",
             "PLANAR_HOME",

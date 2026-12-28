@@ -19,13 +19,15 @@
 --         "prior": what the latest completed review of this work kept, which
 --         every review of the run goes on from, "did": what recorded runs of the
 --         unit workflow did to units,
+--         "profiles": the profiles of the repositories, as a JSON text, when there
+--         are any: every step and unit run is given it as it is,
 --         "drafts": whether answered questions wait for their change}
 -- What a branch still owes is decided by `lgs step` alone, from the commits, what
 -- the runs did and what Forma holds: this one passes on what its own did.
 -- Every read, check and write is done by `lgs step`.
 local wf = require("centurion.workflow")
 
-local UNIT = "legatus/build-unit@3"
+local UNIT = "legatus/build-unit@4"
 local REVIEW = "legatus/review@3"
 local DRAFT = "legatus/build-draft@1"
 local LEAST_COST, MOST_COST = 0.05, 50
@@ -73,7 +75,7 @@ end
 -- A step that is run again after a round of fixing has a key of its own.
 local ran_before = {}
 local function step(name, value, deadline_ms, soft)
-  value.project = input.project
+  value.project, value.profiles = input.project, input.profiles
   ran_before[name] = (ran_before[name] or 0) + 1
   local key = ran_before[name] > 1 and name .. "-" .. ran_before[name] or name
   local answered, lost = workflow.try_activity(key, "centurion.check@1", json.encode({
@@ -327,7 +329,7 @@ for number, stage in ipairs(plan.stages or {}) do
       budgets[at] = math.floor(spendable * #units / ready * 100) / 100
       items[at] = { key = "b" .. at, input = json.encode({
         project = input.project, graph = plan.graph, branch = plan.branch, units = json.array(list),
-        budget_usd = budgets[at], env = input.env,
+        budget_usd = budgets[at], env = input.env, profiles = input.profiles,
       }) }
     end
     local group = "stage-" .. number
@@ -594,7 +596,7 @@ local function round(number, waves, reserve, allowance, known)
         budgets[at] = math.floor(room * #list / #units * 100) / 100
         items[at] = { key = "b" .. at, input = json.encode({
           project = input.project, graph = plan.graph, branch = branch, fix = true, units = json.array(sent),
-          changed = json.array(names), budget_usd = budgets[at], env = input.env,
+          changed = json.array(names), budget_usd = budgets[at], env = input.env, profiles = input.profiles,
         }) }
       end
       local key = "fix-" .. number .. "-" .. g

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/locusipse/legatus/internal/fakeforma"
+	"github.com/locusipse/legatus/internal/profile"
 )
 
 func TestMain(m *testing.M) {
@@ -1128,4 +1129,66 @@ func TestKeepsAnotherRunnersResultOfWhatNoUnitHas(t *testing.T) {
 
 func lasting(d time.Duration) func([]string) time.Duration {
 	return func([]string) time.Duration { return d }
+}
+
+// The steps run a build's commands by the profiles the run was started with,
+// which each is given: nothing on this machine changes them under it.
+func TestABuildRunsItsCommandsByItsProfile(t *testing.T) {
+	b := newBench(t)
+	b.unit("model").Evals = []fakeforma.Eval{command(modelID+":invariant:1", "sleep 3")}
+	b.save()
+	if err := os.WriteFile(filepath.Join(b.code, "Makefile"), []byte("a:\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, b.code, "add", "Makefile")
+	gitIn(t, b.code, "commit", "-q", "-m", "Makefile")
+	profiles := func(seconds int) map[string]any {
+		data, err := json.Marshal(map[string]profile.Entry{"desk": {Repository: "desk",
+			Files:    map[string]string{"Makefile": strings.TrimSpace(gitIn(t, b.code, "rev-parse", "HEAD:Makefile"))},
+			Commands: []profile.Command{{Argv: []string{"sleep"}, TimeoutSeconds: seconds}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return map[string]any{"profiles": string(data)}
+	}
+	plan := b.plan("model")
+	if said := plan["cost"].(string); !strings.Contains(said, "No profile of desk was taken for this run") {
+		t.Error("the question does not say that there is no profile:", said)
+	}
+	with := profiles(1)
+	with["project"], with["node"], with["max_cost_usd"] = "PRJ-app", "model", 10
+	if planned, err := b.call("plan", with); err != nil || strings.Contains(planned["cost"].(string), "No profile") {
+		t.Error(planned["cost"], err)
+	}
+
+	ready := b.step("prepare", "model")
+	// The build changes the file the profile was drawn from.
+	if err := os.WriteFile(filepath.Join(ready["worktree"].(string), "Makefile"), []byte("b:\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	taken := b.step("take", "model")
+	at := map[string]any{"base": taken["base"], "tree": taken["tree"]}
+	checked := b.step("check", "model", at, profiles(1))
+	if said := fmt.Sprint(checked["results"]); !strings.Contains(said, "did not end in 1s") {
+		t.Fatal("check did not end the command at the profile's limit:", said)
+	}
+	at["commands"] = []any{map[string]any{"id": modelID + ":invariant:1", "status": "pass"}}
+	at["checked"], at["verdicts"] = checked["checked"], []any{}
+	if made := b.step("commit", "model", at); made["commit"] == nil {
+		t.Fatal(made)
+	}
+	// The last step runs a unit's commands again when the branch is past its commit.
+	after := strings.TrimSpace(gitIn(t, b.code, "commit-tree", b.branch+"^{tree}", "-p", b.branch, "-m", "after"))
+	gitIn(t, b.code, "update-ref", "refs/heads/"+b.branch, after)
+	recorded := b.step("record", "", profiles(1))
+	if said := fmt.Sprint(recorded["outdated"]); !strings.Contains(said, "Makefile of desk changed") {
+		t.Error("record does not say that the profile's file changed:", said)
+	}
+	if results, data := b.loaded(); results[modelID+":invariant:1"] != StatusFail || !strings.Contains(data, "did not end in 1s") {
+		t.Error("record did not end the command at the profile's limit:", data)
+	}
+	// Nothing sends what a step would take of a pool.
+	if _, has := b.step("unit", "model")["uses"]; has {
+		t.Error("a step answers uses")
+	}
 }

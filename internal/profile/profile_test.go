@@ -109,9 +109,8 @@ func TestWhatAppliesToACommand(t *testing.T) {
 		{[]string{"makefile"}, false, time.Minute}, // words, not letters
 		{[]string{"go", "test"}, false, time.Minute},
 	} {
-		uses := Uses(commands, [][]string{c.argv})
-		if Limit(commands, c.argv, time.Minute) != c.limit || (uses[Heavy] == 1) != c.heavy {
-			t.Error(c.argv, Limit(commands, c.argv, time.Minute), uses)
+		if heavy := Match(commands, c.argv).Heavy; Limit(commands, c.argv, time.Minute) != c.limit || heavy != c.heavy {
+			t.Error(c.argv, Limit(commands, c.argv, time.Minute), heavy)
 		}
 	}
 }
@@ -124,7 +123,7 @@ func TestAFileThatCannotBeUsedIsNotWrittenOver(t *testing.T) {
 	for _, content := range []string{
 		`{"schema_version":1,"profiles":[{"repository":"desk","commands":[{"argv":["make"],"hevy":true}]}]}`,
 		`{"schema_version":1,"profiles":[{"repository":"desk","commands":[{"argv":[]}]}]}`,
-		`{"schema_version":1,"profiles":[{"repository":"desk","commands":[{"argv":["make"],"timeout_seconds":3601}]}]}`,
+		`{"schema_version":1,"profiles":[{"repository":"desk","commands":[{"argv":["make"],"timeout_seconds":3301}]}]}`,
 		`{"schema_version":2}`,
 		`{"schema_version":1} {}`,
 	} {
@@ -197,5 +196,76 @@ func TestTheStepsOfAnAssessment(t *testing.T) {
 	want := map[string]string{"Makefile": r.git("rev-parse", commit+":Makefile"), "web/package.json": r.git("rev-parse", commit+":web/package.json")}
 	if err != nil || len(d.Profiles) != 1 || !reflect.DeepEqual(d.Profiles[0].Files, want) || d.Profiles[0].Commit != commit {
 		t.Fatal(d, err)
+	}
+}
+
+// Of branches whose profiles match, that of the one this branch left: measured
+// to where each stands now, not to where its profile was made.
+func TestABranchGetsTheProfileOfTheBranchItLeft(t *testing.T) {
+	r, ctx := newRepository(t), context.Background()
+	made := r.commit("Makefile", "a")
+	files := map[string]string{"Makefile": r.git("rev-parse", made+":Makefile")}
+	of := func(branch, commit string) Entry {
+		return Entry{Repository: "desk", Branch: branch, Commit: commit, Files: files}
+	}
+	r.commit("two.go", "2")
+	r.commit("three.go", "3")
+	r.git("checkout", "-q", "-b", "sibling")
+	sibling := r.commit("sibling.go", "s")
+	d := Document{Profiles: []Entry{of("sibling", sibling), of("main", made)}}
+	find := func() string {
+		t.Helper()
+		f, err := d.Find(ctx, r.dir, "desk", "topic", r.git("rev-parse", "HEAD"))
+		if err != nil || f.State != Current {
+			t.Fatal(f, err)
+		}
+		return f.Entry.Branch
+	}
+	// topic leaves main where sibling did, and main has not moved.
+	r.git("checkout", "-q", "-b", "topic", "main")
+	r.commit("topic.go", "t")
+	if got := find(); got != "main" {
+		t.Error("main has not moved:", got)
+	}
+	// And later than sibling did, with main moved on since.
+	r.git("checkout", "-q", "main")
+	r.commit("four.go", "4")
+	r.git("checkout", "-q", "-B", "topic")
+	r.commit("topic.go", "t")
+	r.git("checkout", "-q", "main")
+	r.commit("five.go", "5")
+	r.git("checkout", "-q", "topic")
+	if got := find(); got != "main" {
+		t.Error("main has moved:", got)
+	}
+	// A branch that is gone is measured to where its profile was made.
+	d.Profiles = []Entry{of("gone", made), of("sibling", sibling)}
+	if got := find(); got != "sibling" {
+		t.Error("gone:", got)
+	}
+}
+
+func TestBuildFilesTheProfileWasNotDrawnFrom(t *testing.T) {
+	r, ctx := newRepository(t), context.Background()
+	made := r.commit("Makefile", "a")
+	entry := Entry{Files: map[string]string{"Makefile": r.git("rev-parse", made+":Makefile")}}
+	r.commit("code.go", "package code")
+	r.commit("vendor/x/CMakeLists.txt", "no")
+	commit := r.commit("CMakeLists.txt", "add_test()")
+	if added, err := Added(ctx, r.dir, commit, entry); err != nil || !slices.Equal(added, []string{"CMakeLists.txt"}) {
+		t.Fatal(added, err)
+	}
+}
+
+// JSON cannot keep a name that is not UTF-8, so one would never match again.
+func TestABuildFileWhosePathIsNotUTF8IsNotDrawnFrom(t *testing.T) {
+	r, ctx := newRepository(t), context.Background()
+	r.commit("Makefile", "a")
+	// Not every filesystem takes such a name: it is put in the index alone.
+	r.git("update-index", "--add", "--cacheinfo", "100644,"+r.git("rev-parse", "HEAD:Makefile")+",d\xff/Makefile")
+	r.git("commit", "-q", "-m", "odd")
+	given, _, err := drawn(ctx, r.dir, r.git("rev-parse", "HEAD"))
+	if err != nil || len(given) != 1 || given[0].Path != "Makefile" {
+		t.Fatal(given, err)
 	}
 }
