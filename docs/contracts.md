@@ -183,8 +183,9 @@ described below. It runs the page's `SIGTERM` handler for `stop` without
 sending a signal, and takes `CTRN_CONTROL` out of the environment, so that
 nothing the page starts listens there.
 
-The launcher of `planar` in `bin/` sets `PLANAR_EXPLORER` to `<home>/bin/planar-explorer`
-when the install has it. The launcher of `planar-explorer` sets
+The launcher of `planar` in `bin/` sets `PLANAR_INSTALLED_EXPLORER` to
+`<home>/bin/planar-explorer` when the install has it, and puts `bin/` first on
+`PATH`, where a Planar from before that variable finds the page. The launcher of `planar-explorer` sets
 `PLANAR_EXPLORER_PLANAR` and `PLANAR_EXPLORER_FORMA` to the launchers in `bin/`
 and puts that folder first on `PATH`, where Forma looks for Planar. A value
 already set wins.
@@ -194,7 +195,7 @@ already set wins.
 | Relied on | Used by |
 |---|---|
 | `CENTURION_HOME` is its home, with `config.toml` | launcher, ps, stop |
-| Forma runs the program `CENTURION` names, and reads the database from `CENTURION_HOME` | Forma's launcher, which sets both |
+| Forma runs the program `CENTURION`, its `centurion` setting or `FORMA_INSTALLED_CENTURION` names, in that order, and reads the database from `CENTURION_HOME` | Forma's launcher, which sets the last and the home; a Forma whose `config -h` fails knows only `CENTURION`, and is given that |
 | The database is `[daemon] database` of `config.toml`, relative to the home, else `data/centurion.db`, unless `CENTURION_DATABASE` or `--database` says otherwise | ps, stop, migration |
 | The daemon holds `flock` on `<database>.serve.lock` (its process ID inside) and `<database>.centuriond.lock` (`pid N (what)`); a run without a daemon holds the second | ps, stop, migration |
 | `centurion --daemon join --json serve status` prints `{"served":false}` or `{"served":true,"daemon":{"pid","mode","reason","retires_in_ms","holds":[]}}`; `mode` is `on_demand` or `long_running`; `reason` is `within_cooldown` or `none` when idle | ps, stop, migration |
@@ -298,10 +299,11 @@ asked for this; Centurion does not have it yet, and is named as too old.
 
 | Relied on | Used for |
 |---|---|
-| `<tool> config list --json` prints one object: `format` `config.v1`, `file`, `settings` with `name`, `kind`, `default`, `value`, `source` (`default`, `file`, `env`), `env`, `allowed` (`choices`, `min`, `max`, `note`) and `widens` | the listing; a `planar` whose `source` is `file` is one `lgs .` does not override with `FORMA_PLANAR` |
+| `<tool> config list --json` prints one object: `format` `config.v1`, `file`, `settings` with `name`, `kind`, `default`, `value`, `source` (`default`, `installed`, `file`, `env`), `env`, `installed_env` (where there is one), `allowed` (`choices`, `min`, `max`, `note`) and `widens` | the listing; a `planar` whose `source` is `file` is one `lgs .` does not override with `FORMA_PLANAR` |
 | `<tool> config check --json` prints `format`, `file`, `problems` with `name`, `source`, `problem`, and `unknown`; exit 1 with the object when there is a problem | checking |
 | `<tool> config set <name> <value>` writes a value it accepts and keeps the file's comments and unknown keys; a refused value changes nothing, exits 1 and says why, before anyone is asked | setting |
-| For a setting that widens, `config set` asks a person at a terminal, and with none changes nothing and exits 4 | with nobody there, `config set` widens no run (a variable, a flag and an edit of the file are not gated); `lgs` then exits 8 and names its own command |
+| `<tool> config unset <name>` removes the setting's line and keeps the rest; what is not set exits 0 and says so | returning to a default |
+| For a setting that widens, `config set` and `unset` ask a person at a terminal, and with none changes nothing and exits 4 | with nobody there, `config` widens no run (a variable, a flag and an edit of the file are not gated); `lgs` then exits 8 and names its own command |
 | A tool without `config` exits 2 or answers with no `config.v1` document; 2 means nothing else | naming a tool that is too old |
 
 [testdata/contract/](../testdata/contract) holds one listing of Forma

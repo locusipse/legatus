@@ -119,8 +119,9 @@ func TestPsAndStopReachTheViewersLaunchersStart(t *testing.T) {
 	c["forma"]["bin/forma"] = "#!/bin/sh\ncase \"${1:-}\" in --version) echo forma; exit ;; serve) ;; *) echo \"CTRN_CONTROL=${CTRN_CONTROL:-}\"; exit ;; esac\n" +
 		strings.TrimPrefix(viewer, "#!/bin/sh\n")
 	c["centurion-explorer"]["bin/centurion-explorer"] = viewer
-	// As planar does: its explorer command becomes the page PLANAR_EXPLORER names.
-	c["planar"]["bin/planar"] = "#!/bin/sh\ncase \"${1:-}\" in --version) echo planar; exit ;; explorer) shift; exec \"$PLANAR_EXPLORER\" \"$@\" ;; esac\n"
+	// As planar does: its explorer command becomes the page PLANAR_EXPLORER names,
+	// else the installed default.
+	c["planar"]["bin/planar"] = "#!/bin/sh\ncase \"${1:-}\" in --version) echo planar; exit ;; explorer) shift; exec \"${PLANAR_EXPLORER:-$PLANAR_INSTALLED_EXPLORER}\" \"$@\" ;; esac\n"
 	c["planar-explorer"]["bin/planar-explorer"] = viewer
 	m.publish("1", c)
 	expect(t, m.bootstrap("--from-dir", m.release), 0)

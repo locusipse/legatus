@@ -1,6 +1,6 @@
 package cli
 
-// `lgs config` lists, sets and checks the settings of lgs and of every tool.
+// `lgs config` lists, sets, unsets and checks the settings of lgs and of every tool.
 // A tool's settings are read and written by the tool's own `config` command:
 // lgs never opens a tool's file.
 
@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -41,6 +43,8 @@ type configReadArgs struct {
 
 type configSetArgs struct{ Tool, Name, Value string }
 
+type configUnsetArgs struct{ Tool, Name string }
+
 // configTool accepts lgs or the name of a tool.
 func configTool(name string) string {
 	if _, ok := home.Lookup(name); ok || name == self {
@@ -53,10 +57,11 @@ func (a *app) configCommand() etcli.Cmd {
 	only := []etcli.Positional{{Name: "tool", Optional: true, Desc: "Only this tool's (lgs for lgs's own)", Validator: configTool}}
 	asJSON := []etcli.Flag{{Long: "--json", Kind: etcli.Bool, Default: false, Desc: "Print one JSON document"}}
 	return etcli.Cmd{
-		Name: "config", Desc: "List, set and check the settings of lgs and the tools",
-		LongDesc: "List, set and check the settings of lgs and of every tool, through the tool that\n" +
-			"owns each. A tool that is missing, or too old to have config, is named. set changes a\n" +
-			"setting that widens what a run may do only with a person at a terminal (exit 8 otherwise).",
+		Name: "config", Desc: "List, set, unset and check the settings of lgs and the tools",
+		LongDesc: "List, set, unset and check the settings of lgs and of every tool, through the tool that\n" +
+			"owns each. A tool that is missing, or too old to have config, is named. set and unset\n" +
+			"change a setting that widens what a run may do only with a person at a terminal (exit 8\n" +
+			"otherwise).",
 		Cmds: []etcli.Cmd{
 			{Name: "list", Desc: "Every setting, its value and where that is set", Flags: asJSON, Positionals: only, Run: etcli.Handle(a.configList)},
 			{
@@ -67,6 +72,14 @@ func (a *app) configCommand() etcli.Cmd {
 					{Name: "value", Desc: "Its value"},
 				},
 				Run: etcli.Handle(a.configSet),
+			},
+			{
+				Name: "unset", Desc: "Have the owner of a setting return it to its default",
+				Positionals: []etcli.Positional{
+					{Name: "tool", Desc: "lgs, forma, planar or centurion", Validator: configTool},
+					{Name: "name", Desc: "The setting"},
+				},
+				Run: etcli.Handle(a.configUnset),
 			},
 			{Name: "check", Desc: "Check every value", Flags: asJSON, Positionals: only, Run: etcli.Handle(a.configCheck)},
 		},
@@ -230,6 +243,8 @@ func (a *app) configList(ctx context.Context, args *configReadArgs) error {
 			switch source {
 			case "env":
 				source += " " + e.Env
+			case "installed":
+				source += " " + e.InstalledEnv
 			case "file":
 				source += " " + t.Document.File
 			}
@@ -302,9 +317,13 @@ func (a *app) configCheck(ctx context.Context, args *configReadArgs) error {
 }
 
 // person is the refusal of a change that only a person makes.
-func person(name, setting, value, why string) error {
+// words are what that person types after `lgs config`.
+func person(setting, why string, words ...string) error {
+	for i := range words {
+		words[i] = shellWord(words[i])
+	}
 	return &run.Error{Code: exitPerson, Message: fmt.Sprintf("%s widens what a run may do%s, so only a person at a terminal sets it; nothing was changed. "+
-		"Ask the person to run, in a terminal: lgs config set %s %s %s", setting, why, name, setting, shellWord(value))}
+		"Ask the person to run, in a terminal: lgs config %s", setting, why, strings.Join(words, " "))}
 }
 
 // shellWord is a value as a person can type it.
@@ -319,11 +338,23 @@ func (a *app) configSet(ctx context.Context, args *configSetArgs) error {
 	if args.Tool == self {
 		return a.setOwn(args.Name, args.Value)
 	}
-	// The tool would take such a word as a flag of its own, and set nothing.
-	if strings.HasPrefix(args.Name, "-") || strings.HasPrefix(args.Value, "-") {
+	return a.owners(ctx, args.Tool, "set", args.Name, args.Value)
+}
+
+func (a *app) configUnset(ctx context.Context, args *configUnsetArgs) error {
+	if args.Tool == self {
+		return a.unsetOwn(args.Name)
+	}
+	return a.owners(ctx, args.Tool, "unset", args.Name)
+}
+
+// owners runs `<tool> config <verb> <words>`, the tool's own change.
+func (a *app) owners(ctx context.Context, name, verb string, words ...string) error {
+	// The tool would take such a word as a flag of its own, and change nothing.
+	if slices.ContainsFunc(words, func(w string) bool { return strings.HasPrefix(w, "-") }) {
 		return fmt.Errorf("no setting or value starts with '-'; nothing was changed")
 	}
-	program, err := toolProgram(args.Tool)
+	program, err := toolProgram(name)
 	if errors.Is(err, route.ErrNotFound) {
 		return &run.Error{Code: ExitNoTool, Message: err.Error()}
 	} else if err != nil {
@@ -331,7 +362,7 @@ func (a *app) configSet(ctx context.Context, args *configSetArgs) error {
 	}
 	var listing config.Listing
 	if err := ask(ctx, program, "list", &listing); errors.Is(err, errNoConfig) {
-		return fmt.Errorf("this %s is too old: it has no config command; nothing was changed", args.Tool)
+		return fmt.Errorf("this %s is too old: it has no config command; nothing was changed", name)
 	} else if err != nil {
 		return err
 	}
@@ -340,7 +371,7 @@ func (a *app) configSet(ctx context.Context, args *configSetArgs) error {
 	// waits: for a change that needs a person lgs names its own command.
 	var said bytes.Buffer
 	nobody := terminal() == nil
-	cmd := exec.CommandContext(ctx, program, "config", "set", args.Name, args.Value)
+	cmd := exec.CommandContext(ctx, program, append([]string{"config", verb}, words...)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, a.stdout, a.stderr
 	if nobody {
 		cmd.Stderr = &said
@@ -352,13 +383,13 @@ func (a *app) configSet(ctx context.Context, args *configSetArgs) error {
 		code = exit.ExitCode()
 	}
 	if code == toolPerson {
-		return person(args.Tool, args.Name, args.Value, "")
+		return person(words[0], "", append([]string{verb, name}, words...)...)
 	}
 	if _, werr := a.stderr.Write(said.Bytes()); werr != nil {
 		return werr
 	}
 	if code > 0 {
-		return &run.Error{Code: code, Message: args.Tool + " did not set " + args.Name}
+		return &run.Error{Code: code, Message: name + " did not " + verb + " " + words[0]}
 	}
 	return err
 }
@@ -372,21 +403,48 @@ func (a *app) setOwn(name, value string) error {
 	if err != nil {
 		return fmt.Errorf("%w; nothing was changed", err)
 	}
-	if change.Widens != "" {
-		in := terminal()
-		if in == nil {
-			return person(self, name, value, " ("+change.Widens+")")
-		}
-		fmt.Fprintf(a.stderr, "%s widens what a run may do: %s.\nSet it to %q? Type yes: ", name, change.Widens, value)
-		answer, _ := bufio.NewReader(in).ReadString('\n')
-		if strings.TrimSpace(answer) != "yes" {
-			return errors.New("not set; nothing was changed")
-		}
-	}
-	path, err := change.Write()
+	path, err := a.make(change, fmt.Sprintf("Set it to %q?", value), "set", self, name, value)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(a.stdout, "set %s = %s in %s\n", name, value, path)
 	return nil
+}
+
+func (a *app) unsetOwn(name string) error {
+	_, dir, err := locate()
+	if err != nil {
+		return err
+	}
+	change, set, err := config.Unset(dir, name)
+	if err != nil {
+		return fmt.Errorf("%w; nothing was changed", err)
+	}
+	if !set {
+		fmt.Fprintf(a.stdout, "%s is not set in %s; nothing was changed\n", name, filepath.Join(dir, config.FileName))
+		return nil
+	}
+	path, err := a.make(change, "Return it to its default?", "unset", self, name)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(a.stdout, "unset %s in %s\n", name, path)
+	return nil
+}
+
+// make writes a change of lgs's own, after a person has agreed to one that
+// widens what a run may do.
+func (a *app) make(change config.Change, question string, words ...string) (string, error) {
+	if change.Widens != "" {
+		in := terminal()
+		if in == nil {
+			return "", person(change.Name, " ("+change.Widens+")", words...)
+		}
+		fmt.Fprintf(a.stderr, "%s widens what a run may do: %s.\n%s Type yes: ", change.Name, change.Widens, question)
+		answer, _ := bufio.NewReader(in).ReadString('\n')
+		if strings.TrimSpace(answer) != "yes" {
+			return "", errors.New("not agreed; nothing was changed")
+		}
+	}
+	return change.Write()
 }

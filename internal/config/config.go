@@ -40,14 +40,16 @@ type Allowed struct {
 
 // An Entry is one setting as it is now.
 type Entry struct {
-	Name    string  `json:"name"`
-	Kind    string  `json:"kind"`
-	Default string  `json:"default"`
-	Value   string  `json:"value"`
-	Source  string  `json:"source"` // default, file or env
-	Env     string  `json:"env"`
-	Allowed Allowed `json:"allowed"`
-	Widens  bool    `json:"widens"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Default string `json:"default"`
+	Value   string `json:"value"`
+	Source  string `json:"source"` // default, installed, file or env
+	Env     string `json:"env"`
+	// InstalledEnv names the variable of a tool's installed default.
+	InstalledEnv string  `json:"installed_env,omitempty"`
+	Allowed      Allowed `json:"allowed"`
+	Widens       bool    `json:"widens"`
 }
 
 // A Listing is what `config list --json` prints.
@@ -177,6 +179,7 @@ type Change struct {
 	// change.
 	Widens string
 	path   string
+	unset  bool
 }
 
 // Prepare checks a value and writes nothing.
@@ -196,6 +199,27 @@ func Prepare(home, name, value string) (Change, error) {
 	return c, nil
 }
 
+// Unset checks that a setting can be taken out of the file and writes nothing.
+// set is false when the file does not set it.
+func Unset(home, name string) (change Change, set bool, err error) {
+	s, err := find(name)
+	if err != nil {
+		return Change{}, false, err
+	}
+	c := Change{Name: name, Widens: s.widens, path: path(home), unset: true}
+	f, err := load(c.path)
+	if err != nil {
+		return Change{}, false, err
+	}
+	if _, set = f.entries[name]; !set {
+		return c, false, nil
+	}
+	if _, _, err := c.next(); err != nil {
+		return Change{}, false, err
+	}
+	return c, true, nil
+}
+
 // next is the file the change writes, which for a link is where it leads, and
 // what it then holds.
 func (c Change) next() (string, []byte, error) {
@@ -206,6 +230,10 @@ func (c Change) next() (string, []byte, error) {
 	f, err := load(file)
 	if err != nil {
 		return "", nil, err
+	}
+	if c.unset {
+		data, err := f.unset(c.Name)
+		return file, data, err
 	}
 	data, err := f.set(c.Name, c.Value)
 	return file, data, err

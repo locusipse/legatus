@@ -82,6 +82,8 @@ check) echo '{"format":"config.v1","file":"f","problems":[],"unknown":["old"]}' 
 set) [ "$4" != bad ] || { echo "` + name + `: $3 takes something else; nothing was changed" >&2; exit 1; }
      [ "$3" != explorer ] || [ -n "$PERSON" ] || exit 4
      echo "` + name + ` $3 $4" >> "$SAID" ;;
+unset) [ "$3" != explorer ] || [ -n "$PERSON" ] || exit 4
+     echo "` + name + ` unset $3" >> "$SAID" ;;
 esac
 `
 }
@@ -236,5 +238,52 @@ func TestConfigSetTakesNoValueThatLooksLikeAFlag(t *testing.T) {
 	}
 	if got := s.called(); got != "" {
 		t.Errorf("set %q", got)
+	}
+}
+
+func TestConfigUnsetPassesToTheOwner(t *testing.T) {
+	s := newStandIns(t, allTools(t))
+	if code, _, errw := s.run("config", "unset", "forma", "extract.depth"); code != ExitOK {
+		t.Fatalf("exit %d %q", code, errw)
+	}
+	code, _, errw := s.run("config", "unset", "planar", "explorer")
+	if code != exitPerson || !strings.Contains(errw, "lgs config unset planar explorer") {
+		t.Errorf("widening: exit %d %q", code, errw)
+	}
+	if code, _, _ := s.run("config", "unset", "forma", "--", "-h"); code == ExitOK {
+		t.Errorf("a flag: exit %d", code)
+	}
+	if got := s.called(); got != "forma unset extract.depth\n" {
+		t.Errorf("called %q", got)
+	}
+}
+
+func TestConfigUnsetOwnSettings(t *testing.T) {
+	s := newStandIns(t, nil)
+	file := filepath.Join(s.home, "config.toml")
+	code, out, errw := s.run("config", "unset", "lgs", "build.max_cost")
+	if code != ExitOK || !strings.Contains(out, "is not set") {
+		t.Fatalf("not set: exit %d %q %q", code, out, errw)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("a file was written: %v", err)
+	}
+	if err := os.MkdirAll(s.home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const set = "# kept\n[build]\nmax_cost = 3 # low\n[here]\nmax_cost = 4\n"
+	if err := os.WriteFile(file, []byte(set), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errw = s.run("config", "unset", "lgs", "build.max_cost")
+	if code != exitPerson || !strings.Contains(errw, "lgs config unset lgs build.max_cost") {
+		t.Errorf("nobody: exit %d %q", code, errw)
+	}
+	s.person("yes\n")
+	if code, _, errw := s.run("config", "unset", "lgs", "build.max_cost"); code != ExitOK {
+		t.Fatalf("exit %d %q", code, errw)
+	}
+	if data, _ := os.ReadFile(file); string(data) != "# kept\n[build]\n[here]\nmax_cost = 4\n" {
+		t.Errorf("file %q", data)
 	}
 }

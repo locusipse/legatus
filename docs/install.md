@@ -7,7 +7,7 @@
 | Path | Holds | Removed by uninstall |
 |---|---|---|
 | `bin/lgs` | The program | yes |
-| `bin/<name>` | One launcher per program: a shell script that sets the tool's home (Forma's also says which Centurion to start; Planar's and Planar Explorer's name each other and the programs they run) and runs the program of the current release | yes, if unchanged |
+| `bin/<name>` | One launcher per program: a shell script that sets the tool's home (Forma's and Planar's also name the install's Centurion and Planar Explorer as installed defaults, which their settings override; Planar Explorer's names the programs it runs) and runs the program of the current release | yes, if unchanged |
 | `share/<name>/` | Copies of the components' `share/` entries, such as Centurion's plugin and Legatus's workflows | yes |
 | `current` | Link to `versions/<release>` | yes |
 | `versions/` | The current release and the one before it, so going back needs no download | yes |
