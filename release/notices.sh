@@ -39,6 +39,11 @@ module() {
 	section "$m_path $m_version" "$@"
 }
 
+# The SQLite text names the wasm2go version of one go-sqlite3-wasm release.
+made=$(grep -o 'github\.com/ncruces/go-sqlite3-wasm/v6 v[0-9.]*[0-9]' "$RELEASE_DIR/notices/sqlite.txt") || made=
+grep -qxF "# $made" "$REPO_ROOT/vendor/modules.txt" ||
+	die "release/notices/sqlite.txt is for another go-sqlite3-wasm than vendor/modules.txt holds"
+
 tmp=$(mktemp "${TMPDIR:-/tmp}/notices.XXXXXX")
 trap 'rm -f "$tmp"' EXIT INT TERM
 {
@@ -53,6 +58,7 @@ trap 'rm -f "$tmp"' EXIT INT TERM
 	done <"$REPO_ROOT/vendor/modules.txt"
 	section "Unicode data, in the Go standard library and in modules above" "$RELEASE_DIR/notices/unicode.txt"
 	section "SQLite" "$RELEASE_DIR/notices/sqlite.txt"
+	section "Code copied into modules and the Go runtime" "$RELEASE_DIR/notices/copied.txt"
 } >"$tmp"
 chmod 644 "$tmp"
 mv "$tmp" "$1"

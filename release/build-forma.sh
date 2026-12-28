@@ -39,7 +39,11 @@ elif [ -f "$page" ]; then
 	cp "$page" "$notices"
 fi
 files=bin
-[ ! -f "$notices" ] || files="bin THIRD-PARTY-NOTICES.txt"
+if [ -f "$notices" ]; then
+	files="bin THIRD-PARTY-NOTICES.txt"
+else
+	say "no licence notices: neither Forma $version nor Forma Explorer $view_version writes them"
+fi
 for platform in "$@"; do
 	check_platform "$platform"
 	os=${platform%%-*}

@@ -446,7 +446,10 @@ case " $* " in *" -ldflags -X github.com/locusipse/forma/internal/cli.Version=1.
 while [ "$1" != -o ]; do shift; done
 echo "$GOOS-$GOARCH" > "$2"
 `)
-	r.script("build-forma.sh", append([]string{src, "v1.1", viewer, "v2.2", r.dist}, platforms...)...)
+	said := r.script("build-forma.sh", append([]string{src, "v1.1", viewer, "v2.2", r.dist}, platforms...)...)
+	if !strings.Contains(said, "no licence notices") {
+		t.Error(said)
+	}
 	if got := read(t, filepath.Join(r.dist, "forma-explorer.version")); got != "2.2\n" {
 		t.Error(got)
 	}
@@ -507,7 +510,10 @@ dist:
 	for f in planar-aarch64-macos planar-aarch64-linux-musl planar-x86_64-linux-musl; do echo $$f > dist/$$f; done
 	cd dist && shasum -a 256 planar-* > SHA256SUMS
 `)
-	r.script("build-planar.sh", append([]string{src, "v0.2.0", r.dist}, platforms...)...)
+	said := r.script("build-planar.sh", append([]string{src, "v0.2.0", r.dist}, platforms...)...)
+	if !strings.Contains(said, "no licence notices") {
+		t.Error(said)
+	}
 	for _, p := range platforms {
 		if got := entries(t, filepath.Join(r.dist, "planar-0.2.0-"+p+".tar.gz")); !slices.Equal(got, []string{"bin", "bin/planar"}) {
 			t.Error(got)
@@ -769,7 +775,7 @@ func TestTheNoticesHoldEveryVendoredLicence(t *testing.T) {
 	if modules == 0 {
 		t.Fatal("no modules")
 	}
-	for _, want := range []string{"The Go Authors", "UNICODE LICENSE V3", "SQLite is in the public domain", "Additional IP Rights Grant"} {
+	for _, want := range []string{"The Go Authors", "UNICODE LICENSE V3", "SQLite is in the public domain", "Additional IP Rights Grant", "Alexei Boronine", "Nicholas Marriott", "Vita Nuova"} {
 		if !strings.Contains(notices, want) {
 			t.Errorf("the notices lack %q", want)
 		}
@@ -778,4 +784,12 @@ func TestTheNoticesHoldEveryVendoredLicence(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.refuses("no licence for github.com/rivo/uniseg", "notices.sh", out)
+
+	modulesTxt := filepath.Join(r.dir, "vendor", "modules.txt")
+	other := strings.Replace(read(t, "../../vendor/modules.txt"), "go-sqlite3-wasm/v6 v", "go-sqlite3-wasm/v6 v9", 1)
+	if err := os.Remove(modulesTxt); err != nil {
+		t.Fatal(err)
+	}
+	write(t, modulesTxt, other)
+	r.refuses("another go-sqlite3-wasm", "notices.sh", out)
 }

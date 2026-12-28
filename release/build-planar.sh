@@ -20,6 +20,8 @@ trap 'rm -rf "$work"' EXIT INT TERM
 
 make -C "$src" dist >&2
 [ -f "$src/dist/SHA256SUMS" ] || die "make dist wrote no dist/SHA256SUMS"
+[ -f "$src/dist/THIRD-PARTY-NOTICES.txt" ] ||
+	say "no licence notices: Planar $version writes none"
 for platform in "$@"; do
 	check_platform "$platform"
 	case $platform in

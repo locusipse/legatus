@@ -24,9 +24,9 @@ tools. No real build has run.
 third-party code in `lgs`, when `make dist-workflows` packs the `legatus`
 archive, and the installer puts it in `share/legatus/`. It takes the Go
 licences from the toolchain that builds, each module's licence from `vendor/`,
-and the Unicode and SQLite texts, which no vendored file holds, from
-[release/notices/](../release/notices). A module without a licence stops it,
-and so does the test that runs it. After a change to the vendored modules,
+and the texts for Unicode, SQLite and copied code, which no vendored file holds,
+from [release/notices/](../release/notices). A module without a licence stops
+it, and so does the test that runs it. After a change to the vendored modules,
 check whether a new one holds code or data of someone else that its licence
 file does not cover, and add the text to `release/notices/`.
 
@@ -34,7 +34,8 @@ file does not cover, and add the text to `release/notices/`.
 which are downloaded alone.
 
 These notices cover `lgs` only. A component's notices are made in its
-repository, and its archive holds them when the tag has them:
+repository, and its archive holds them when the tag has them; a build script
+says when it has none:
 
 | Component | Where they are |
 |---|---|
