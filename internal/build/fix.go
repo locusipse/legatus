@@ -5,7 +5,6 @@ package build
 // what a unit gives to others.
 
 import (
-	"context"
 	"fmt"
 	"math"
 	"os"
@@ -47,7 +46,10 @@ type fixUnit struct {
 	// is asked. Through: what requires a changed unit is checked also through it,
 	// whether it changed or not.
 	Ask     bool `json:"ask,omitempty"`
+	Gave    bool `json:"gave,omitempty"` // it is known to give something else
 	Through bool `json:"through,omitempty"`
+	// The commit the question is about: the newest that is not followed up.
+	Asked string `json:"asked,omitempty"`
 }
 
 // fixed is what a patch is told of a finding.
@@ -84,10 +86,9 @@ func (x *step) fixes(r *reviewing, findings []Finding) ([][]fixUnit, error) {
 			of[f.Units[0]] = append(of[f.Units[0]], fixed{f.Title, f.Detail, f.Quote, f.Plan, f.Evidence})
 		}
 	}
-	specs := map[string]*Unit{}
+	// Also a merged unit: a finding of it that is still owed is patched.
 	var seeds []string
-	for _, u := range r.units {
-		specs[u.Unit] = u
+	for _, u := range r.a.Units {
 		if of[u.Unit] != nil && u.Built.holds() {
 			seeds = append(seeds, u.Unit)
 		}
@@ -98,9 +99,9 @@ func (x *step) fixes(r *reviewing, findings []Finding) ([][]fixUnit, error) {
 		var units []fixUnit
 		for _, u := range wave {
 			f := fixUnitOf(r.a, u, in)
-			if branch := specs[u.Unit]; branch != nil && of[u.Unit] != nil {
+			if of[u.Unit] != nil {
 				f.Findings = of[u.Unit]
-				var tip string
+				tip := f.Base
 				for _, s := range r.spans {
 					if s.Repository == u.Repository {
 						tip = s.Tip
@@ -110,7 +111,7 @@ func (x *step) fixes(r *reviewing, findings []Finding) ([][]fixUnit, error) {
 				if err != nil {
 					return nil, err
 				}
-				f.Typical = patchEstimate(len(branch.Spec), size[0], size[1], judgedUnit(u))
+				f.Typical = patchEstimate(len(u.Spec), size[0], size[1], judgedUnit(u))
 			}
 			units = append(units, f)
 		}
@@ -160,39 +161,16 @@ func fixUnitOf(a Answer, u *Unit, in map[string]bool) fixUnit {
 	return f
 }
 
-// Unsettled names the units on the branches whose patch was not followed up:
-// the unit's commit answers a finding, a built unit requires it, and no
-// completed build says that what requires it was checked for that commit. A
-// build that was stopped, or did not get that far, says nothing.
-func (a Answer) Unsettled(ctx context.Context, unmerged []Span, settled []string) ([]string, error) {
-	standing, err := onBranch(ctx, a.Repositories, a.Units, unmerged)
-	if err != nil {
-		return nil, err
-	}
-	var out []string
-	for _, u := range standing {
-		if !u.Built.holds() || slices.Contains(settled, u.Built.Commit) ||
-			!slices.ContainsFunc(a.Units, func(w *Unit) bool { return w.Built.holds() && slices.Contains(w.Waits, u.Unit) }) {
-			continue
-		}
-		i := slices.IndexFunc(a.Repositories, func(r Repository) bool { return r.Name == u.Repository })
-		patch, err := answers(ctx, a.Repositories[i].Path, u.Built.Commit)
-		if err != nil {
-			return nil, err
-		}
-		if patch {
-			out = append(out, u.Unit)
-		}
-	}
-	return out, nil
-}
-
 // pending are the units a run checks first, for the patches that were not
 // followed up: nil when there are none.
-func (x *step) pending(unmerged []Span) ([][]fixUnit, error) {
-	names, err := x.u.Unsettled(x.ctx, unmerged, x.in.Settled)
-	if err != nil || len(names) == 0 {
-		return nil, err
+func (x *step) pending(owed Owed) [][]fixUnit {
+	if len(owed.Patches) == 0 {
+		return nil
+	}
+	patches := map[string]OwedPatch{}
+	var names []string
+	for _, p := range owed.Patches {
+		patches[p.Unit], names = p, append(names, p.Unit)
 	}
 	todo, in := requiring(x.u.Units, names)
 	var out [][]fixUnit
@@ -200,19 +178,26 @@ func (x *step) pending(unmerged []Span) ([][]fixUnit, error) {
 		var units []fixUnit
 		for _, u := range wave {
 			f := fixUnitOf(x.u, u, in)
-			f.Ask, f.Through = slices.Contains(names, u.Unit), len(f.Waits) > 0
+			p, ok := patches[u.Unit]
+			f.Ask, f.Gave, f.Through = ok && !p.Changed, ok && p.Changed, len(f.Waits) > 0
+			if f.Ask {
+				f.Asked = p.Commit
+			}
 			units = append(units, f)
 		}
 		out = append(out, units)
 	}
-	return out, nil
+	return out
 }
 
 // followUp says in the question what is checked first.
 func followUp(pending [][]fixUnit) string {
-	var asked, checked []string
+	var owed, asked, checked []string
 	for _, wave := range pending {
 		for _, u := range wave {
+			if u.Ask || u.Gave {
+				owed = append(owed, u.Unit)
+			}
 			if u.Ask {
 				asked = append(asked, u.Unit)
 			}
@@ -221,11 +206,30 @@ func followUp(pending [][]fixUnit) string {
 			}
 		}
 	}
-	if asked == nil {
+	if owed == nil {
 		return ""
 	}
-	return fmt.Sprintf(" A patch of %s was not followed up. First a model says whether what it gives changed, and if so "+
-		"the evals of %s run again; one that fails is patched.", cut(strings.Join(asked, ", "), maxSaid), cut(strings.Join(checked, ", "), maxSaid))
+	first := ""
+	if asked != nil {
+		first = fmt.Sprintf("a model says whether what %s gives changed, and if so ", cut(strings.Join(asked, ", "), maxSaid))
+	}
+	return fmt.Sprintf(" A patch of %s was not followed up. First %sthe evals of %s run again; one that fails is patched.",
+		cut(strings.Join(owed, ", "), maxSaid), first, cut(strings.Join(checked, ", "), maxSaid))
+}
+
+// triedBefore names the findings of a review that were tried and not fixed:
+// approving a run tries those on a unit's code again.
+func triedBefore(findings []Finding) string {
+	var out []string
+	for _, f := range findings {
+		if f.Left != "" && fixable(f) {
+			out = append(out, fmt.Sprintf("%s: %s (%s)", f.Units[0], tool.Quoted(f.Title), tool.Line(f.Left, maxSaid)))
+		}
+	}
+	if out == nil {
+		return ""
+	}
+	return " Tried before, and tried again if the review still has it: " + cut(strings.Join(out, "; "), maxSaid) + "."
 }
 
 // own are the files of a unit that are in a worktree: those its builds wrote,

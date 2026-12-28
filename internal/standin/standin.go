@@ -190,7 +190,7 @@ func Step(plan string, args []string, in io.Reader, out io.Writer) error {
 			}
 		}
 		answer = map[string]any{"findings": none, "not_shown": none, "lines": none, "ready": true, "why": "",
-			"units": none, "fix": fix, "evals_open": false}
+			"units": none, "fix": fix, "waits": none, "evals_open": false}
 	case "build-steer":
 		answer = map[string]any{"why": "", "folder": "", "waiting": []any{map[string]any{"name": "stand-in", "kind": "question",
 			"units": none, "says": "", "how": none}}}

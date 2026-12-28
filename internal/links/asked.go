@@ -27,7 +27,7 @@ var askedName = regexp.MustCompile(`^[a-z][a-z0-9-]*-([0-9a-f]{8})-[0-9a-f]{8}$`
 // AskedName names what is asked of a finding of units, whose keys Forma gives.
 // The same finding of the same units has one name, until the spec of one of
 // them changes.
-func AskedName(title string, keys map[string]string) string {
+func AskedName(title, detail string, keys map[string]string) string {
 	const most = 40
 	var b strings.Builder
 	for _, r := range strings.ToLower(title) {
@@ -45,7 +45,7 @@ func AskedName(title string, keys map[string]string) string {
 	if words == "" {
 		words = "finding"
 	}
-	return words + "-" + UnitsDigest(keys) + "-" + digest(title)[:8]
+	return words + "-" + UnitsDigest(keys) + "-" + digest([]string{title, detail})[:8]
 }
 
 // UnitsDigest names units as they are now, by the key Forma gives each.

@@ -95,12 +95,17 @@ func TestWhatIsAskedOfAFinding(t *testing.T) {
 // when it was asked, by the name the reviewer gives or as the same finding.
 func TestWhatAnEarlierDecisionCountsFor(t *testing.T) {
 	units := []*Unit{{Unit: "clock", Key: "1"}, {Unit: "model", Key: "2"}}
-	of := func(units []*Unit, status, answer string) *reviewing {
-		name := links.AskedName("They differ", map[string]string{"clock": "1", "model": "2"})
-		return &reviewing{a: Answer{Units: units}, units: units, asked: []links.Asked{{Name: name, Kind: links.Question, Status: status, Answer: answer}}}
+	type forma struct {
+		units []*Unit
+		asked []links.Asked
+	}
+	name := links.AskedName("They differ", "", map[string]string{"clock": "1", "model": "2"})
+	of := func(units []*Unit, status, answer string) forma {
+		return forma{units, []links.Asked{{Name: name, Kind: links.Question, Status: status, Answer: answer}}}
 	}
 	down := of(units, "answered", links.LeaveDesign)
-	name := down.asked[0].Name
+	detailed := differ()
+	detailed.Detail = "At another place."
 	other := differ()
 	other.Title = "The hour is another"
 	repeats := other
@@ -109,44 +114,103 @@ func TestWhatAnEarlierDecisionCountsFor(t *testing.T) {
 	one.Units = []string{"clock"}
 	changed := []*Unit{{Unit: "clock", Key: "1"}, {Unit: "model", Key: "3"}}
 	for why, c := range map[string]struct {
-		r      *reviewing
+		r      forma
 		f      Finding
 		blocks bool
 		stands string
 	}{
 		"the same":            {down, differ(), false, standsDown},
 		"in other words":      {down, repeats, false, standsDown},
+		"the same title":      {down, detailed, true, ""},
 		"not said to repeat":  {down, other, true, ""},
 		"of one unit only":    {down, one, true, ""},
 		"a spec that changed": {of(changed, "answered", links.LeaveDesign), repeats, true, ""},
 		"still open":          {of(units, "open", ""), repeats, true, standsOpen},
 		"decided, not made":   {of(units, "answered", "Say it."), repeats, true, standsDecided},
 	} {
-		if got := c.r.stands(c.f); got.Blocking != c.blocks || got.Standing != c.stands {
+		if got := c.f.stands(c.r.units, c.r.asked); got.Blocking != c.blocks || got.Standing != c.stands {
 			t.Errorf("%s: %+v", why, got)
 		}
 	}
 }
 
-// Something is left to do about a recorded review when a finding of the person's
-// was not asked, or was turned down since.
-func TestWhenARecordedReviewIsSaidAgain(t *testing.T) {
-	f := differ()
-	f.Asked = "it"
-	r := Recorded{Findings: []Finding{f}}
+// What a person decided is told with all else that is owed: a finding that was
+// turned down is owed no more, what is open or not followed is, until the units
+// and what requires them are merged, and a recorded verdict is said again only
+// when something was decided or is to be asked.
+func TestWhatIsDecidedInFormaIsOwed(t *testing.T) {
+	unit := func(name, key string, waits ...string) *Unit {
+		u := &Unit{Unit: name, Key: key, Waits: waits}
+		u.Built.State = stateBuilt
+		return u
+	}
+	units := []*Unit{unit("clock", "1"), unit("model", "2"), unit("search", "3", "model")}
+	f, g := differ(), differ()
+	f.Detail, g.Detail = "one", "two"
+	keys := map[string]string{"clock": "1", "model": "2"}
+	about := []string{"clock", "model"}
+	ask := func(f Finding, status, answer string) links.Asked {
+		return links.Asked{Name: f.askedName(keys), Status: status, Answer: answer, About: about}
+	}
+	other := links.Asked{Name: "other-00000000-00000000", Status: "open", About: []string{"model"}}
+	made := links.Asked{Name: "made-00000000-00000000", Status: "answered", Answer: "Say it.", Followed: true, About: about}
+	all := map[string]bool{"clock": true, "model": true, "search": true}
 	for why, c := range map[string]struct {
-		asked []links.Asked
-		want  bool
+		asked                       []links.Asked
+		merged                      map[string]bool
+		waits                       []string
+		stays, down, open, followed int
+		changes                     bool
 	}{
-		"not asked":   {nil, true},
-		"open":        {[]links.Asked{{Name: "it", Status: "open"}}, false},
-		"turned down": {[]links.Asked{{Name: "it", Status: "rejected"}}, true},
+		"not asked":              {stays: 2, changes: true},
+		"both open":              {asked: []links.Asked{ask(f, "open", ""), ask(g, "open", "")}, stays: 2, open: 2},
+		"one of two turned down": {asked: []links.Asked{ask(f, "rejected", ""), ask(g, "open", "")}, stays: 1, down: 1, open: 1, changes: true},
+		"one decided":            {asked: []links.Asked{ask(f, "answered", "Say it."), ask(g, "open", "")}, stays: 2, open: 1, followed: 1},
+		"another open":           {asked: []links.Asked{ask(f, "open", ""), ask(g, "open", ""), other, made}, stays: 2, open: 3},
+		"another decided since":  {asked: []links.Asked{ask(f, "open", ""), ask(g, "open", ""), made}, waits: []string{"other-00000000-00000000"}, stays: 2, open: 2, changes: true},
+		"merged, but one that requires it": {asked: []links.Asked{ask(f, "open", ""), ask(g, "open", ""), other},
+			merged: map[string]bool{"clock": true, "model": true}, stays: 2, open: 3},
+		"all merged": {asked: []links.Asked{ask(f, "open", ""), other}, merged: all, stays: 0},
 	} {
-		if r.Steers(c.asked) != c.want {
-			t.Error(why)
+		var o Owed
+		o.Stays, _ = owedFindings([]Finding{f, g}, keys, units, c.merged, nil)
+		o.decided(units, c.merged, c.asked)
+		if len(o.Stays) != c.stays || len(o.Down) != c.down || len(o.Open) != c.open || len(o.Unfollowed) != c.followed {
+			t.Errorf("%s: %+v", why, o)
+		}
+		if o.Changes(Recorded{Waits: c.waits}) != c.changes {
+			t.Errorf("%s: changes is %v", why, !c.changes)
+		}
+		for _, d := range o.Down {
+			if d.Blocking {
+				t.Errorf("%s: it blocks: %+v", why, d)
+			}
 		}
 	}
-	if (Recorded{Findings: []Finding{{Blocking: true, Kind: KindCode, Units: []string{"clock"}}}}).Steers(nil) {
+	// The workflow is given a list, never null.
+	if (Owed{}).waits() == nil {
+		t.Error("nothing that waits is no list")
+	}
+	code := Owed{Stays: []Finding{{Blocking: true, Kind: KindCode, Units: []string{"clock"}}}}
+	if code.Changes(Recorded{}) {
 		t.Error("a finding that is patched is not the person's")
+	}
+	// The verdict says once what a finding and a question both are.
+	open := besides([]string{"found", "open"}, []Finding{{Blocking: true, Asked: "found"}})
+	if v := reviewSaid(nil, 0, evidence{open: open, unfollowed: []string{"answered"}}); v.Ready || !strings.Contains(v.Why, "is not decided (open)") ||
+		!strings.Contains(v.Why, "is not made (answered)") {
+		t.Errorf("%+v", v)
+	}
+}
+
+// A finding that names no unit is about all of its review: it leaves when the
+// design of one of them changed.
+func TestAFindingOfNoUnitLeavesWithTheDesign(t *testing.T) {
+	f := Finding{Blocking: true, Kind: KindDesign, Title: "Silent", Units: []string{}, About: []string{"clock"}}
+	for key, stays := range map[string]bool{"1": true, "2": false} {
+		got, _ := owedFindings([]Finding{f}, map[string]string{"clock": "1"}, []*Unit{{Unit: "clock", Key: key}}, nil, map[string]since{})
+		if (len(got) == 1) != stays {
+			t.Errorf("key %s: %+v", key, got)
+		}
 	}
 }

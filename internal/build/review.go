@@ -812,6 +812,7 @@ type Evidence struct {
 // A Finding is one finding of a reviewer. Kind and Note are decided here, not
 // by the reviewer.
 type Finding struct {
+	ID       string     `json:"id,omitempty"` // by which a later reviewer names it
 	Units    []string   `json:"units"`
 	Blocking bool       `json:"blocking"`
 	Title    string     `json:"title"`
@@ -835,18 +836,21 @@ type Finding struct {
 	About    []string `json:"about,omitempty"`
 }
 
-// same reports whether two findings are one: the same title of the same units.
+// same reports whether two findings are one: the same words of the same units.
 func (f Finding) same(g Finding) bool {
 	sorted := func(units []string) []string { s := slices.Clone(units); slices.Sort(s); return s }
-	return f.Title == g.Title && slices.Equal(sorted(f.Units), sorted(g.Units))
+	return f.Title == g.Title && f.Detail == g.Detail && slices.Equal(sorted(f.Units), sorted(g.Units))
 }
 
 // An openFinding is one that was reported and not fixed, as a later reviewer is
 // told of it.
 type openFinding struct {
+	ID     string   `json:"id"`
 	Units  []string `json:"units"`
 	Title  string   `json:"title"`
 	Detail string   `json:"detail"`
+	// A person has committed since: the reviewer says whether it is gone.
+	Changed bool `json:"changed,omitempty"`
 }
 
 // spaced is a text with every run of white space as one space.
@@ -987,7 +991,7 @@ type verdict struct {
 // evidence is what a review comes to besides its findings.
 type evidence struct {
 	notShown, failing, unknown, unjudged, notRun []string
-	broken                                       []string // units not known to work with a patched unit they require
+	broken                                       []string // units not checked, or failing, with a patched unit they require
 	open, unfollowed                             []string // what Forma holds and no finding here is
 	gone                                         []goneUnit
 }
@@ -1135,6 +1139,16 @@ func (x *step) review(spans []Span) (*reviewing, *stepRefusal, error) {
 	for _, u := range units {
 		names = append(names, u.Unit)
 	}
+	// And of what an open finding names, merged or not: a patch needs its spec.
+	if x.in.Prior != nil {
+		for _, f := range x.in.Prior.Findings {
+			for _, name := range f.Units {
+				if !slices.Contains(names, name) && slices.ContainsFunc(a.Units, func(u *Unit) bool { return u.Unit == name }) {
+					names = append(names, name)
+				}
+			}
+		}
+	}
 	if len(names) > 0 {
 		if a, refused, err = ask(names...); err != nil || refused != nil {
 			return nil, refused, err
@@ -1147,7 +1161,8 @@ func (x *step) review(spans []Span) (*reviewing, *stepRefusal, error) {
 	if r.gone, err = r.removed(); err != nil {
 		return nil, nil, err
 	}
-	return r, nil, r.askedOf(x.t)
+	r.asked, err = x.t.links().Asked(x.ctx, a.project())
+	return r, nil, err
 }
 
 // reviewScope says what a review reads: the branch of the build, or where there
@@ -1175,8 +1190,14 @@ func (x *step) reviewLook() (any, error) {
 	if err != nil || refused != nil {
 		return refused, err
 	}
-	for _, f := range x.in.Carried {
-		r.open = append(r.open, openFinding{f.Units, f.Title, f.Detail})
+	owed, err := r.a.Owes(x.ctx, x.in.Prior, r.spans, nil, r.asked)
+	if err != nil {
+		return nil, err
+	}
+	for i, f := range slices.Concat(owed.Stays, owed.Asked) {
+		if f.Blocking {
+			r.open = append(r.open, openFinding{f.ID, f.Units, f.Title, f.Detail, i >= len(owed.Stays)})
+		}
 	}
 	task, _, err := r.view(x.in.Read, x.in.Last)
 	if err != nil {
@@ -1212,25 +1233,45 @@ func (x *step) reviewSettle() (any, error) {
 			x.in.Findings[a.Index] = x.in.Findings[a.Index].lookedAt(a, specs)
 		}
 	}
-	// A finding that was not fixed stays as it was decided, whatever this review
-	// says of it.
-	findings := slices.Clone(x.in.Carried)
-	for _, f := range x.in.Findings {
-		// What an earlier review decided is kept as it was decided.
-		if !x.in.Decided && !x.in.Sorted {
-			f = judged(f, specs)
-		}
-		if !slices.ContainsFunc(x.in.Carried, f.same) {
-			findings = append(findings, f)
-		}
+	owed, err := r.a.Owes(x.ctx, x.in.Prior, r.spans, x.in.Did, r.asked)
+	if err != nil {
+		return nil, err
 	}
-	if findings == nil {
-		findings = []Finding{}
+	findings := []Finding{}
+	if x.in.Again {
+		// No reviewer read anything: all that the recorded one found stands.
+		findings = append(findings, slices.Concat(owed.Stays, owed.Asked, owed.Down)...)
+	} else {
+		for _, f := range owed.Stays {
+			if f.Blocking {
+				findings = append(findings, f)
+			}
+		}
+		for _, f := range owed.Asked {
+			if f.Blocking && !slices.Contains(x.in.Gone, f.ID) {
+				findings = append(findings, f)
+			}
+		}
+		findings = append(findings, owed.Down...)
+		open := slices.Clone(findings)
+		for _, f := range x.in.Findings {
+			f.ID = ""
+			if !x.in.Sorted {
+				f = judged(f, specs)
+			}
+			if f = f.stands(r.a.Units, r.asked); !slices.ContainsFunc(open, f.same) {
+				findings = append(findings, f)
+			}
+		}
 	}
 	for i, f := range findings {
-		if findings[i] = r.stands(f); findings[i].At == "" {
-			findings[i].At = r.foundAt(findings[i])
+		if f.At == "" {
+			findings[i].At = r.foundAt(f)
 		}
+	}
+	last := 0
+	if x.in.Prior != nil {
+		last = lastID(identified(x.in.Prior.Findings))
 	}
 	rank := func(f Finding) int {
 		switch {
@@ -1242,15 +1283,35 @@ func (x *step) reviewSettle() (any, error) {
 		return 1
 	}
 	slices.SortStableFunc(findings, func(a, b Finding) int { return rank(a) - rank(b) })
+	// Those that are new are numbered after all there were, in the order said.
+	for i := range findings {
+		if findings[i].ID == "" {
+			last++
+			findings[i].ID = "F" + strconv.Itoa(last)
+		}
+	}
 	said := evidence{notShown: notShown, gone: r.gone}
-	for _, b := range x.in.Broken {
-		said.broken = append(said.broken, tool.Line(b, maxEvidenced))
+	for _, p := range owed.Patches {
+		for _, name := range p.Unchecked {
+			if line := tool.Line(name, maxEvidenced); !slices.Contains(said.broken, line) {
+				said.broken = append(said.broken, line)
+			}
+		}
 	}
 	said.failing, said.unknown, said.unjudged, said.notRun = r.proven(x.in.RecordedTips)
-	said.open, said.unfollowed = r.undecided(findings)
+	said.open, said.unfollowed = besides(owed.Open, findings), besides(owed.Unfollowed, findings)
 	units := []string{}
 	for _, u := range r.units {
 		units = append(units, u.Unit)
+	}
+	seen := map[string]string{}
+	for _, repo := range r.a.Repositories {
+		if repo.Base != "" {
+			seen[repo.Name] = repo.Base
+		}
+	}
+	for _, s := range r.spans {
+		seen[s.Repository] = s.Tip
 	}
 	// Fewer findings are written out while the answer is too large.
 	for listed := min(len(findings), maxFindings); ; listed-- {
@@ -1259,8 +1320,13 @@ func (x *step) reviewSettle() (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		answer := map[string]any{"findings": findings[:listed], "not_shown": capped(notShown),
+		keys := map[string]string{}
+		for _, u := range r.a.Units {
+			keys[u.Unit] = u.Key
+		}
+		answer := map[string]any{"findings": findings[:listed], "not_shown": capped(notShown), "keys": keys, "seen": seen,
 			"lines": v.Lines, "ready": v.Ready, "why": v.Why, "units": units, "fix": fix,
+			"waits": owed.waits(),
 			// Whether checking the evals again could change the verdict.
 			"evals_open": len(said.failing)+len(said.unknown) > 0}
 		text, err := encoded(answer)

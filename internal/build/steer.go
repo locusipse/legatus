@@ -148,38 +148,30 @@ func (a Answer) project() links.Project {
 	return links.Project{ID: a.Project.ID, Name: a.Project.Name, Folder: a.Project.Folder}
 }
 
-// askedOf loads what was asked before about the units of the review.
-func (r *reviewing) askedOf(t Tools) error {
-	all, err := t.links().Asked(r.ctx, r.a.project())
-	if err != nil {
-		return err
-	}
-	r.asked = slices.DeleteFunc(all, func(a links.Asked) bool {
-		return !slices.ContainsFunc(r.units, func(u *Unit) bool { return slices.Contains(a.About, u.Unit) })
-	})
-	return nil
+// askedName is the name a finding is asked by. Two may have one title, so it is
+// of all their words.
+func (f Finding) askedName(keys map[string]string) string {
+	return links.AskedName(f.Title, f.Detail, keys)
 }
 
 // stands says how a finding stands that was asked before: the reviewer names
 // what it repeats, or it is the same finding, and in both cases it counts only
 // for the same units whose specs are what they were when it was asked. Forma's
 // key of a unit says so, and the name of what was asked holds those keys.
-func (r *reviewing) stands(f Finding) Finding {
+func (f Finding) stands(units []*Unit, asked []links.Asked) Finding {
 	if !f.Blocking {
 		return f
 	}
-	if len(f.Units) == 0 && len(f.About) == 0 {
-		for _, u := range r.units {
-			f.About = append(f.About, u.Unit)
-		}
-	}
-	keys := keysOf(r.a.Units, f.about())
-	name := links.AskedName(f.Title, keys)
+	keys := keysOf(units, f.about())
+	name := f.askedName(keys)
 	f.Standing = ""
+	if len(keys) == 0 {
+		return f
+	}
 	if !fixable(f) {
 		f.Asked = name
 	}
-	for _, a := range r.asked {
+	for _, a := range asked {
 		if a.Units() != links.UnitsDigest(keys) || a.Name != name && a.Name != f.Repeats {
 			continue
 		}
@@ -214,6 +206,9 @@ func (r *reviewing) decisions() []decided {
 	var out []decided
 	size := 0
 	for _, a := range slices.Backward(r.asked) {
+		if !slices.ContainsFunc(r.units, func(u *Unit) bool { return slices.Contains(a.About, u.Unit) }) {
+			continue
+		}
 		d := decided{Name: a.Name, Units: a.About, Text: tool.Line(a.Text, maxDecidedText), Status: "waits"}
 		switch {
 		case a.TurnedDown():
@@ -227,22 +222,6 @@ func (r *reviewing) decisions() []decided {
 		out = append(out, d)
 	}
 	return out
-}
-
-// undecided names what keeps the branch from being ready beside the findings:
-// what was asked about its units and is open, or decided and not yet followed.
-func (r *reviewing) undecided(findings []Finding) (open, unfollowed []string) {
-	for _, a := range r.asked {
-		if slices.ContainsFunc(findings, func(f Finding) bool { return f.Blocking && f.Asked == a.Name }) {
-			continue
-		}
-		if a.Open() {
-			open = append(open, a.Name)
-		} else if a.Unfollowed() {
-			unfollowed = append(unfollowed, a.Name)
-		}
-	}
-	return open, unfollowed
 }
 
 // A look is a finding that is looked at again: the task is check for one
@@ -261,11 +240,21 @@ func (x *step) reviewSort() (any, error) {
 		return refused, err
 	}
 	specs := r.specs()
+	owed, err := r.a.Owes(x.ctx, x.in.Prior, r.spans, nil, r.asked)
+	if err != nil {
+		return nil, err
+	}
+	open := slices.Concat(owed.Stays, owed.Asked, owed.Down)
 	findings, looks, more := []Finding{}, []look{}, 0
 	for _, f := range x.in.Findings {
-		f = r.stands(judged(f, specs))
+		if f = judged(f, specs); len(f.Units) == 0 {
+			for _, u := range r.units {
+				f.About = append(f.About, u.Unit)
+			}
+		}
+		f = f.stands(r.a.Units, r.asked)
 		findings = append(findings, f)
-		if !designed(f) || f.Standing != "" || slices.ContainsFunc(x.in.Carried, f.same) {
+		if !designed(f) || f.Standing != "" || slices.ContainsFunc(open, f.same) {
 			continue
 		}
 		if len(looks) == maxChecked {
@@ -485,13 +474,14 @@ type Waiting struct {
 }
 
 // steer asks in Forma what the findings of the run leave to the person, each
-// once, and says what waits: that, and what was asked before of the units on
-// the branch.
+// once, and says what waits: that, and what the review says waited before.
 func (x *step) steer() (any, error) {
 	keys := func(f Finding) map[string]string { return keysOf(x.all, f.about()) }
 	var all []links.Asking
 	names := map[string]bool{}
-	units := slices.Clone(x.in.Units)
+	for _, name := range x.in.Waits {
+		names[name] = true
+	}
 	for _, f := range x.in.Findings {
 		if f.Asked != "" {
 			names[f.Asked] = true
@@ -506,7 +496,7 @@ func (x *step) steer() (any, error) {
 				ids = append(ids, u.ID)
 			}
 		}
-		name := links.AskedName(f.Title, of)
+		name := f.askedName(of)
 		names[name] = true
 		all = append(all, f.asking(name, x.u.Project.Name, ids))
 	}
@@ -522,7 +512,7 @@ func (x *step) steer() (any, error) {
 	}
 	waiting := []Waiting{}
 	for _, a := range there {
-		if !a.Open() || !names[a.Name] && !slices.ContainsFunc(a.About, func(u string) bool { return slices.Contains(units, u) }) {
+		if !a.Open() || !names[a.Name] {
 			continue
 		}
 		waiting = append(waiting, waits(a, x.u.Project.Folder))
@@ -548,19 +538,6 @@ func shellWord(s string) string {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-// Steers reports whether something is left to do about the findings of a
-// recorded review that are the person's to decide: one is not asked, or was
-// turned down since, which changes the verdict.
-func (r Recorded) Steers(asked []links.Asked) bool {
-	return slices.ContainsFunc(r.Findings, func(f Finding) bool {
-		if !designed(f) {
-			return false
-		}
-		i := slices.IndexFunc(asked, func(a links.Asked) bool { return a.Name == f.Asked })
-		return i < 0 || asked[i].TurnedDown()
-	})
 }
 
 // answers gives what a draft of the change that follows from answered questions

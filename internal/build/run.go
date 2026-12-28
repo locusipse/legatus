@@ -53,25 +53,26 @@ type stepInput struct {
 	Last     bool      `json:"last"`
 	Findings []Finding `json:"findings"`
 	Unopened []ref     `json:"unopened"` // asked for by a last turn, and not given
-	// Of settle: the findings are those of an earlier review, and units that did
-	// not pass after what they require was patched.
-	Decided bool     `json:"decided"`
-	Broken  []string `json:"broken"`
 	// Of settle: the findings were sorted, and what the second looks answered.
 	Sorted bool     `json:"sorted"`
 	Looks  []second `json:"looks"`
-	// Of steer: the units of the review.
-	Units []string `json:"units"`
+	// Of steer: what the review says waits in Forma.
+	Waits []string `json:"waits"`
 	// Of the draft steps: what a model drafted.
 	Draft links.Draft `json:"draft"`
 	// Of plan: the recorded review of the branches as they are.
 	Recorded *Recorded `json:"recorded"`
 	// Of record: the judged evals of units that were checked after a patch.
 	Rejudged []rejudged `json:"rejudged"`
-	// Of review-look and review-settle: the findings that stay, unfixed.
-	Carried []Finding `json:"carried"`
-	// Of plan: the patch commits that an earlier build followed up.
-	Settled []string `json:"settled"`
+	// Of review-look and review-settle: what the review before this one kept.
+	Prior *Recorded `json:"prior"`
+	// Of review-settle: that no reviewer read anything, and the IDs the reviewer
+	// says are gone.
+	Again bool     `json:"again"`
+	Gone  []string `json:"gone"`
+	// Of plan and review-settle: what recorded runs of the unit workflow, and this
+	// run's, did to units.
+	Did []Did `json:"did"`
 	// Of look, of a patch: whether it is one, and the files of the unit.
 	Patch bool `json:"patch"`
 	// Of prepare and commit: the unit's commit, when the work is on a unit that

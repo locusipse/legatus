@@ -43,10 +43,7 @@ func Start(t testing.TB, cmd *exec.Cmd) *Terminal {
 	if err != nil {
 		t.Fatalf("open a pseudo-terminal: %v", err)
 	}
-	size := make([]byte, 8)
-	binary.NativeEndian.PutUint16(size, 40)
-	binary.NativeEndian.PutUint16(size[2:], 100)
-	if err := ioctl(main, uintptr(syscall.TIOCSWINSZ), unsafe.Pointer(&size[0])); err != nil {
+	if err := resize(main, 40, 100); err != nil {
 		t.Fatal(err)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = sub, sub, sub
@@ -110,15 +107,39 @@ func (x *Terminal) Raw() string {
 // Signal signals the command, the process Start started.
 func (x *Terminal) Signal(sig os.Signal) error { return x.cmd.Process.Signal(sig) }
 
-// Wait waits for text to have been written.
+// Wait waits for text to have been written. A run is rehearsed before it asks,
+// which on a busy machine takes minutes.
 func (x *Terminal) Wait(text string) {
 	x.t.Helper()
-	for deadline := time.Now().Add(90 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(4 * time.Minute); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if strings.Contains(x.Text(), text) {
 			return
 		}
 	}
-	x.t.Fatalf("the terminal never showed %q:\n%s", text, x.Text())
+	written := x.Text()
+	x.t.Fatalf("the terminal never showed %q:\n%s\n--- the screen now ---\n%s", text, written, x.screen())
+}
+
+// screen is what a redraw writes: the command is told of another width, and
+// what it then writes is its whole screen.
+func (x *Terminal) screen() string {
+	x.mu.Lock()
+	before := x.out.Len()
+	x.mu.Unlock()
+	if err := resize(x.main, 40, 99); err != nil {
+		return err.Error()
+	}
+	time.Sleep(2 * time.Second)
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return escapes.ReplaceAllString(x.out.String()[before:], "")
+}
+
+func resize(f *os.File, rows, columns uint16) error {
+	size := make([]byte, 8)
+	binary.NativeEndian.PutUint16(size, rows)
+	binary.NativeEndian.PutUint16(size[2:], columns)
+	return ioctl(f, uintptr(syscall.TIOCSWINSZ), unsafe.Pointer(&size[0]))
 }
 
 // Send types keys, after the pause a prompt asks for before it takes them.

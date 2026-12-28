@@ -246,6 +246,35 @@ func TestAFindingThatWasTurnedDown(t *testing.T) {
 	}
 }
 
+// Two findings of one title are two questions, and turning one down says nothing
+// of the other.
+func TestTwoQuestionsOfOneTitle(t *testing.T) {
+	hour, day := silent("The model is silent", "shelf.model"), silent("The model is silent", "shelf.model")
+	hour["detail"], day["detail"] = "Nothing says which hour.", "Nothing says which day."
+	w := newInstall(t, fakehost.Replies{Reviews: reviews(found(hour, day), found()), Answers: []fakehost.CatchUp{saysSo()}})
+	folder, repo := w.shelf(part{name: "model"})
+	w.wrapHost()
+	holds(t, w.build(t, repo, "Waiting for you: 2 decisions in Forma"), "not ready to merge: 2 blocking findings")
+	records := w.records(folder)
+	if len(records) != 2 || records[0].Name == records[1].Name {
+		t.Fatalf("%+v", records)
+	}
+	w.answers(folder, records[0], leave)
+	w.answers(folder, records[1], sayIt)
+	term := w.begin(repo)
+	says(t, term, "Decided: "+sayIt)
+	approve(term)
+	term.Wait("Approve to start.")
+	approve(term)
+	finished(t, term, "Built: shelf.model")
+	says(t, term, "Review: no blocking finding.")
+	// The two, and the change that was accepted.
+	if len(w.records(folder)) != 3 {
+		t.Error(w.records(folder))
+	}
+	w.followed(t, folder, repo, records[1])
+}
+
 // An answer that changes the design has its change drafted before anything is
 // built, and nothing is built around one that is not accepted.
 func TestAnAnswerIsFollowedBeforeABuild(t *testing.T) {
@@ -262,7 +291,7 @@ func TestAnAnswerIsFollowedBeforeABuild(t *testing.T) {
 	// branch it joins is not ready.
 	w.addPart(folder, 1, "clock")
 	text := w.build(t, repo, "Built: shelf.clock", "shelf.clock")
-	holds(t, text, "Waiting for you: 1 decision in Forma", "what was asked in Forma is not decided ("+q.Name+")")
+	holds(t, text, "Waiting for you: 1 decision in Forma", "not ready to merge: 1 blocking finding")
 	if len(w.records(folder)) != 1 {
 		t.Error(w.records(folder))
 	}

@@ -246,6 +246,9 @@ local function step(name, value, deadline_ms)
 end
 
 -- How a unit's build ends.
+-- The commit of each repository the unit that is worked on was prepared on.
+local run_on
+
 local function ended(state, why, commit)
   return { state = state, why = why, commit = commit }
 end
@@ -389,6 +392,8 @@ end
 -- work is a patch of its code. With check, what is there is tried first and
 -- nothing is written while it passes.
 local function build(base, check)
+  -- The commits the evals are run on.
+  run_on = nil
   local first = step("unit")
   if first.refused then
     return refusal(first)
@@ -403,7 +408,9 @@ local function build(base, check)
   end
 
   local function prepare(fresh)
-    return refusal(step("prepare", { base = base, fresh = fresh, was = was }))
+    local ready = step("prepare", { base = base, fresh = fresh, was = was })
+    run_on = ready.at
+    return refusal(ready)
   end
   -- A check is of the branch as it is, not of what a patch left unmade.
   local last = prepare(check == true)
@@ -480,15 +487,23 @@ local function build(base, check)
         return refusal(settled)
       end
       results, found = {}, {}
-      local said = {}
+      local said, answered = {}, {}
+      for _, each in ipairs(verdicts) do
+        answered[each.id] = true
+      end
       for _, each in ipairs(settled.results) do
+        -- Of what is there, an eval the judge did not answer is not known: it
+        -- is no failure for the builder, and not recorded as one.
+        if attempt == 0 and by_judge[each.id] and not answered[each.id] then
+          each = { id = each.id, status = "skip" }
+        end
         if each.status ~= "pass" then
           results[#results + 1] = each
         end
         if each.status == "fail" then
           said[#said + 1] = each.id .. ": " .. (each.detail or "")
         end
-        if by_judge[each.id] then
+        if by_judge[each.id] and (attempt > 0 or answered[each.id]) then
           found[#found + 1] = { id = each.id, status = each.status, detail = each.detail, at = taken.base }
         end
       end
@@ -573,35 +588,38 @@ local function fix()
     if #u.findings > 0 then
       out = run(false)
       units[#units + 1] = { unit = u.unit, finding = true, state = out.state, why = out.why, commit = out.commit,
-        of = json.array(of), judged = json.array(out.judged or {}) }
+        at = run_on, of = json.array(of), judged = json.array(out.judged or {}) }
     end
     -- A patch that was made ran the evals on what it now requires.
     if #of > 0 and (out == nil or (out.state ~= "patched" and out.state ~= "stop")) then
       out = run(true)
       units[#units + 1] = { unit = u.unit, finding = false, state = out.state, why = out.why, commit = out.commit,
-        of = json.array(of), judged = json.array(out.judged or {}) }
+        at = run_on, of = json.array(of), judged = json.array(out.judged or {}) }
     end
     if out ~= nil and out.state == "patched" and u.required then
       was = u.was
       unit, cost, steps = u.unit, 0, (at - 1) * 1000 + 900
       budget = math.floor((input.budget_usd - spent) * 100) / 100
-      changed[u.unit] = gives_else(out.commit)
-      units[#units].changed = changed[u.unit]
+      -- The answer is recorded as it is: it is of this commit.
+      units[#units].changed = gives_else(out.commit)
+      changed[u.unit] = units[#units].changed
       spent = spent + cost
     end
     -- In a check of what was not followed up, what requires this unit is
     -- checked whether its own code changed or not.
     if u.through and #of > 0 and (out.state == "holds" or out.state == "patched") then
       changed[u.unit] = true
-      units[#units].changed = true
+      units[#units].through = true
     end
     if u.ask and (out == nil or out.state == "holds") then
       was = u.was
       unit, cost, steps = u.unit, 0, (at - 1) * 1000 + 950
       budget = math.floor((input.budget_usd - spent) * 100) / 100
-      changed[u.unit] = gives_else(u.was) or changed[u.unit] == true
+      local asked = u.asked or u.was
+      local answer = gives_else(asked)
+      changed[u.unit] = answer or changed[u.unit] == true
       spent = spent + cost
-      units[#units + 1] = { unit = u.unit, finding = false, state = "asked", changed = changed[u.unit],
+      units[#units + 1] = { unit = u.unit, finding = false, state = "asked", changed = answer, commit = asked,
         of = json.array({}), judged = json.array({}) }
     end
     if out ~= nil and out.state == "stop" then
@@ -636,7 +654,7 @@ for at, u in ipairs(input.units) do
     built[u.unit] = out.state == "built"
     stopped = out.state == "stop"
     units[#units + 1] = { unit = u.unit, state = out.state, why = out.why, commit = out.commit,
-      results = json.array(results) }
+      at = run_on, results = json.array(results) }
   end
 end
 return workflow.complete(json.encode({ units = json.array(units), cost_usd = spent, notes = json.array(notes) }))

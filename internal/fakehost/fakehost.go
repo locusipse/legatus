@@ -69,6 +69,7 @@ type Replies struct {
 type Review struct {
 	Read     []map[string]string `json:"read"`
 	Findings []map[string]any    `json:"findings"`
+	Gone     []string            `json:"gone"` // the open findings it says are gone
 	Fails    string              `json:"fails,omitempty"`
 	USD      float64             `json:"usd,omitempty"`
 }
@@ -408,7 +409,10 @@ func answer(file string, in io.Reader, out io.Writer) error {
 				}
 			}
 		}
-		said = map[string]any{"read": reply.Read, "findings": reply.Findings}
+		if reply.Gone == nil {
+			reply.Gone = []string{}
+		}
+		said = map[string]any{"read": reply.Read, "findings": reply.Findings, "gone": reply.Gone}
 		switch reply.Fails {
 		case FailsDies:
 			return fmt.Errorf("it died")
