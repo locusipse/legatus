@@ -290,6 +290,24 @@ sets `EXPLORER_CENTURION_DATABASE`, `EXPLORER_CENTURION_STORE`,
 `EXPLORER_SOCKET`, `EXPLORER_DAEMON_IDLE_EXIT` and `PORT`. A value already set
 wins.
 
+## Settings
+
+Used by `lgs config` ([internal/cli/config.go](../internal/cli/config.go)).
+`lgs` opens no tool's settings file. `forma`, `planar` and `centurion` are each
+asked for this; Centurion does not have it yet, and is named as too old.
+
+| Relied on | Used for |
+|---|---|
+| `<tool> config list --json` prints one object: `format` `config.v1`, `file`, `settings` with `name`, `kind`, `default`, `value`, `source` (`default`, `file`, `env`), `env`, `allowed` (`choices`, `min`, `max`, `note`) and `widens` | the listing, and which settings `lgs` refuses with nobody there |
+| `<tool> config check --json` prints `format`, `file`, `problems` with `name`, `source`, `problem`, and `unknown`; exit 1 with the object when there is a problem | checking |
+| `<tool> config set <name> <value>` writes a value it accepts and keeps the file's comments and unknown keys; a refused value changes nothing, exits 1 and says why | setting |
+| For a setting that widens, `config set` asks a person at a terminal, and with none changes nothing and exits 4 | no script or agent widens a run through any way in |
+| A tool without `config` exits 2 or answers with no `config.v1` document; 2 means nothing else | naming a tool that is too old |
+
+[testdata/contract/](../testdata/contract) holds one listing of Forma
+(`forma-config.json`, Forma's `testdata/contract/config.json`) and one of Planar
+(`planar-config.json`, Planar's `tests/cli/expected/config.json`), byte for byte.
+
 ## Centurion's plugin
 
 `share/centurion` is in the Legatus home (`<home>/share/centurion`), not in

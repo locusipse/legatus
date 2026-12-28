@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/locusipse/legatus/internal/config"
 	"github.com/locusipse/legatus/internal/onboard"
 	"github.com/locusipse/legatus/internal/route"
 	"github.com/locusipse/legatus/internal/run"
@@ -160,7 +161,7 @@ func (a *app) here(ctx context.Context, args *onboardArgs) error {
 // totalCost is the limit on all that `lgs .` spends.
 func totalCost(flag *string) (float64, error) {
 	if flag == nil {
-		return onboard.DefaultMaxUSD, nil
+		return configured(config.HereMaxCost, onboard.DefaultMaxUSD)
 	}
 	return usd(*flag, onboard.MostMaxUSD)
 }

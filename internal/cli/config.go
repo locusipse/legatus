@@ -1,0 +1,382 @@
+package cli
+
+// `lgs config` lists, sets and checks the settings of lgs and of every tool.
+// A tool's settings are read and written by the tool's own `config` command:
+// lgs never opens a tool's file.
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	etcli "github.com/locusipse/etcli-go"
+
+	"github.com/locusipse/legatus/internal/config"
+	"github.com/locusipse/legatus/internal/home"
+	"github.com/locusipse/legatus/internal/route"
+	"github.com/locusipse/legatus/internal/run"
+	"github.com/locusipse/legatus/internal/tool"
+)
+
+const (
+	self = "lgs" // the name lgs's own settings go by
+	// exitPerson is lgs's code of a change that only a person at a terminal
+	// makes, and toolPerson the tools'. In lgs, 4 is a tool that is too old.
+	exitPerson = 8
+	toolPerson = 4
+)
+
+type configReadArgs struct {
+	Tool *string
+	Json bool
+}
+
+type configSetArgs struct{ Tool, Name, Value string }
+
+// configTool accepts lgs or the name of a tool.
+func configTool(name string) string {
+	if _, ok := home.Lookup(name); ok || name == self {
+		return ""
+	}
+	return "not one of lgs, forma, planar or centurion"
+}
+
+func (a *app) configCommand() etcli.Cmd {
+	only := []etcli.Positional{{Name: "tool", Optional: true, Desc: "Only this tool's (lgs for lgs's own)", Validator: configTool}}
+	asJSON := []etcli.Flag{{Long: "--json", Kind: etcli.Bool, Default: false, Desc: "Print one JSON document"}}
+	return etcli.Cmd{
+		Name: "config", Desc: "List, set and check the settings of lgs and the tools",
+		LongDesc: "List, set and check the settings of lgs and of every tool, through the tool that\n" +
+			"owns each. A tool that is missing, or too old to have config, is named. A setting that\n" +
+			"widens what a run may do is set only by a person at a terminal (exit 8 otherwise).",
+		Cmds: []etcli.Cmd{
+			{Name: "list", Desc: "Every setting, its value and where that is set", Flags: asJSON, Positionals: only, Run: etcli.Handle(a.configList)},
+			{
+				Name: "set", Desc: "Have the owner of a setting check a value and write it",
+				Positionals: []etcli.Positional{
+					{Name: "tool", Desc: "lgs, forma, planar or centurion", Validator: configTool},
+					{Name: "name", Desc: "The setting"},
+					{Name: "value", Desc: "Its value"},
+				},
+				Run: etcli.Handle(a.configSet),
+			},
+			{Name: "check", Desc: "Check every value", Flags: asJSON, Positionals: only, Run: etcli.Handle(a.configCheck)},
+		},
+	}
+}
+
+// configured is what --max-cost stands for when it is not given: what
+// config.toml of the Legatus home sets for name, else standard.
+func configured(name string, standard float64) (float64, error) {
+	_, dir, err := locate()
+	if err != nil {
+		return 0, err
+	}
+	v, set, err := config.USD(dir, name)
+	if err != nil || !set {
+		return standard, err
+	}
+	return v, nil
+}
+
+// A toolAnswer is one tool's part of a document: what it said, or why it said
+// nothing.
+type toolAnswer[T any] struct {
+	Tool string `json:"tool"`
+	// Unavailable says that the tool is not installed or has no config.
+	Unavailable string `json:"unavailable,omitempty"`
+	// Error says that it has one and failed.
+	Error    string `json:"error,omitempty"`
+	Document *T     `json:"config,omitempty"`
+}
+
+type configDocument[T any] struct {
+	Format string          `json:"format"`
+	Tools  []toolAnswer[T] `json:"tools"`
+}
+
+var errNoConfig = errors.New("has no config command")
+
+// toolProgram is the program of a tool, as lgs passes commands to it.
+func toolProgram(name string) (string, error) {
+	me, dir, err := locate()
+	if err != nil {
+		return "", err
+	}
+	return route.Find(dir, me, name)
+}
+
+// ask runs `<tool> config <verb> --json` and reads its document into into. A
+// tool that does not know the command exits 2; one that answers with anything
+// but the document is as old.
+func ask(ctx context.Context, program, verb string, into any) error {
+	ctx, cancel := context.WithTimeout(ctx, tool.CommandWait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, program, "config", verb, "--json")
+	cmd.WaitDelay = time.Second
+	var out, said bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &said
+	err := cmd.Run()
+	var format struct {
+		Format string `json:"format"`
+	}
+	if json.Unmarshal(out.Bytes(), &format) == nil && format.Format == config.Format {
+		// check exits 1 with its document when it found a problem.
+		return json.Unmarshal(out.Bytes(), into)
+	}
+	var exit *exec.ExitError
+	switch {
+	case err == nil, errors.As(err, &exit) && exit.ExitCode() == 2:
+		return errNoConfig
+	case said.Len() > 0:
+		return errors.New(strings.TrimSpace(said.String()))
+	}
+	return err
+}
+
+// answers asks lgs itself and each tool that only names.
+func answers[T any](ctx context.Context, only *string, verb string, own func(dir string) (T, error)) ([]toolAnswer[T], error) {
+	names := []string{self}
+	for _, t := range home.Tools {
+		names = append(names, t.Name)
+	}
+	if only != nil {
+		names = []string{*only}
+	}
+	_, dir, err := locate()
+	if err != nil {
+		return nil, err
+	}
+	var all []toolAnswer[T]
+	for _, name := range names {
+		answer := toolAnswer[T]{Tool: name}
+		var document T
+		if name == self {
+			document, err = own(dir)
+		} else {
+			var program string
+			if program, err = toolProgram(name); err == nil {
+				err = ask(ctx, program, verb, &document)
+			}
+		}
+		switch {
+		case errors.Is(err, route.ErrNotFound):
+			answer.Unavailable = "not installed; run 'lgs install'"
+		case errors.Is(err, errNoConfig):
+			answer.Unavailable = "too old: it has no config command; run 'lgs update' when a release has it"
+		case err != nil:
+			answer.Error = tool.Line(err.Error(), 500)
+		default:
+			answer.Document = &document
+		}
+		all = append(all, answer)
+	}
+	return all, nil
+}
+
+func (a *app) document(document any) error {
+	enc := json.NewEncoder(a.stdout)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	return enc.Encode(document)
+}
+
+// failed says how many tools did not answer though they have the command.
+func failed[T any](all []toolAnswer[T]) error {
+	var names []string
+	for _, t := range all {
+		if t.Error != "" {
+			names = append(names, t.Tool)
+		}
+	}
+	if len(names) > 0 {
+		return fmt.Errorf("could not read the settings of %s", strings.Join(names, ", "))
+	}
+	return nil
+}
+
+func (a *app) configList(ctx context.Context, args *configReadArgs) error {
+	all, err := answers(ctx, args.Tool, "list", config.List)
+	if err != nil {
+		return err
+	}
+	if args.Json {
+		if err := a.document(configDocument[config.Listing]{config.Format, all}); err != nil {
+			return err
+		}
+		return failed(all)
+	}
+	w := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "TOOL\tNAME\tVALUE\tSOURCE\tDEFAULT\tWIDENS\tALLOWED")
+	var notes []string
+	for _, t := range all {
+		if t.Document == nil {
+			notes = append(notes, t.Tool+": "+t.Unavailable+t.Error)
+			continue
+		}
+		for _, e := range t.Document.Settings {
+			widens, source := "no", e.Source
+			if e.Widens {
+				widens = "yes"
+			}
+			switch source {
+			case "env":
+				source += " " + e.Env
+			case "file":
+				source += " " + t.Document.File
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", t.Tool, cell(e.Name), cell(e.Value), cell(source), cell(e.Default), widens, cell(allowed(e.Allowed)))
+		}
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	for _, note := range notes {
+		fmt.Fprintln(a.stdout, note)
+	}
+	return failed(all)
+}
+
+// cell is a tool's text in a table.
+func cell(text string) string {
+	if text == "" {
+		return "-"
+	}
+	return tool.Line(text, 300)
+}
+
+func allowed(a config.Allowed) string {
+	switch {
+	case len(a.Choices) > 0:
+		return strings.Join(a.Choices, ", ")
+	case a.Max > 0:
+		return fmt.Sprintf("%v to %v", a.Min, a.Max)
+	}
+	return a.Note
+}
+
+func (a *app) configCheck(ctx context.Context, args *configReadArgs) error {
+	all, err := answers(ctx, args.Tool, "check", config.Check)
+	if err != nil {
+		return err
+	}
+	problems := 0
+	for _, t := range all {
+		if t.Document != nil {
+			problems += len(t.Document.Problems)
+		}
+	}
+	if args.Json {
+		if err := a.document(configDocument[config.Report]{config.Format, all}); err != nil {
+			return err
+		}
+	} else {
+		for _, t := range all {
+			switch {
+			case t.Document == nil:
+				fmt.Fprintf(a.stdout, "%s: %s\n", t.Tool, t.Unavailable+t.Error)
+				continue
+			case len(t.Document.Problems) == 0:
+				fmt.Fprintf(a.stdout, "%s: the settings are sound\n", t.Tool)
+			}
+			for _, p := range t.Document.Problems {
+				fmt.Fprintf(a.stdout, "%s: refused (%s): %s\n", t.Tool, cell(p.Source), cell(p.Problem))
+			}
+			for _, name := range t.Document.Unknown {
+				fmt.Fprintf(a.stdout, "%s: not a setting, left alone: %s\n", t.Tool, cell(name))
+			}
+		}
+	}
+	if problems > 0 {
+		return fmt.Errorf("%d values are refused", problems)
+	}
+	return failed(all)
+}
+
+// person is the refusal of a change that only a person makes.
+func person(name, setting, value, why string) error {
+	return &run.Error{Code: exitPerson, Message: fmt.Sprintf("%s widens what a run may do%s, so only a person at a terminal sets it; nothing was changed. "+
+		"Ask the person to run, in a terminal: lgs config set %s %s %s", setting, why, name, setting, shellWord(value))}
+}
+
+// shellWord is a value as a person can type it.
+func shellWord(value string) string {
+	if value != "" && !strings.ContainsAny(value, " \t\n\"'\\$`&|;<>()*?[]{}#!~") {
+		return value
+	}
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
+}
+
+func (a *app) configSet(ctx context.Context, args *configSetArgs) error {
+	if args.Tool == self {
+		return a.setOwn(args.Name, args.Value)
+	}
+	program, err := toolProgram(args.Tool)
+	if errors.Is(err, route.ErrNotFound) {
+		return &run.Error{Code: ExitNoTool, Message: err.Error()}
+	} else if err != nil {
+		return err
+	}
+	var listing config.Listing
+	if err := ask(ctx, program, "list", &listing); errors.Is(err, errNoConfig) {
+		return fmt.Errorf("this %s is too old: it has no config command; nothing was changed", args.Tool)
+	} else if err != nil {
+		return err
+	}
+	// The tool asks the person itself. With nobody there, lgs does not even
+	// call it.
+	widens := slices.ContainsFunc(listing.Settings, func(e config.Entry) bool { return e.Name == args.Name && e.Widens })
+	if widens && terminal() == nil {
+		return person(args.Tool, args.Name, args.Value, "")
+	}
+	// The tool has the terminal, and its exit code is lgs's.
+	cmd := exec.CommandContext(ctx, program, "config", "set", args.Name, args.Value)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, a.stdout, a.stderr
+	err = cmd.Run()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() > 0 {
+		code := exit.ExitCode()
+		if code == toolPerson {
+			code = exitPerson
+		}
+		return &run.Error{Code: code, Message: args.Tool + " did not set " + args.Name}
+	}
+	return err
+}
+
+func (a *app) setOwn(name, value string) error {
+	_, dir, err := locate()
+	if err != nil {
+		return err
+	}
+	change, err := config.Prepare(dir, name, value)
+	if err != nil {
+		return fmt.Errorf("%w; nothing was changed", err)
+	}
+	if change.Widens != "" {
+		in := terminal()
+		if in == nil {
+			return person(self, name, value, " ("+change.Widens+")")
+		}
+		fmt.Fprintf(a.stderr, "%s widens what a run may do: %s.\nSet it to %q? Type yes: ", name, change.Widens, value)
+		answer, _ := bufio.NewReader(in).ReadString('\n')
+		if strings.TrimSpace(answer) != "yes" {
+			return errors.New("not set; nothing was changed")
+		}
+	}
+	path, err := change.Write()
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(a.stdout, "set %s = %s in %s\n", name, value, path)
+	return nil
+}

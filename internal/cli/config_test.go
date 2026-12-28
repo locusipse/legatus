@@ -1,0 +1,202 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/locusipse/legatus/internal/config"
+)
+
+// standIns is a home with no install and a PATH that holds only the stand-in
+// tools named, each a shell script. With nobody at a terminal.
+type standIns struct {
+	t          *testing.T
+	home, said string
+}
+
+func newStandIns(t *testing.T, scripts map[string]string) standIns {
+	t.Helper()
+	root := t.TempDir()
+	s := standIns{t, filepath.Join(root, "legatus"), filepath.Join(root, "said")}
+	bin := filepath.Join(root, "bin")
+	if err := os.Mkdir(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, script := range scripts {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", root)
+	t.Setenv("LEGATUS_HOME", s.home)
+	t.Setenv("PATH", bin)
+	t.Setenv("SAID", s.said)
+	s.person("")
+	return s
+}
+
+// person puts a person at the terminal who types text, or nobody for "".
+func (s standIns) person(text string) {
+	old := terminal
+	s.t.Cleanup(func() { terminal = old })
+	terminal = func() io.Reader {
+		if text == "" {
+			return nil
+		}
+		return strings.NewReader(text)
+	}
+}
+
+func (s standIns) run(args ...string) (int, string, string) {
+	var out, errw bytes.Buffer
+	code := Run(context.Background(), args, &out, &errw, "test")
+	return code, out.String(), errw.String()
+}
+
+// called is what the stand-ins were asked to set.
+func (s standIns) called() string {
+	data, _ := os.ReadFile(s.said)
+	return string(data)
+}
+
+// tool is a stand-in that has config: it answers with the listing in the
+// contract file, refuses the value "bad" and records what else it is set to.
+func standInTool(t *testing.T, name string) string {
+	t.Helper()
+	listing, err := filepath.Abs(filepath.Join("..", "..", "testdata", "contract", name+"-config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return `case "$2" in
+list) /bin/cat '` + listing + `' ;;
+check) echo '{"format":"config.v1","file":"f","problems":[],"unknown":["old"]}' ;;
+set) [ "$4" != bad ] || { echo "` + name + `: $3 takes something else; nothing was changed" >&2; exit 1; }
+     echo "` + name + ` $3 $4" >> "$SAID" ;;
+esac
+`
+}
+
+const tooOld = `echo "unknown command" >&2; exit 2
+`
+
+func allTools(t *testing.T) map[string]string {
+	return map[string]string{"forma": standInTool(t, "forma"), "planar": standInTool(t, "planar"), "centurion": tooOld}
+}
+
+func TestConfigListShowsEveryToolAndWhereEachIsSet(t *testing.T) {
+	s := newStandIns(t, allTools(t))
+	code, out, errw := s.run("config", "list", "--json")
+	if code != ExitOK {
+		t.Fatalf("exit %d %q", code, errw)
+	}
+	var doc configDocument[config.Listing]
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Tools) != 4 || doc.Tools[0].Tool != "lgs" || doc.Tools[0].Document.Settings[0].Source != "default" ||
+		doc.Tools[1].Document == nil || doc.Tools[2].Document == nil || !strings.Contains(doc.Tools[3].Unavailable, "too old") {
+		t.Errorf("%s", out)
+	}
+	code, out, _ = s.run("config", "list")
+	for _, want := range []string{"build.max_cost", "extract.max_cost", "file HOME/config.toml", "env PLANAR_EXPLORER", "centurion: too old"} {
+		if code != ExitOK || !strings.Contains(out, want) {
+			t.Errorf("exit %d, no %q in:\n%s", code, want, out)
+		}
+	}
+}
+
+func TestConfigNamesAMissingToolAndTheOthersWork(t *testing.T) {
+	// planar answers with its help, as a program too old to have config may.
+	s := newStandIns(t, map[string]string{"planar": "echo planar\n", "centurion": tooOld})
+	code, out, errw := s.run("config", "check")
+	if code != ExitOK || !strings.Contains(out, "lgs: the settings are sound") || !strings.Contains(out, "forma: not installed") ||
+		!strings.Contains(out, "planar: too old") {
+		t.Errorf("exit %d %q %q", code, out, errw)
+	}
+	if code, _, errw := s.run("config", "set", "forma", "planar", "off"); code != ExitNoTool {
+		t.Errorf("missing: exit %d %q", code, errw)
+	}
+	if code, _, errw := s.run("config", "set", "centurion", "a", "b"); code != ExitFailed || !strings.Contains(errw, "too old") {
+		t.Errorf("too old: exit %d %q", code, errw)
+	}
+}
+
+func TestConfigOneBrokenToolLeavesTheOthers(t *testing.T) {
+	scripts := allTools(t)
+	scripts["forma"] = "echo 'forma: config.toml:1: broken' >&2; exit 1\n"
+	s := newStandIns(t, scripts)
+	code, out, errw := s.run("config", "list")
+	if code != ExitFailed || !strings.Contains(out, "broken") || !strings.Contains(out, "PLANAR_EXPLORER") || !strings.Contains(errw, "forma") {
+		t.Errorf("exit %d %q %q", code, out, errw)
+	}
+}
+
+func TestConfigSetPassesToTheOwner(t *testing.T) {
+	s := newStandIns(t, allTools(t))
+	if code, _, errw := s.run("config", "set", "forma", "extract.depth", "parts"); code != ExitOK {
+		t.Fatalf("exit %d %q", code, errw)
+	}
+	// What the tool refuses, lgs reports with the tool's words and code.
+	if code, _, errw := s.run("config", "set", "forma", "extract.depth", "bad"); code != ExitFailed || !strings.Contains(errw, "takes something else") {
+		t.Errorf("refused: exit %d %q", code, errw)
+	}
+	// With nobody there a widening setting does not reach the tool.
+	code, _, errw := s.run("config", "set", "planar", "explorer", "/a b/page")
+	if code != exitPerson || !strings.Contains(errw, "lgs config set planar explorer '/a b/page'") {
+		t.Errorf("widening: exit %d %q", code, errw)
+	}
+	if got := s.called(); got != "forma extract.depth parts\n" {
+		t.Errorf("set %q", got)
+	}
+	s.person("x")
+	if code, _, errw := s.run("config", "set", "planar", "explorer", "/page"); code != ExitOK {
+		t.Errorf("a person: exit %d %q", code, errw)
+	}
+	if !strings.Contains(s.called(), "planar explorer /page") {
+		t.Errorf("set %q", s.called())
+	}
+}
+
+func TestConfigOwnSettings(t *testing.T) {
+	s := newStandIns(t, nil)
+	file := filepath.Join(s.home, "config.toml")
+	if code, _, errw := s.run("config", "set", "lgs", "build.max_cost", "60"); code != ExitFailed || !strings.Contains(errw, "nothing was changed") {
+		t.Errorf("refused: exit %d %q", code, errw)
+	}
+	code, _, errw := s.run("config", "set", "lgs", "build.max_cost", "25")
+	if code != exitPerson || !strings.Contains(errw, "lgs config set lgs build.max_cost 25") {
+		t.Errorf("nobody: exit %d %q", code, errw)
+	}
+	s.person("no\n")
+	if code, _, _ := s.run("config", "set", "lgs", "build.max_cost", "25"); code != ExitFailed {
+		t.Errorf("not agreed: exit %d", code)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("a file was written: %v", err)
+	}
+	if err := os.MkdirAll(s.home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("# kept\nother = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.person("yes\n")
+	if code, _, errw := s.run("config", "set", "lgs", "build.max_cost", "25"); code != ExitOK {
+		t.Fatalf("exit %d %q", code, errw)
+	}
+	if data, _ := os.ReadFile(file); string(data) != "# kept\nother = 1\n\n[build]\nmax_cost = 25\n" {
+		t.Errorf("file %q", data)
+	}
+	if v, err := configured(config.BuildMaxCost, 10); v != 25 || err != nil {
+		t.Errorf("build: %v %v", v, err)
+	}
+	if v, err := totalCost(nil); v != 20 || err != nil {
+		t.Errorf("here: %v %v", v, err)
+	}
+}

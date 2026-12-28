@@ -12,6 +12,7 @@
 | `current` | Link to `versions/<release>` | yes |
 | `versions/` | The current release and the one before it, so going back needs no download | yes |
 | `manifest.json` | What is installed: release, source, components, checksums | yes |
+| `config.toml` | What you set for `lgs` itself ([settings](settings.md)) | **no** |
 | `run/` | Control sockets of running viewers | yes |
 | `work/` | Which run does which piece of work, and under `work/builds/` the worktrees of builds that are under way or were cut off ([running work](running.md)) | yes |
 | `.lock` | Held by install, update and uninstall | yes |
