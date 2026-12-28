@@ -6,12 +6,15 @@ local services. Each tool also installs and runs without it.
 
 ## Status
 
-Status (2026-12-27): the commands below are built and tested against fake
+Status (2026-12-28): the commands below are built and tested against fake
 tools and local release folders; `.`, `repair`, `catch-up`, `build` and
 following have also been tried against built Forma, Planar and Centurion, with a
 stand-in for the model. So has the screen `lgs` opens alone. No release is
-published. `.` has run against a real model a few times and `build` once, on a test design
-of 12 units; `repair` and `catch-up` never, and nothing has run on Linux.
+published. `.` has run against a real model a few times. `build` has too: once
+on a test design of 12 units, before it reviewed its branch, and three times
+on a test project of five units with planted faults, in which it reviewed,
+asked, drafted a change and patched a unit. `repair` and `catch-up` never have,
+and nothing has run on Linux.
 
 ## Getting started
 
@@ -24,7 +27,22 @@ sh install.sh
 
 It downloads `lgs`, checks its checksum and runs `lgs install`. Everything
 goes into `~/.legatus`, or into the folder `LEGATUS_HOME` names. Add
-`--modify-path` to put `~/.legatus/bin` on your `PATH`.
+`--modify-path` to put `~/.legatus/bin` on your `PATH`. Then check the install
+and, in a repository or a folder of repositories, start a project:
+
+```sh
+~/.legatus/bin/lgs check
+~/.legatus/bin/lgs .
+```
+
+The install needs `curl` or a signed-in GitHub CLI, and `sha256sum` or
+`shasum`. Work also needs:
+
+- `git`, with a name and an email to commit with;
+- an agent host, Claude Code or Codex (0.180.0 or later), signed in: `lgs .`,
+  `repair`, `catch-up` and `build` call models, which cost money;
+- on Linux, the system's libcurl, 7.85.0 or later with HTTPS, which Centurion
+  links.
 
 Platforms: macOS arm64, Linux arm64 and Linux x86-64.
 
@@ -65,8 +83,8 @@ from `PATH` and through `lgs` finds the same home. A value you have set
 yourself wins. Forma's program in `bin/` also names the install's
 Centurion, which Forma starts for an extraction.
 
-The released Forma and Planar do not read their setting yet, so they still use
-`~/.forma` and their usual ledger.
+Forma 0.2.0 and Planar up to 0.1.0-native.11 do not read their setting: they
+use `~/.forma` and their usual ledger. A Legatus release needs later ones.
 
 ## Services
 
@@ -85,8 +103,8 @@ viewers have been stopped by then. No process is ever signalled.
 `lgs planar explorer` opens Planar Explorer, a read-only page over the map of
 projects, and takes the page's own options, `--port N` and `--no-open`. It
 needs a Planar that has the command. The install holds the page and the Node.js
-it runs on, so nothing else is needed on `PATH`. A release made before Planar
-Explorer has no page; `lgs update` to a later one adds it.
+it runs on, so nothing else is needed on `PATH`. The page's own repository is
+[planar-explorer](https://github.com/locusipse/planar-explorer).
 
 ## Known limits
 
