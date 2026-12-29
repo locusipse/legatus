@@ -359,3 +359,18 @@ func TestSocketsFit(t *testing.T) {
 		t.Fatal("wrong")
 	}
 }
+
+func TestStopWaitsForADaemonThatHasJustEndedWork(t *testing.T) {
+	f := newFixture(t)
+	f.state(t, fake.State{Reason: "active_work"})
+	daemon := fake.Start(t, "daemon", nil, f.db)
+	// The daemon says it works for a moment after its last work has ended.
+	idle := filepath.Join(f.root, "idle.json")
+	write(t, idle, "{}", 0o600)
+	later := time.AfterFunc(settleWait/3, func() { _ = os.Rename(idle, filepath.Join(f.set.Centurion, "fake.json")) })
+	defer later.Stop()
+	stopped, err := stop(t, f.set, "")
+	if err != nil || strings.Join(stopped, ",") != "centuriond" || !fake.Ended(daemon) {
+		t.Fatal(stopped, err)
+	}
+}
