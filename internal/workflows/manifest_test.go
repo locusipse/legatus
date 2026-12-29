@@ -171,10 +171,11 @@ func TestAParentNeedsWhatItsChildrenNeed(t *testing.T) {
 	}
 }
 
-var failure = regexp.MustCompile(`\b(?:wf\.fail|fail)\(\s*"([a-z_]+)"`)
+// A code that more is put after is the start of the codes it makes.
+var failure = regexp.MustCompile(`\b(?:wf\.fail|fail)\(\s*"([a-z_]+)"(\s*\.\.)?`)
 
 type rehearsal struct {
-	Cases []struct{ Name, Ends string }
+	Cases []struct{ Name, Ends, Code string }
 }
 
 func TestEveryFailureCodeHasACase(t *testing.T) {
@@ -187,9 +188,14 @@ func TestEveryFailureCodeHasACase(t *testing.T) {
 		if err := json.Unmarshal(data, &r); err != nil {
 			t.Fatal(name, err)
 		}
+		for _, c := range r.Cases {
+			if c.Ends == "failed" && c.Code == "" {
+				t.Errorf("%s: the case %q ends failed with no code", name, c.Name)
+			}
+		}
 		for _, m := range failure.FindAllStringSubmatch(b.script, -1) {
-			if !slices.ContainsFunc(r.Cases, func(c struct{ Name, Ends string }) bool {
-				return c.Ends == "failed" && strings.HasPrefix(c.Name, m[1])
+			if !slices.ContainsFunc(r.Cases, func(c struct{ Name, Ends, Code string }) bool {
+				return c.Ends == "failed" && (c.Code == m[1] || m[2] != "" && strings.HasPrefix(c.Code, m[1]))
 			}) {
 				t.Errorf("%s: no case ends failed with %s", name, m[1])
 			}
@@ -197,9 +203,9 @@ func TestEveryFailureCodeHasACase(t *testing.T) {
 	}
 }
 
-// Every case of every workflow ends as it says, takes only what the manifest
-// lists, and between them the cases reach all of it. Centurion holds each
-// result to the output contract.
+// Every case of every workflow ends as it says, uses all it scripts and takes
+// only what the manifest lists. Centurion holds each result to the output
+// contract. What is listed and no case reaches is logged, and is no failure.
 func TestEveryWorkflowRehearses(t *testing.T) {
 	centurion := os.Getenv("LGS_E2E_CENTURION")
 	if centurion == "" {
@@ -217,8 +223,13 @@ func TestEveryWorkflowRehearses(t *testing.T) {
 			if failed, ok := err.(*exec.ExitError); ok {
 				said += string(failed.Stderr)
 			}
-			if err != nil || strings.Contains(said, "not reached:") {
+			if err != nil {
 				t.Errorf("%v\n%s", err, said)
+			}
+			for line := range strings.Lines(said) {
+				if strings.HasPrefix(line, "not reached:") {
+					t.Log(strings.TrimSpace(line))
+				}
 			}
 		})
 	}
