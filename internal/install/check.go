@@ -42,6 +42,9 @@ func (in *Installer) Check(ctx context.Context) (Report, error) {
 		return Report{Problems: []string{err.Error()}}, nil
 	}
 	r := Report{Release: old.Release, Problems: in.verify(ctx, old)}
+	if isFile(in.path(copiesDir, restoreName)) {
+		r.Problems = append(r.Problems, "Centurion's database was being put back and that did not finish; run lgs install")
+	}
 	in.say("release %s is installed in %s", old.Release, in.Home)
 	in.available(ctx, old)
 	return r, nil

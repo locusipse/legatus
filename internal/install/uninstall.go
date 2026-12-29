@@ -125,6 +125,9 @@ func (in *Installer) Uninstall(ctx context.Context) error {
 		os.Remove(in.path("share")) // only if empty
 	}
 	os.Remove(in.path(".lock"))
+	if all, _ := in.copies(); len(all) > 0 {
+		in.say("kept %d cop(ies) of Centurion's database in %s; remove them yourself when you need none", len(all), in.path(copiesDir))
+	}
 	in.say("removed the programs from %s; kept the data and settings", in.Home)
 	return nil
 }

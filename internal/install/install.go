@@ -124,6 +124,9 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	if err := in.cleanStaging(); err != nil {
 		return Result{}, err
 	}
+	if err := in.finishRestore(ctx); err != nil {
+		return Result{}, err
+	}
 	j, err := in.readJournal()
 	if err != nil {
 		return Result{}, err
@@ -148,6 +151,13 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	// An installed lgs is replaced first, so that a release can change how
 	// it is installed. A first install puts it in bin/ with everything else.
 	if old.Release != "" && !in.Restarted && !sameContent(program, in.Self) {
+		// The older lgs may know nothing of the database: what it needs is
+		// done before it takes over.
+		if older(m.Release, old.Release) {
+			if err := in.goBackBefore(ctx, old, m, program, tmp); err != nil {
+				return Result{}, err
+			}
+		}
 		if err := in.replaceProgram(program, old); err != nil {
 			return Result{}, err
 		}
@@ -203,6 +213,19 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 		}
 	}
 
+	// The database, before the programs that would open it change.
+	unquiet, undoDatabase := func() {}, func() error { return nil }
+	if old.Release != "" && older(m.Release, old.Release) {
+		undoDatabase, err = in.goBack(ctx, old, m.Release, root)
+	} else {
+		unquiet, err = in.keepDatabase(ctx, old, m)
+	}
+	if err != nil {
+		p.dropStagedShares()
+		return Result{}, err
+	}
+	defer func() { unquiet() }()
+
 	// Nothing installed has changed up to here: only staging, and the
 	// share/.<name>.new copies beside their slots.
 	aside := in.path("versions", ".aside-"+m.Release)
@@ -233,7 +256,7 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	}
 	previous, err := in.switchTo(ctx, m, assets, p, old, program, tmp)
 	if err != nil {
-		return Result{}, errors.Join(err, undoDir())
+		return Result{}, errors.Join(err, undoDir(), undoDatabase())
 	}
 	// The install has succeeded; what is left aside costs only space.
 	if err := os.RemoveAll(aside); err != nil {
@@ -409,6 +432,32 @@ func (in *Installer) fetchProgram(ctx context.Context, rel, tmp string) (string,
 		return "", err
 	}
 	return p, nil
+}
+
+// goBackBefore makes the database one that release m opens, with the programs
+// of m unpacked aside to try it with.
+func (in *Installer) goBackBefore(ctx context.Context, old manifest.Manifest, m release.Manifest, program, tmp string) error {
+	assets, err := m.For(in.Platform)
+	if err != nil {
+		return err
+	}
+	stamp, err := json.Marshal(m)
+	if err != nil {
+		return fmt.Errorf("encode the release manifest: %w", err)
+	}
+	root := in.path("versions", m.Release)
+	cached, err := in.cached(root, stamp)
+	if err != nil {
+		return err
+	}
+	if !cached {
+		if root, err = in.stage(ctx, m.Release, assets, program, tmp, stamp); err != nil {
+			return err
+		}
+		defer os.RemoveAll(root)
+	}
+	_, err = in.goBack(ctx, old, m.Release, root)
+	return err
 }
 
 // replaceProgram puts program in bin/ and records it in manifest.json.

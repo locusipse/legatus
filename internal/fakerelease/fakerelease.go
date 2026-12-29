@@ -181,6 +181,24 @@ fi
 	return c
 }
 
+// WithSchema makes c's Centurion one that opens a database whose
+// PRAGMA user_version is at most n, and refuses a newer one as Centurion does:
+// `db status` of the engine's, `plan show` of the store CENTURION_STORE names.
+func WithSchema(c Components, n int) Components {
+	c["centurion"]["bin/centurion"] = strings.Replace(c["centurion"]["bin/centurion"], "#!/bin/sh\n", fmt.Sprintf(`#!/bin/sh
+schema() { od -An -j63 -N1 -tu1 "$1" | tr -d ' '; }
+case "$*" in
+  "--daemon never --database "*" db status")
+    [ "$(schema "$4")" -le %[1]d ] || { echo "error: applied migration $(schema "$4") is missing from the source" >&2; exit 1; }
+    exit 0 ;;
+  "--daemon never --database "*" plan show "*)
+    [ "$(schema "$CENTURION_STORE")" -le %[1]d ] || { echo "error: store written by a newer centurion" >&2; exit 2; }
+    echo "error: no plan recorded" >&2; exit 1 ;;
+esac
+`, n), 1)
+	return c
+}
+
 // Sum is the SHA-256 of data.
 func Sum(data []byte) string {
 	h := sha256.Sum256(data)

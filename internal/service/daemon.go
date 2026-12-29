@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -115,6 +116,9 @@ func (s Set) centurion(ctx context.Context, args ...string) ([]byte, error) {
 		}
 	}
 	cmd.Env = append(cmd.Env, "CENTURION_HOME="+s.Centurion)
+	if s.database != "" {
+		cmd.Env = append(cmd.Env, "CENTURION_DATABASE="+s.database)
+	}
 	out, err := cmd.Output()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
@@ -253,4 +257,68 @@ func leadingPID(path string) int {
 func isProgram(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && st.Mode()&fs.ModeType == 0 && st.Mode()&0o111 != 0
+}
+
+// Quiet stops the daemon that serves database when it is not at work, and
+// holds the locks a daemon and a run without one take, so that nothing writes
+// the database until release is called. Runs that wait, such as at a gate, are
+// kept in the database and do not stand in the way.
+func (s Set) Quiet(ctx context.Context, database string) (release func(), err error) {
+	served, err := Locked(database + ".serve.lock")
+	if err != nil {
+		return nil, err
+	}
+	if served {
+		if s.CLI == "" || !isProgram(s.CLI) {
+			return nil, fmt.Errorf("a daemon serves %s and there is no centurion program to ask about it; stop it", database)
+		}
+		s.database = database
+		if err := s.stopIdle(ctx); err != nil {
+			return nil, fmt.Errorf("Centurion's daemon: %w; finish or stop the work, or run 'lgs centurion serve stop' (an unfinished run goes on under the next daemon)", err)
+		}
+	}
+	var held []*os.File
+	release = func() {
+		for _, f := range held {
+			f.Close()
+		}
+	}
+	for _, lock := range []string{database + ".serve.lock", database + ".centuriond.lock"} {
+		f, err := os.OpenFile(lock, os.O_RDWR|os.O_CREATE, 0o600)
+		if errors.Is(err, fs.ErrNotExist) {
+			return release, nil // no folder: nothing has served it
+		}
+		if err != nil {
+			release()
+			return nil, err
+		}
+		held = append(held, f)
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			release()
+			return nil, fmt.Errorf("Centurion is at work on %s (%s is held); wait for it to end", database, lock)
+		}
+	}
+	return release, nil
+}
+
+// stopIdle stops the daemon when stopping it interrupts no work.
+func (s Set) stopIdle(ctx context.Context) error {
+	deadline := time.Now().Add(settleWait)
+	for {
+		d, ok, err := s.status(ctx)
+		if err != nil || !ok {
+			return err
+		}
+		why := d.busy()
+		if why == "" {
+			break
+		}
+		passing := len(d.Holds) > 0 || d.Reason == "request_in_flight" || d.Reason == "active_work"
+		if !passing || time.Now().After(deadline) {
+			return errors.New(why)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	_, err := s.centurion(ctx, "serve", "stop")
+	return err
 }
