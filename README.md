@@ -13,8 +13,9 @@ stand-in for the model. So has the screen `lgs` opens alone. The first
 release is 2027.1.0. `.` has run against a real model a few times. `build` has too: once
 on a test design of 12 units, before it reviewed its branch, and three times
 on a test project of five units with planted faults, in which it reviewed,
-asked, drafted a change and patched a unit. `repair` and `catch-up` never have,
-and nothing has run on Linux.
+asked, drafted a change and patched a unit. `repair` and `catch-up` never have.
+On Linux the install, `check`, the pages and a command in a slot were tried in
+Ubuntu 24.04 containers (x86-64 emulated); no `build` has run there.
 
 ## Getting started
 
