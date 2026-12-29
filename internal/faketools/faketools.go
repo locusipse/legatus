@@ -31,6 +31,7 @@ type State struct {
 	Runs        []string // IDs of unfinished runs
 	StatusFails bool
 	IgnoreStop  bool // serve stop returns and the daemon stays
+	ListRefused bool // run list is refused, as beside a daemon of another version
 }
 
 // Main runs the fake the environment names and exits, or returns when it
@@ -200,6 +201,9 @@ func cli(args []string) error {
 		}
 		return out.Encode(map[string]any{"served": true, "daemon": d})
 	case "run list":
+		if s.ListRefused {
+			return fmt.Errorf("a daemon is serving %s; stop it (centurion serve stop --database %s), then run this again", db, db)
+		}
 		runs := []map[string]string{}
 		for _, id := range s.Runs {
 			runs = append(runs, map[string]string{"id": id, "status": "waiting"})

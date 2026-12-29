@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -195,6 +196,46 @@ func TestABusyDaemonIsLeftAlone(t *testing.T) {
 			daemon := fake.Start(t, "daemon", nil, f.db)
 			stopped, err := stop(t, f.set, "")
 			if err == nil || !strings.Contains(err.Error(), tc.err) || len(stopped) != 0 {
+				t.Fatal(stopped, err)
+			}
+			alive(t, daemon)
+		})
+	}
+}
+
+// A centurion of another version than the daemon cannot read the database
+// beside it, so the daemon is asked. It is stopped only when it says that no
+// run is unfinished.
+func TestADaemonOfAnotherVersionIsAskedForItsRuns(t *testing.T) {
+	for name, tc := range map[string]struct {
+		runs []Run
+		err  error
+		says string
+	}{
+		"none unfinished": {runs: []Run{}},
+		"one unfinished":  {runs: []Run{{ID: "r1", Status: "pending"}}, says: "1 unfinished run(s), including r1 (pending)"},
+		"does not say":    {err: errors.New("no run.list"), says: "a daemon is serving"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.state(t, fake.State{ListRefused: true})
+			var asked string
+			f.set.Ask = func(_ context.Context, database string) ([]Run, error) {
+				asked = database
+				return tc.runs, tc.err
+			}
+			daemon := fake.Start(t, "daemon", nil, f.db)
+			stopped, err := stop(t, f.set, "")
+			if asked != f.db {
+				t.Error("asked of", asked)
+			}
+			if tc.says == "" {
+				if err != nil || len(stopped) != 1 || !fake.Ended(daemon) {
+					t.Fatal(stopped, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.says) || len(stopped) != 0 {
 				t.Fatal(stopped, err)
 			}
 			alive(t, daemon)

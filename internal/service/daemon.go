@@ -142,6 +142,35 @@ func (s Set) status(ctx context.Context) (d daemonStatus, ok bool, err error) {
 	return r.Daemon, *r.Served, nil
 }
 
+// A Run is a run that has not ended.
+type Run struct{ ID, Status string }
+
+// unfinished is the runs that have not ended. centurion reads them from the
+// database, which it refuses to do beside a daemon of another version, as one
+// left running by an update. That daemon is then asked itself.
+func (s Set) unfinished(ctx context.Context) ([]Run, error) {
+	out, err := s.centurion(ctx, "run", "list")
+	if err != nil {
+		if s.Ask == nil {
+			return nil, err
+		}
+		db, derr := Database(s.Centurion)
+		if derr != nil {
+			return nil, errors.Join(err, derr)
+		}
+		runs, aerr := s.Ask(ctx, db)
+		if aerr != nil {
+			return nil, fmt.Errorf("%w; and the daemon could not be asked: %v", err, aerr)
+		}
+		return runs, nil
+	}
+	var runs []Run
+	if json.Unmarshal(out, &runs) != nil || runs == nil {
+		return nil, errors.New("cannot tell whether runs are unfinished")
+	}
+	return runs, nil
+}
+
 // advised is a refusal that says what to do about it.
 type advised string
 
@@ -168,13 +197,9 @@ func (s Set) stopDaemon(ctx context.Context) error {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	out, err := s.centurion(ctx, "run", "list")
+	runs, err := s.unfinished(ctx)
 	if err != nil {
 		return err
-	}
-	var runs []struct{ ID, Status string }
-	if json.Unmarshal(out, &runs) != nil || runs == nil {
-		return errors.New("cannot tell whether runs are unfinished")
 	}
 	if len(runs) > 0 {
 		refusal := fmt.Sprintf("%d unfinished run(s), including %s (%s)", len(runs), runs[0].ID, runs[0].Status)

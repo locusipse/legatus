@@ -8,6 +8,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/locusipse/legatus/internal/home"
+	"github.com/locusipse/legatus/internal/run"
 	"github.com/locusipse/legatus/internal/service"
 )
 
@@ -43,6 +44,7 @@ func serviceSet(dir string) service.Set {
 		CLI:       filepath.Join(dir, "current", "centurion", "bin", "centurion"),
 		Viewers:   filepath.Join(dir, "run"),
 		Follow:    true,
+		Ask:       run.Unfinished,
 	}
 	if !service.SocketsFit(set.Viewers) {
 		set.Viewers = ""
