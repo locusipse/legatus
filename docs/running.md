@@ -452,7 +452,7 @@ and no first gate.
    typically costs. Until you approve, nothing is written in a repository, and
    no model is called but for the draft above and that of a [profile](#the-profile).
 3. Units that do not require each other are built at the same time, four at
-   most. Each has a detached worktree under `work/builds/` of the Legatus home.
+   most (the option `at_once` of `legatus/build`). Each has a detached worktree under `work/builds/` of the Legatus home.
 4. The builder is a model with no tool. It is given the unit's spec, the names
    of the repository's files and the files it asks for, and answers with files
    to write; `lgs` writes them, in that worktree only, through no link and into

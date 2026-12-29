@@ -84,6 +84,9 @@ func usd(flag string, most float64) (float64, error) {
 // needForma are commands of forma the work uses: an older forma refuses them.
 var needForma = []run.Need{{Tool: "forma", Args: []string{"link", "list", "-h"}}}
 
+// needLinks is what a workflow on links needs.
+var needLinks = []run.Need{needForma[0], run.NeedsManifests}
+
 func (a *app) repair(ctx context.Context, args *repairArgs) error {
 	if args.All && args.Project != nil {
 		return fmt.Errorf("%w: give a project or --all, not both", errUsage)
@@ -187,7 +190,7 @@ func (a *app) repair(ctx context.Context, args *repairArgs) error {
 		Workflow: repairWork,
 		Work:     "repair:" + strings.Join(projects, ","),
 		Input:    map[string]any{"projects": projects, "max_cost_usd": total, "env": env},
-		Needs:    needForma,
+		Needs:    needLinks,
 		Hosts:    []string{"claude"},
 		Limit:    limit(n*turns, total),
 		Covers:   projects,
@@ -270,7 +273,7 @@ func (a *app) catchUp(ctx context.Context, args *catchUpArgs) error {
 		Workflow: catchUpWork,
 		Work:     "catch-up:" + behind.Project.ID,
 		Input:    map[string]any{"project": behind.Project.ID, "max_cost_usd": total, "env": env},
-		Needs:    needForma,
+		Needs:    needLinks,
 		Hosts:    hosts,
 		Limit:    most,
 	})

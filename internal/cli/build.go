@@ -42,6 +42,7 @@ var needBuild = []run.Need{
 	{Tool: "centurion", Args: []string{"delivery", "start", "--help"}, Says: "Usage: centurion delivery start "},
 	// The pools of slots heavy commands wait in.
 	{Tool: "centurion", Args: []string{"pool", "list", "--help"}, Says: "Usage: centurion pool list "},
+	run.NeedsManifests,
 }
 
 // buildBudget is what a build's run keeps more of than other work: every turn

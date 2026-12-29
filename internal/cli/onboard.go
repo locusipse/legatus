@@ -36,6 +36,7 @@ var needOnboard = []run.Need{
 	{Tool: "forma", Args: []string{"project", "list", "-h"}},
 	{Tool: "forma", Args: []string{"drop", "-h"}},
 	{Tool: "forma", Args: []string{"extract", "-h"}},
+	run.NeedsManifests,
 }
 
 type onboardArgs struct{ MaxCost *string }

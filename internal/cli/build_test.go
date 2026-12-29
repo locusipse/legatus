@@ -53,6 +53,7 @@ func newBuilds(t *testing.T) *builds {
 case "$1 $2" in
 "workflow list") echo '{"format":"centurion.workflows.v1","folders":[],"workflows":[{"name":"legatus/build","entry":"lgs-legatus","problems":[]},{"name":"legatus/build-unit","entry":"lgs-legatus","problems":[]},{"name":"legatus/review","entry":"lgs-legatus","problems":[]},{"name":"legatus/assess","entry":"lgs-legatus","problems":[]}]}' ;;
 "workflow install") ;;
+"workflow rehearse") echo 'Usage: centurion workflow rehearse [OPTIONS] <folder>' ;;
 "delivery start") echo 'Usage: centurion delivery start [OPTIONS] <bundle>' ;;
 "pool list") echo 'Usage: centurion pool list [OPTIONS]' ;;
 *) exit 2 ;;
@@ -796,6 +797,28 @@ exit 2
 `, 0o755)
 	code, out := b.run(b.code, "build", "app")
 	if code != run.ExitOld || !strings.Contains(out, "centurion is too old for this ('centurion pool list --help'") || len(b.linked.d.Runs()) != 0 {
+		t.Fatal(code, out, b.linked.d.Runs())
+	}
+}
+
+// A Centurion that refuses the form of lgs's workflows is refused before
+// anything starts.
+func TestACenturionOfTheEarlierManifestFormIsRefused(t *testing.T) {
+	b := newBuilds(t)
+	b.write("bin/centurion", `#!/bin/sh
+for a; do [ "$a" = --help ] && help=1; done
+if [ "$help" ]; then
+	case "$1 $2" in
+	"delivery start") echo 'Usage: centurion delivery start [OPTIONS] <bundle>' ;;
+	"pool list") echo 'Usage: centurion pool list [OPTIONS]' ;;
+	*) echo 'Usage: centurion [OPTIONS] <command>' ;;
+	esac
+	exit 0
+fi
+exit 2
+`, 0o755)
+	code, out := b.run(b.code, "build", "app")
+	if code != run.ExitOld || !strings.Contains(out, "centurion is too old for this ('centurion workflow rehearse --help'") || len(b.linked.d.Runs()) != 0 {
 		t.Fatal(code, out, b.linked.d.Runs())
 	}
 }

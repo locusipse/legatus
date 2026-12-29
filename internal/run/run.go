@@ -76,6 +76,9 @@ type Need struct {
 	// Says is what the output has to hold, or "": Centurion answers --help of
 	// a command it does not know with its own help and status 0.
 	Says string
+	// Help marks a help probe of Centurion: since an older one answers it with
+	// status 0, a failure is of something else and is left to the work to say.
+	Help bool
 }
 
 // Request is one piece of work.
@@ -340,6 +343,11 @@ func save(path string, r record) error {
 	return atomicfile.Write(path, append(data, '\n'), 0o600)
 }
 
+// NeedsManifests is the least Centurion lgs runs its workflows on: the first
+// after 0.4.0, which reads their manifests. It is known by the command that
+// came with them.
+var NeedsManifests = Need{Tool: "centurion", Args: []string{"workflow", "rehearse", "--help"}, Says: "Usage: centurion workflow rehearse ", Help: true}
+
 // Check fails when a tool the work needs is missing or too old.
 func (c *Client) Check(ctx context.Context, needs []Need) error {
 	for _, n := range needs {
@@ -348,6 +356,10 @@ func (c *Client) Check(ctx context.Context, needs []Need) error {
 			return err
 		}
 		out, err := c.command(ctx, program, n.Args...)
+		if err != nil && n.Help {
+			// The failure is of something else, and the work says which.
+			continue
+		}
 		if err != nil || !strings.Contains(string(out), n.Says) {
 			return fail(ExitOld, "%s is too old for this ('%s %s' failed); run 'lgs update'", n.Tool, n.Tool, strings.Join(n.Args, " "))
 		}
