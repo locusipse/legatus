@@ -4,8 +4,8 @@ Releases are built on the owner's Apple silicon Mac and published by hand.
 **Build and publish only on the owner's go-ahead**; `release-doctor` and the
 publishing dry run are safe at any time.
 
-Status (2026-12-24): the scripts are tested with fake sources and stand-in
-tools. No real build has run.
+Status (2026-12-28): release 2027.1.0 was built with these scripts and
+installed from its folder on macOS and in Ubuntu 24.04 containers.
 
 ## Contents
 
