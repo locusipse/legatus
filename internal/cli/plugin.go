@@ -39,7 +39,7 @@ func pluginVersion(dir string) string {
 }
 
 // pluginHint says how to load a plugin that an install brought, or how to take
-// a new version of it over; had is the version from before. It names the hosts
+// another version of it over; had is the version from before. It names the hosts
 // that are on PATH, and both when neither is.
 func (a *app) pluginHint(dir, had string) {
 	now := pluginVersion(dir)
@@ -67,7 +67,7 @@ func (a *app) pluginHint(dir, had string) {
 	}
 	what := "lgs has a plugin for Claude Code and Codex, which reads this machine and proposes settings. To load it, run"
 	if had != "" {
-		what = "the Legatus plugin has a new version. Where you loaded it, run"
+		what = "the Legatus plugin has another version. Where you loaded it, run"
 	}
 	a.say("%s:\n%s", what, strings.Join(lines, "\n"))
 }

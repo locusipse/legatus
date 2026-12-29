@@ -28,7 +28,7 @@ An install holds the [Legatus plugin](../plugins/legatus/README.md) for Claude
 Code and Codex in `share/legatus`, the folder a marketplace is registered with.
 `lgs` copies the files and changes no host's settings: the `install` or `update`
 that brings the plugin prints the commands that load it, for the hosts it finds
-on `PATH` (both when it finds none), and one that brings a new version of it
+on `PATH` (both when it finds none), and one that brings another version of it
 prints the commands that take it over. `uninstall` removes the files; remove
 the plugin from a host with that host's own command.
 

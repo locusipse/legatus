@@ -97,4 +97,6 @@ func TestANewVersionOfThePluginSaysHowToTakeItOver(t *testing.T) {
 	said := lgs(t, "install", "--from-dir", pluginRelease(t, "3", "0.2.0"))
 	heard(t, said, []string{"claude plugin update legatus@legatus", "codex plugin add legatus@legatus"},
 		[]string{"marketplace add"})
+	says := lgs(t, "install", "--from-dir", pluginRelease(t, "4", "0.1.0"))
+	heard(t, says, []string{"the Legatus plugin has another version"}, []string{"new version"})
 }
