@@ -591,7 +591,7 @@ func (in *Installer) makeHomes() error {
 	if _, err := os.Lstat(p); !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	file, release, err := holdConfig(p)
+	file, release, err := in.holdConfig(p)
 	if err != nil {
 		return err
 	}

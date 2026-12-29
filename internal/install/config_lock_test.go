@@ -1,6 +1,7 @@
 package install
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -175,5 +176,93 @@ func TestTheFirstConfigIsWrittenUnderTheLock(t *testing.T) {
 	}
 	if got := f.config(t); got != setting {
 		t.Fatalf("overwritten:\n%s", got)
+	}
+}
+
+// heard makes what in says readable while it runs.
+func heard(in *Installer) chan string {
+	said := make(chan string, 16)
+	in.Log = func(format string, a ...any) { said <- fmt.Sprintf(format, a...) }
+	return said
+}
+
+func TestALongWaitForTheLockIsSaid(t *testing.T) {
+	defer func(d time.Duration) { lockNotice = d }(lockNotice)
+	lockNotice = 50 * time.Millisecond
+	f := newFixture(t)
+	p := f.path("centurion/config.toml")
+	write(t, p, theirs)
+	in := f.installer(t.TempDir())
+	said := heard(in)
+	release := hold(t, filepath.Dir(p))
+	done := make(chan error, 1)
+	go func() {
+		_, err := in.listFolders(map[string]bool{"forma": true})
+		done <- err
+	}()
+	select {
+	case got := <-said:
+		if !strings.Contains(got, "waiting") || !strings.Contains(got, filepath.Dir(p)) {
+			t.Error(got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("nothing was said while it waited")
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAShortWaitIsNotSaid(t *testing.T) {
+	f := newFixture(t)
+	write(t, f.path("centurion/config.toml"), theirs)
+	in := f.installer(t.TempDir())
+	said := heard(in)
+	if _, err := in.listFolders(map[string]bool{"forma": true}); err != nil {
+		t.Fatal(err)
+	}
+	if len(said) != 0 {
+		t.Fatal(<-said)
+	}
+}
+
+func TestUndoingAnInstallSaysWhichTableItLeaves(t *testing.T) {
+	const bare = "[workflow_folder.\"lgs-forma\"]\n"
+	f := newFixture(t)
+	p := f.path("centurion/config.toml")
+	// A table with no path, which lgs gives one.
+	write(t, p, bare)
+	in := f.installer(t.TempDir())
+	said := heard(in)
+	undo, err := in.listFolders(map[string]bool{"forma": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	add(t, p, setting)
+	if err := undo(); err == nil || !strings.Contains(err.Error(), "lgs-forma") {
+		t.Fatal(err)
+	}
+	// A table another changed since.
+	write(t, p, theirs+"\n")
+	undo, err = in.listFolders(map[string]bool{"forma": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := folders.Set(f.config(t), folders.Label("forma"), "/opt/mine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, p, changed)
+	if err := undo(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-said:
+		if !strings.Contains(got, "lgs-forma") {
+			t.Fatal(got)
+		}
+	default:
+		t.Fatal("the table it left is not named")
 	}
 }

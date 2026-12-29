@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -22,14 +23,27 @@ func isFile(p string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
+// lockNotice is how long holdConfig waits for the lock before it says so.
+var lockNotice = time.Second
+
 // holdConfig takes the lock that Forma, Planar and lgs take before they write
 // a settings file, on the folder of the file that p names or leads to, and says
-// which file that is. Read it only once the lock is held.
-func holdConfig(p string) (file string, release func(), err error) {
+// which file that is. Read it only once the lock is held. A wait that lasts is
+// said, since it can come half way through an install.
+func (in *Installer) holdConfig(p string) (file string, release func(), err error) {
 	if file, err = atomicfile.Target(p); err != nil {
 		return "", nil, err
 	}
+	said := make(chan struct{})
+	waiting := time.AfterFunc(lockNotice, func() {
+		defer close(said)
+		in.say("waiting to write %s: another program holds the lock of %s", p, filepath.Dir(file))
+	})
 	release, err = atomicfile.Lock(file)
+	// Not to write to the log at the same time as what follows.
+	if !waiting.Stop() {
+		<-said
+	}
 	return file, release, err
 }
 
@@ -61,7 +75,7 @@ func (in *Installer) listFolders(ships map[string]bool) (undo func() error, err 
 	} else if err != nil {
 		return undo, err
 	}
-	file, release, err := holdConfig(p)
+	file, release, err := in.holdConfig(p)
 	if err != nil {
 		return undo, err
 	}
@@ -99,14 +113,15 @@ func (in *Installer) listFolders(ships map[string]bool) (undo func() error, err 
 	if err := atomicfile.Write(file, []byte(text), st.Mode().Perm()); err != nil {
 		return undo, err
 	}
-	return func() error { return putBack(p, string(old), text, changes) }, nil
+	return func() error { return in.putBack(p, string(old), text, changes) }, nil
 }
 
 // putBack undoes the changes listFolders made to the file at p, which held old
 // before and written after. What others wrote since stays: only the tables lgs
-// changed, and that are still as lgs left them, are put back.
-func putBack(p, old, written string, changes []change) error {
-	file, release, err := holdConfig(p)
+// changed, and that are still as lgs left them, are put back, and the others
+// are named.
+func (in *Installer) putBack(p, old, written string, changes []change) error {
+	file, release, err := in.holdConfig(p)
 	if err != nil {
 		return err
 	}
@@ -129,6 +144,7 @@ func putBack(p, old, written string, changes []change) error {
 	var errs []error
 	for _, c := range changes {
 		if tableOf(text, c.label) != c.now {
+			in.say("left [workflow_folder.%q] in %s as it is: it was changed meanwhile", c.label, p)
 			continue
 		}
 		var next string
@@ -138,6 +154,7 @@ func putBack(p, old, written string, changes []change) error {
 		case c.was.path != "":
 			next, err = folders.Set(text, c.label, c.was.path)
 		default:
+			errs = append(errs, fmt.Errorf("put %s back in %s: it named no path before; remove the path line by hand", c.label, p))
 			continue
 		}
 		if err != nil {
