@@ -251,13 +251,13 @@ func TestInstallAllowsTheWorkflowsOfItsRelease(t *testing.T) {
 // The two an earlier lgs wrote, which named no workflow, go too.
 func TestTheGrantsOfTheReleaseBeforeStay(t *testing.T) {
 	f := newFixture(t)
-	old, err := folders.Set(theirs, folders.GrantFolder, folders.WorkLabel, f.path("work"))
+	old, err := folders.Set(theirs, folders.GrantFolder, "lgs-work", f.path("work"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	write(t, f.path("centurion/config.toml"), old)
 	f.install(t, "1", full("1"))
-	if strings.Contains(f.config(t), folders.WorkLabel) {
+	if strings.Contains(f.config(t), "lgs-work") {
 		t.Fatalf("an earlier lgs's table stays:\n%s", f.config(t))
 	}
 	one := f.grantsOf(t)

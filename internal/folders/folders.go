@@ -24,14 +24,6 @@ const (
 	GrantProgram   = "grant_program"
 )
 
-// The labels of the two grants: Legatus's work folder and its program. The
-// program's is not "lgs", which Centurion gives an approved program of that
-// name, so that an install writes over no approval.
-const (
-	WorkLabel    = "lgs-work"
-	ProgramLabel = "lgs-program"
-)
-
 // Tools are the tools whose releases may hold a folder of workflows.
 var Tools = []string{"forma", "planar", "legatus"}
 

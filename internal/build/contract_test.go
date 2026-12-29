@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/locusipse/legatus/internal/folders"
@@ -134,14 +133,12 @@ func TestTheRehearsalListsItsOwnFolder(t *testing.T) {
 	if filepath.Base(input.Lgs) != "lgs" || filepath.Base(input.Work) != "w" || filepath.Dir(input.Lgs) != filepath.Dir(input.Work) {
 		t.Fatalf("lgs %q, work %q", input.Lgs, input.Work)
 	}
-	for kind, w := range map[string][2]string{
-		folders.GrantFolder: {folders.WorkLabel, input.Work}, folders.GrantProgram: {folders.ProgramLabel, input.Lgs},
-	} {
-		if got, ok := folders.Get(string(config), kind, w[0]); !ok || got != w[1] {
-			t.Errorf("%s: %q %v, not %q:\n%s", kind, got, ok, w[1], config)
-		}
+	want := []folders.Grant{}
+	for _, w := range [][3]string{{folders.GrantFolder, "folder", input.Work}, {folders.GrantProgram, "program", input.Lgs}} {
+		want = append(want, folders.Grant{Kind: w[0], Label: "lgs-rehearsal legatus/build " + w[1], Path: w[2],
+			Workflow: "legatus/build@10", Digest: "d1", Children: "d2"})
 	}
-	if n := strings.Count(string(config), "[grant_"); n != 2 {
-		t.Errorf("%d grants:\n%s", n, config)
+	if got := folders.Grants(string(config)); !slices.Equal(got, want) {
+		t.Errorf("%+v, not %+v:\n%s", got, want, config)
 	}
 }

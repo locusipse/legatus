@@ -244,13 +244,24 @@ func (t Tools) run(ctx context.Context, j job, made string, units int) error {
 		return fmt.Errorf("%s: %w", writing, err)
 	}
 	const loading = "loading the build in Centurion"
-	// The list is the rehearsal's own: its workflows, and the stand-in and
-	// folder that they may be granted, and nothing of the person's.
-	config := ""
-	for _, t := range [][3]string{{folders.WorkflowFolder, folders.Label("legatus"), d.path("workflows")},
-		{folders.GrantFolder, folders.WorkLabel, d.path("w")}, {folders.GrantProgram, folders.ProgramLabel, d.path("lgs")}} {
-		var err error
-		if config, err = folders.Set(config, t[0], t[1], t[2]); err != nil {
+	// The list is the rehearsal's own: its workflows, and what the build of
+	// this copy of them may be granted, its stand-in and its folder, and
+	// nothing of the person's.
+	config, err := folders.Set("", folders.WorkflowFolder, folders.Label("legatus"), d.path("workflows"))
+	if err != nil {
+		return fmt.Errorf("%s: %w", loading, err)
+	}
+	out, said, err := d.centurion(t.Centurion, "workflow", "digest", d.path("workflows"))
+	if err != nil {
+		return step(loading, said, err)
+	}
+	digests, err := folders.Digests(out)
+	build, ok := digests[Workflow]
+	if err != nil || !ok {
+		return fmt.Errorf("%s: centurion does not say the digest of %s", loading, Workflow)
+	}
+	for _, g := range folders.Allow("rehearsal", build, d.path("w"), d.path("lgs")) {
+		if config, err = folders.SetGrant(config, g); err != nil {
 			return fmt.Errorf("%s: %w", loading, err)
 		}
 	}

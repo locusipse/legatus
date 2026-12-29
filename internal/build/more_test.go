@@ -170,9 +170,14 @@ func TestMoreUnitsThanARunHasChildren(t *testing.T) {
 }
 
 // rehearsalIn is an install as a rehearsal needs it, with the centurion given.
+const rehearsalDigests = `{"format":"centurion.workflow-digests.v1","workflows":[{"name":"legatus/build","version":10,"digest":"d1","children":"d2"}]}`
+
 func rehearsalIn(t *testing.T, centurion string) Tools {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "centurion")
+	// Every one says the digest of the build's copy.
+	centurion = strings.Replace(centurion, "#!/bin/sh\n", "#!/bin/sh\n"+
+		"case \"$*\" in *\" workflow digest \"*) echo '"+rehearsalDigests+"'; exit 0 ;; esac\n", 1)
 	if err := os.WriteFile(path, []byte(centurion), 0o755); err != nil {
 		t.Fatal(err)
 	}
