@@ -231,7 +231,7 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 		}
 		newDir = true
 	}
-	previous, err := in.switchTo(m, assets, p, old, program, tmp)
+	previous, err := in.switchTo(ctx, m, assets, p, old, program, tmp)
 	if err != nil {
 		return Result{}, errors.Join(err, undoDir())
 	}

@@ -1,6 +1,7 @@
 package install
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -180,7 +181,7 @@ type saved struct {
 // renamed to .<name>.old and each staged .<name>.new to <name>; the .old
 // entries are removed once the whole switch has succeeded. It returns the
 // release kept as the previous one.
-func (in *Installer) switchTo(m release.Manifest, assets []release.Asset, p *plan, old manifest.Manifest, program, tmp string) (string, error) {
+func (in *Installer) switchTo(ctx context.Context, m release.Manifest, assets []release.Asset, p *plan, old manifest.Manifest, program, tmp string) (string, error) {
 	rel := m.Release
 	cur := in.path("current")
 	oldTarget, _ := os.Readlink(cur)
@@ -379,7 +380,8 @@ func (in *Installer) switchTo(m release.Manifest, assets []release.Asset, p *pla
 	if err := reached("homes"); err != nil {
 		return rollback(err)
 	}
-	if config, err = in.listFolders(p.folders); err != nil {
+	of := in.grantsOf(ctx, rel, previous, p.folders)
+	if config, err = in.listFolders(p.folders, of); err != nil {
 		return rollback(err)
 	}
 	if err := reached("folders"); err != nil {

@@ -36,7 +36,7 @@ func (in *Installer) Uninstall(ctx context.Context) error {
 		return err
 	}
 	in.stopDaemon(ctx)
-	if _, err := in.listFolders(nil); err != nil {
+	if _, err := in.listFolders(nil, granted{}); err != nil {
 		return err
 	}
 

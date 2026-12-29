@@ -47,8 +47,8 @@ func (in *Installer) holdConfig(p string) (file string, release func(), err erro
 	return file, release, err
 }
 
-// An entry is one of lgs's tables in Centurion's config.toml, and whether an
-// install is to have it.
+// An entry is one of lgs's tables in Centurion's config.toml that lists a
+// folder of workflows, and whether an install is to have it.
 type entry struct {
 	kind, label, path string
 	wanted            bool
@@ -57,19 +57,14 @@ type entry struct {
 
 func (e entry) name() string { return fmt.Sprintf("[%s.%q]", e.kind, e.label) }
 
-// entries are the tables of an install that ships the workflows of ships: one
-// that lists each folder of workflows, and, for Legatus's own, the folder they
-// run in and the program they run, so that no start of theirs asks for them.
-// Those two are written as they resolve, which is what Centurion compares.
+// entries are the tables of an install that ships the workflows of ships, one
+// for each folder of workflows.
 func (in *Installer) entries(ships map[string]bool) []entry {
 	var out []entry
 	for _, tool := range folders.Tools {
 		out = append(out, entry{folders.WorkflowFolder, folders.Label(tool), folders.Path(in.Home, tool), ships[tool], "the workflows of " + tool})
 	}
-	home := resolved(in.Home)
-	return append(out,
-		entry{folders.GrantFolder, folders.WorkLabel, resolved(filepath.Join(home, "work")), ships["legatus"], "the folder the workflows of legatus run in"},
-		entry{folders.GrantProgram, folders.ProgramLabel, resolved(filepath.Join(home, "bin", Program)), ships["legatus"], "the program the workflows of legatus run"})
+	return out
 }
 
 // resolved is where p leads, or p itself while it is not there.
@@ -80,28 +75,51 @@ func resolved(p string) string {
 	return p
 }
 
-// A change is what listFolders did to one table.
-type change struct {
-	entry
-	was, now table
-}
-
-// A table is one of lgs's tables, as folders.Get reads it.
+// A table is one of lgs's tables as the file holds it: of a folder of
+// workflows its path, of a grant all of it.
 type table struct {
-	path   string
+	grant  folders.Grant
 	listed bool
 }
 
-func tableOf(text string, e entry) table {
-	path, listed := folders.Get(text, e.kind, e.label)
-	return table{path, listed}
+func tableOf(text, kind, label string) table {
+	if kind == folders.WorkflowFolder {
+		path, listed := folders.Get(text, kind, label)
+		return table{folders.Grant{Kind: kind, Label: label, Path: path}, listed}
+	}
+	for _, g := range folders.Grants(text) {
+		if g.Kind == kind && g.Label == label {
+			return table{g, true}
+		}
+	}
+	return table{}
+}
+
+// put returns text with the table as t has it.
+func put(text, kind, label string, t table) (string, error) {
+	switch {
+	case kind == folders.WorkflowFolder && t.listed:
+		return folders.Set(text, kind, label, t.grant.Path)
+	case kind == folders.WorkflowFolder:
+		return folders.Remove(text, kind, label)
+	case t.listed:
+		return folders.SetGrant(text, t.grant)
+	}
+	return folders.RemoveGrant(text, kind, label)
+}
+
+// A change is what listFolders did to one table.
+type change struct {
+	kind, label string
+	was, now    table
 }
 
 // listFolders writes into Centurion's config.toml the tables of an install that
-// ships the workflows of ships, and removes the others of lgs. It returns how
-// to undo that. A table it cannot write is reported by Check; it does not fail
+// ships the workflows of ships and allows what of allows, and removes the
+// others of lgs, but for the grants of the release before. It returns how to
+// undo that. A table it cannot write is reported by Check; it does not fail
 // the run.
-func (in *Installer) listFolders(ships map[string]bool) (undo func() error, err error) {
+func (in *Installer) listFolders(ships map[string]bool, of granted) (undo func() error, err error) {
 	undo = func() error { return nil }
 	p := in.path("centurion", "config.toml")
 	if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
@@ -124,21 +142,27 @@ func (in *Installer) listFolders(ships map[string]bool) (undo func() error, err 
 	}
 	text := string(old)
 	var changes []change
-	for _, e := range in.entries(ships) {
-		var next string
-		if e.wanted {
-			next, err = folders.Set(text, e.kind, e.label, e.path)
-		} else {
-			next, err = folders.Remove(text, e.kind, e.label)
-		}
+	set := func(kind, label string, t table, what string) {
+		next, err := put(text, kind, label, t)
 		if err != nil {
-			in.say("left %s as it is for %s: %v", p, e.what, err)
-			continue
+			in.say("left %s as it is for %s: %v", p, what, err)
+			return
 		}
 		if next != text {
-			changes = append(changes, change{e, tableOf(text, e), tableOf(next, e)})
+			changes = append(changes, change{kind, label, tableOf(text, kind, label), tableOf(next, kind, label)})
 		}
 		text = next
+	}
+	for _, e := range in.entries(ships) {
+		set(e.kind, e.label, table{folders.Grant{Kind: e.kind, Label: e.label, Path: e.path}, e.wanted}, e.what)
+	}
+	for _, g := range folders.Grants(text) {
+		if !of.keeps(g) {
+			set(g.Kind, g.Label, table{}, "what an earlier install allowed")
+		}
+	}
+	for _, g := range of.now {
+		set(g.Kind, g.Label, table{g, true}, "what "+g.Workflow+" is allowed")
 	}
 	if len(changes) == 0 {
 		return undo, nil
@@ -176,20 +200,15 @@ func (in *Installer) putBack(p, old, written string, changes []change) error {
 	}
 	var errs []error
 	for _, c := range changes {
-		if tableOf(text, c.entry) != c.now {
-			in.say("left %s in %s as it is: it was changed meanwhile", c.name(), p)
+		if tableOf(text, c.kind, c.label) != c.now {
+			in.say("left [%s.%q] in %s as it is: it was changed meanwhile", c.kind, c.label, p)
 			continue
 		}
-		var next string
-		switch {
-		case !c.was.listed:
-			next, err = folders.Remove(text, c.kind, c.label)
-		case c.was.path != "":
-			next, err = folders.Set(text, c.kind, c.label, c.was.path)
-		default:
+		if c.was.listed && c.was.grant.Path == "" {
 			errs = append(errs, fmt.Errorf("put %s back in %s: it named no path before; remove the path line by hand", c.label, p))
 			continue
 		}
+		next, err := put(text, c.kind, c.label, c.was)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("put %s back in %s: %w", c.label, p, err))
 			continue
@@ -243,6 +262,7 @@ func (in *Installer) verifyFolders(ctx context.Context, m manifest.Manifest, cen
 	for _, tool := range ships {
 		shipped[tool] = true
 	}
+	problems = append(problems, in.verifyGrants(ctx, m, shipped, string(data), centurion)...)
 	for _, e := range in.entries(shipped) {
 		got, ok := folders.Get(string(data), e.kind, e.label)
 		switch {
