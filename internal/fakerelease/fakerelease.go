@@ -70,6 +70,7 @@ const carrying = `if [ "${1:-} ${2:-}" = "grant carry" ]; then
   { echo "from $("$0" workflow digest "$4" --json)"; echo "to $("$0" workflow digest "$6" --json)"; } >>"$CENTURION_HOME/carried"
   [ -z "${FAKE_NO_CARRY:-}" ] || { echo "carry refused" >&2; exit 1; }
   echo "added: a path of yours, for the new form"
+  [ -z "${FAKE_NOT_CARRIED:-}" ] || echo "not carried: $FAKE_NOT_CARRIED"
   exit 0
 fi
 `

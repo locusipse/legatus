@@ -2,6 +2,7 @@ package install
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -85,5 +86,18 @@ func TestAnUpdateGoesOnWhenNothingCanBeCarried(t *testing.T) {
 	}
 	if got := f.grantsOf(t); len(got) != 32 {
 		t.Errorf("%q", labels(got))
+	}
+}
+
+// What Centurion says it did not carry reaches the person, though it succeeds.
+func TestWhatIsNotCarriedIsSaid(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "1", full("1"))
+	const left = "legatus/build@1 -> legatus/build@2: it starts a workflow that its folder does not hold"
+	t.Setenv("FAKE_NOT_CARRIED", left)
+	*f.said = nil
+	f.install(t, "2", full("2"))
+	if !slices.Contains(*f.said, "not carried: "+left) {
+		t.Errorf("%q", *f.said)
 	}
 }
