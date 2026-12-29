@@ -505,7 +505,7 @@ func TestBuildWorkflows(t *testing.T) {
 	}
 	for _, name := range got {
 		if strings.Contains(name, "/._") || strings.HasPrefix(name, "bin") || strings.Contains(name, "_eval.lua") || strings.Contains(name, "testdata") ||
-			strings.Contains(name, "evals") || strings.Contains(name, "__pycache__") || strings.Contains(name, ".DS_Store") {
+			strings.Contains(name, "evals") || strings.Contains(name, "__pycache__") || strings.Contains(name, ".DS_Store") || strings.Contains(name, "rehearsal.json") {
 			t.Errorf("%s is in the archive", name)
 		}
 	}

@@ -76,6 +76,9 @@ type Need struct {
 	// Says is what the output has to hold, or "": Centurion answers --help of
 	// a command it does not know with its own help and status 0.
 	Says string
+	// Help marks a help probe of Centurion: since an older one answers it with
+	// status 0, a failure is of something else and is left to the work to say.
+	Help bool
 }
 
 // Request is one piece of work.
@@ -196,6 +199,8 @@ func (c *Client) listed(ctx context.Context, centurion, name string) ([]string, 
 	// Exit 2 is a command Centurion does not know.
 	var exit *exec.ExitError
 	switch {
+	case err != nil && guarded(err) != nil:
+		return nil, guarded(err)
 	case errors.As(err, &exit) && exit.ExitCode() == 2:
 		return nil, fail(ExitOld, "this Centurion cannot do this (%v); run 'lgs update'", err)
 	case err != nil:
@@ -340,6 +345,11 @@ func save(path string, r record) error {
 	return atomicfile.Write(path, append(data, '\n'), 0o600)
 }
 
+// NeedsManifests is the least Centurion lgs runs its workflows on: the first
+// after 0.4.0, which reads their manifests. It is known by the command that
+// came with them.
+var NeedsManifests = Need{Tool: "centurion", Args: []string{"workflow", "rehearse", "--help"}, Says: "Usage: centurion workflow rehearse ", Help: true}
+
 // Check fails when a tool the work needs is missing or too old.
 func (c *Client) Check(ctx context.Context, needs []Need) error {
 	for _, n := range needs {
@@ -348,11 +358,95 @@ func (c *Client) Check(ctx context.Context, needs []Need) error {
 			return err
 		}
 		out, err := c.command(ctx, program, n.Args...)
+		if err != nil && n.Help {
+			// The failure is of something else, and the work says which.
+			continue
+		}
 		if err != nil || !strings.Contains(string(out), n.Says) {
-			return fail(ExitOld, "%s is too old for this ('%s %s' failed); run 'lgs update'", n.Tool, n.Tool, strings.Join(n.Args, " "))
+			command := n.Tool + " " + strings.Join(n.Args[:len(n.Args)-1], " ")
+			return fail(ExitOld, "%s is too old for this: it has no '%s'; run 'lgs update'", n.Tool, command)
 		}
 	}
 	return nil
+}
+
+// FormaWorkflows fails when the workflows Forma writes are of the form that
+// the Centurion of NeedsManifests does not take: an extraction would be refused
+// after its turns were paid. Forma writes them into a folder of its own here,
+// and nothing of the person's is touched.
+func (c *Client) FormaWorkflows(ctx context.Context) error {
+	forma, err := c.find("forma")
+	if err != nil {
+		return err
+	}
+	home, err := os.MkdirTemp("", "lgs-forma-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(home)
+	written := func() ([]byte, error) {
+		ctx, cancel := context.WithTimeout(ctx, commandWait)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, forma, "workflows")
+		cmd.WaitDelay = time.Second
+		cmd.Env = append(os.Environ(), "FORMA_HOME="+home)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+		}
+		return os.ReadFile(filepath.Join(home, "workflows", "extract", "bundle.json"))
+	}
+	data, err := written()
+	var bundle struct {
+		Schema int `json:"schema_version"`
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &bundle)
+	}
+	switch {
+	case err != nil:
+		return fail(ExitOld, "forma is too old for this, or cannot write its workflows (%v); run 'lgs update'", err)
+	case bundle.Schema < 2:
+		return fail(ExitOld, "forma is too old for this: its workflows are in a form this Centurion does not take; run 'lgs update'")
+	}
+	return nil
+}
+
+// Stale is the refusal when the daemon that serves is not of the installed
+// Centurion, or nil. An update leaves a daemon running, which would take up the
+// new workflows without what they rely on. It starts no daemon and stops none.
+func (c *Client) Stale(ctx context.Context) error {
+	d, err := c.daemon()
+	if err != nil {
+		return err
+	}
+	dc, err := dial(ctx, d.socket(), d.client)
+	if err != nil {
+		return nil
+	}
+	dc.Close()
+	centurion, err := c.find("centurion")
+	if err != nil {
+		return err
+	}
+	out, err := c.command(ctx, centurion, "version")
+	installed, _, _ := strings.Cut(string(out), "\n")
+	if err != nil || installed == "" || dc.server == "" || dc.server == installed {
+		return nil
+	}
+	return fail(ExitOld, "the Centurion daemon that is running is %s, and the installed one is %s; run 'lgs stop centurion', then run this again", dc.server, installed)
+}
+
+// underDaemon is what the engine says when it will not migrate a database that
+// a running daemon serves.
+const underDaemon = "a daemon is serving "
+
+// guarded is that refusal with what to do about it, or nil for another error.
+func guarded(err error) error {
+	_, words, found := strings.Cut(err.Error(), underDaemon)
+	if !found {
+		return nil
+	}
+	return fail(ExitOld, "%s%s; run 'lgs stop centurion', then run this again", underDaemon, strings.TrimSpace(words))
 }
 
 // Start does the work of req and follows it. What can be known early is
@@ -380,6 +474,15 @@ func (c *Client) StartRun(ctx context.Context, req Request) (string, error) {
 	d, err := c.daemon()
 	if err != nil {
 		return "", err
+	}
+	// Under a daemon of another version nothing is asked of the database: a run
+	// that is open is joined, and none is started.
+	if stale := c.Stale(ctx); stale != nil {
+		if joined, err := c.Join(ctx, req); joined || err != nil {
+			_, _, r, _ := c.active(ctx, req)
+			return r.Run, err
+		}
+		return "", stale
 	}
 	names, err := c.listed(ctx, centurion, req.Workflow)
 	if err != nil {
@@ -509,6 +612,9 @@ func (c *Client) begin(ctx context.Context, d *daemon, dc *conn, centurion strin
 	}
 	for i, name := range names {
 		if _, err := c.command(ctx, centurion, "workflow", "install", name); err != nil {
+			if refusal := guarded(err); refusal != nil {
+				return "", refusal
+			}
 			if i == 0 {
 				return "", fail(ExitNotListed, "Centurion could not take up %s: %v", name, err)
 			}

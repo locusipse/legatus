@@ -36,6 +36,7 @@ var needOnboard = []run.Need{
 	{Tool: "forma", Args: []string{"project", "list", "-h"}},
 	{Tool: "forma", Args: []string{"drop", "-h"}},
 	{Tool: "forma", Args: []string{"extract", "-h"}},
+	run.NeedsManifests,
 }
 
 type onboardArgs struct{ MaxCost *string }
@@ -132,22 +133,34 @@ func (a *app) here(ctx context.Context, args *onboardArgs) error {
 		Covers: []string{folder},
 	}
 	if fresh, _ := facts.New(); len(fresh) > 0 {
-		// A new project is a new repository that is committed in.
-		if err := tool.CanCommit(ctx, "/"); err != nil {
-			return err
-		}
-		// A repository may join any project there is.
-		var folders []string
-		for _, p := range facts.Projects {
-			folders = append(folders, p.Folder)
-		}
-		env, err := environment(ctx, t.Home, onboardEnv, folders...)
+		// A run that is open is joined: it pays for nothing new.
+		joined, err := c.Join(ctx, req)
 		if err != nil {
 			return err
 		}
-		req.Input = map[string]any{"folder": folder, "max_cost_usd": limit, "env": env}
-		if err := c.Start(ctx, req); err != nil {
-			return err
+		if !joined {
+			// Before anything is proposed: Forma extracts what a plan names, and
+			// the proposal is paid for.
+			if err := c.FormaWorkflows(ctx); err != nil {
+				return err
+			}
+			// A new project is a new repository that is committed in.
+			if err := tool.CanCommit(ctx, "/"); err != nil {
+				return err
+			}
+			// A repository may join any project there is.
+			var folders []string
+			for _, p := range facts.Projects {
+				folders = append(folders, p.Folder)
+			}
+			env, err := environment(ctx, t.Home, onboardEnv, folders...)
+			if err != nil {
+				return err
+			}
+			req.Input = map[string]any{"folder": folder, "max_cost_usd": limit, "env": env}
+			if err := c.Start(ctx, req); err != nil {
+				return err
+			}
 		}
 	} else {
 		// A run may still be carrying out the plan: it is joined. Doing the

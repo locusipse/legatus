@@ -142,6 +142,11 @@ func (s Set) status(ctx context.Context) (d daemonStatus, ok bool, err error) {
 	return r.Daemon, *r.Served, nil
 }
 
+// advised is a refusal that says what to do about it.
+type advised string
+
+func (a advised) Error() string { return string(a) }
+
 // stopDaemon stops the daemon with its own command when it is idle and no
 // run is unfinished.
 func (s Set) stopDaemon(ctx context.Context) error {
@@ -170,7 +175,13 @@ func (s Set) stopDaemon(ctx context.Context) error {
 		return errors.New("cannot tell whether runs are unfinished")
 	}
 	if len(runs) > 0 {
-		return fmt.Errorf("%d unfinished run(s), including %s (%s)", len(runs), runs[0].ID, runs[0].Status)
+		refusal := fmt.Sprintf("%d unfinished run(s), including %s (%s)", len(runs), runs[0].ID, runs[0].Status)
+		if !s.Follow {
+			return errors.New(refusal)
+		}
+		return advised(fmt.Sprintf("%s; answer it first with 'lgs follow %s', or stop it with 'lgs follow --stop %s'; "+
+			"to stop the daemon anyway, run 'lgs centurion serve stop': an unfinished run goes on under the next daemon",
+			refusal, runs[0].ID, runs[0].ID))
 	}
 	if _, err := s.centurion(ctx, "serve", "stop"); err != nil {
 		return err

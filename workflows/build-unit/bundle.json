@@ -1,22 +1,29 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "name": "build-unit",
-  "version": 5,
+  "version": 6,
   "entry": "main.lua",
   "lua_version": "5.5",
   "engine_version": "lua-5.5-v12",
-  "pools": {
-    "heavy": 1
-  },
+  "purpose": "Builds units of a design one after another in a worktree, or patches built ones, and commits each that passes its evals.",
+  "requires": [
+    "a run of legatus/build gives the input",
+    "Claude Code is signed in"
+  ],
   "input_contract": {
     "schema_version": 1,
     "additional_properties": true,
     "required": {}
   },
+  "output_contract": {
+    "required": {
+      "cost_usd": "number"
+    }
+  },
   "authorized_principals": [
     "local"
   ],
-  "grants": [
+  "needs": [
     {
       "capability": "process.exec",
       "limits": {
@@ -66,5 +73,84 @@
         "max_deadline_ms": 600000
       }
     }
-  ]
+  ],
+  "pools": {
+    "heavy": 1
+  },
+  "options": {
+    "attempts": {
+      "default": 3,
+      "min": 1,
+      "max": 3
+    }
+  },
+  "steps": [
+    {
+      "id": "unit",
+      "kind": "exec",
+      "repeats": "for each unit"
+    },
+    {
+      "id": "prepare",
+      "kind": "exec",
+      "repeats": "for each unit, and again when the branch moved"
+    },
+    {
+      "id": "turn-*",
+      "kind": "model"
+    },
+    {
+      "id": "look",
+      "kind": "exec",
+      "repeats": "for each model turn"
+    },
+    {
+      "id": "say",
+      "kind": "exec",
+      "repeats": "for each thing the builder says"
+    },
+    {
+      "id": "write",
+      "kind": "exec",
+      "repeats": "for each turn that writes"
+    },
+    {
+      "id": "take",
+      "kind": "exec",
+      "repeats": "for each attempt"
+    },
+    {
+      "id": "check",
+      "kind": "exec",
+      "repeats": "for each attempt"
+    },
+    {
+      "id": "settle",
+      "kind": "exec",
+      "repeats": "for each attempt"
+    },
+    {
+      "id": "commit",
+      "kind": "exec",
+      "repeats": "for each attempt that passed"
+    },
+    {
+      "id": "gives",
+      "kind": "exec",
+      "repeats": "for a patch of a unit that others require"
+    }
+  ],
+  "gates": [],
+  "children": [],
+  "effects": {
+    "writes": [
+      "commits on the build's branch, in a worktree",
+      "what a unit's evals write"
+    ],
+    "never": [
+      "merge, push or delete a branch",
+      "give a model a tool"
+    ]
+  },
+  "slots": []
 }

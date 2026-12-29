@@ -322,7 +322,7 @@ func (j job) standIn(d rehearsal) error {
 			return err
 		}
 		if filepath.Base(name) == "bundle.json" {
-			if data, err = granting(data, d.path("lgs"), d.path("w")); err != nil {
+			if data, err = granting(data, d.path("lgs"), d.path("w"), name != "build-draft/bundle.json"); err != nil {
 				return fmt.Errorf("%s: %w", name, err)
 			}
 		}
@@ -336,23 +336,32 @@ func (j job) standIn(d rehearsal) error {
 	return nil
 }
 
-// granting is a bundle whose processes are program alone, in folder.
-func granting(bundle []byte, program, folder string) ([]byte, error) {
+// granting is a bundle whose processes are program alone, in folder. runs says
+// that it is one that runs processes. A bundle whose needs cannot be read is
+// refused: left as it is, it would run the person's program in their folder.
+func granting(bundle []byte, program, folder string, runs bool) ([]byte, error) {
 	var b map[string]any
 	if err := json.Unmarshal(bundle, &b); err != nil {
 		return nil, err
 	}
-	grants, _ := b["grants"].([]any)
-	for _, g := range grants {
-		grant, _ := g.(map[string]any)
-		if grant["capability"] != "process.exec" {
+	needs, ok := b["needs"].([]any)
+	if _, earlier := b["grants"]; earlier || !ok {
+		return nil, errors.New("it does not list its needs in the form this lgs rehearses; run 'lgs update'")
+	}
+	found := false
+	for _, n := range needs {
+		need, _ := n.(map[string]any)
+		if need["capability"] != "process.exec" {
 			continue
 		}
-		limits, ok := grant["limits"].(map[string]any)
+		limits, ok := need["limits"].(map[string]any)
 		if !ok {
-			return nil, errors.New("its process.exec grant has no limits")
+			return nil, errors.New("its process.exec need has no limits")
 		}
-		limits["programs"], limits["worktree"] = []string{program}, folder
+		limits["programs"], limits["worktree"], found = []string{program}, folder, true
+	}
+	if runs && !found {
+		return nil, errors.New("it needs no process.exec")
 	}
 	return json.Marshal(b)
 }

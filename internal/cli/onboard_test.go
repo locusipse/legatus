@@ -13,6 +13,7 @@ import (
 	"github.com/locusipse/legatus/internal/fakedaemon"
 	"github.com/locusipse/legatus/internal/faketerm"
 	"github.com/locusipse/legatus/internal/onboard"
+	"github.com/locusipse/legatus/internal/run"
 )
 
 // newFolder is the stand-ins of newLinked with a forma that lists the
@@ -25,6 +26,7 @@ func newFolder(t *testing.T) *linked {
 	l.write("bin/forma", `#!/bin/sh
 for a; do [ "$a" = -h ] && exit 0; done
 case "$1 $2" in
+"workflows ") mkdir -p "$FORMA_HOME/workflows/extract" && echo '{"schema_version":2}' >"$FORMA_HOME/workflows/extract/bundle.json" ;;
 "project list") cat '`+l.root+`/projects.json' ;;
 *) echo "$*" >>'`+l.root+`/asked'; echo "forma did: $*" ;;
 esac
@@ -33,6 +35,7 @@ esac
 case "$1 $2" in
 "workflow list") echo '{"format":"centurion.workflows.v1","folders":[],"workflows":[{"name":"legatus/onboard","entry":"lgs-legatus","problems":[]}]}' ;;
 "workflow install") ;;
+"workflow rehearse") echo 'Usage: centurion workflow rehearse [OPTIONS] <folder>' ;;
 *) exit 2 ;;
 esac
 `, 0o755)
@@ -291,5 +294,41 @@ esac
 				t.Errorf("forma saw %q: %s", seen, out)
 			}
 		})
+	}
+}
+
+// A Forma that writes its workflows in the earlier form is refused before a
+// model is paid for a proposal whose extraction could not run.
+func TestAFormaWithTheEarlierWorkflowsIsRefused(t *testing.T) {
+	l := newFolder(t)
+	data, err := os.ReadFile(l.root + "/bin/forma")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.write("bin/forma", strings.Replace(string(data), `"schema_version":2`, `"schema_version":1`, 1), 0o755)
+	out, err := l.in("w", ".").CombinedOutput()
+	if exit(err) != run.ExitOld || !strings.Contains(string(out), "forma is too old") || !strings.Contains(string(out), "lgs update") || len(l.d.Runs()) != 0 {
+		t.Fatal(exit(err), string(out), l.d.Runs())
+	}
+}
+
+// A run that is open is joined whatever Forma writes: nothing new is paid.
+func TestAnOpenOnboardingIsJoinedWithAnEarlierForma(t *testing.T) {
+	l := newFolder(t)
+	term := faketerm.Start(t, l.in("w", "."))
+	term.Wait("q leave")
+	term.Send("q")
+	term.Exit()
+	data, err := os.ReadFile(l.root + "/bin/forma")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.write("bin/forma", strings.Replace(string(data), `"schema_version":2`, `"schema_version":1`, 1), 0o755)
+	term = faketerm.Start(t, l.in("w", "."))
+	term.Wait("q leave")
+	term.Send("q")
+	term.Exit()
+	if strings.Contains(term.Text(), "forma is too old") || len(l.d.Runs()) != 1 {
+		t.Fatal(term.Text(), l.d.Runs())
 	}
 }

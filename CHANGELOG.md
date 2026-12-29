@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- The workflows' manifests list what each needs, its steps, gates and child
+  runs and what it answers, and `lgs` now needs a Centurion newer than 0.4.0.
+  How many units a build works on at once, how often one is attempted and how
+  often the findings of a review are patched are options of the workflow; `lgs`
+  runs with their defaults.
+- Forma has to be updated too: its workflows are in the new form from the same
+  release. `lgs .` refuses a Forma that writes the earlier form before anything
+  is paid, and an older Centurion is refused before anything starts; both say
+  to run `lgs update` ([updating](docs/install.md#updating)).
+- An update stops no daemon. `lgs` starts nothing on a Centurion daemon of
+  another version than the installed one, joins the runs that are open, and
+  says to run `lgs stop centurion`; `lgs install` and `update` say it too. With an
+  unfinished run, the refusal to stop says how to answer it, and that it goes
+  on under the next daemon when this one is stopped anyway.
+- A build that is open can be joined and stopped whatever Centurion is
+  installed.
+- The rehearsal of `lgs build` is refused, with "run 'lgs update'", for a
+  workflow that does not list its needs, where it could have run the real
+  program.
 - A plugin for Claude Code and Codex comes with an install: the skill
   `/legatus:settings` reads the machine, proposes settings and sets them through
   `lgs config`; a change that can widen what a run may do is left to you, as the

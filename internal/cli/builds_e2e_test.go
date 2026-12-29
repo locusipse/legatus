@@ -243,6 +243,7 @@ func TestStoppingARunningBuild(t *testing.T) {
 // The daemon dies in a turn, in an eval's command, while a unit is committed and
 // in the rehearsal: the build goes on, and commits each unit once.
 func TestADaemonThatDiesDuringABuild(t *testing.T) {
+	t.Parallel()
 	for name, at := range map[string]struct {
 		hook, when string
 		rehearsal  bool
@@ -525,6 +526,7 @@ func (w *world) turns() int {
 // A review that does not complete is no review, never one with no finding, and
 // the next build does it alone.
 func TestAReviewThatDoesNotComplete(t *testing.T) {
+	t.Parallel()
 	for name, review := range map[string]fakehost.Review{
 		"lost":        {Fails: fakehost.FailsDies},
 		"invalid":     {Fails: fakehost.FailsShape},
@@ -583,6 +585,7 @@ func TestABuildWithNoMoneyForItsReview(t *testing.T) {
 // Stopping a build in its review, or the daemon dying in it, loses no commit,
 // and lgs build goes on with the review.
 func TestAReviewThatIsCutShort(t *testing.T) {
+	t.Parallel()
 	for _, how := range []string{"stopped", "the daemon dies"} {
 		t.Run(how, func(t *testing.T) {
 			w := newInstall(t, fakehost.Replies{})
@@ -796,7 +799,7 @@ func TestAReviewOfAnOlderBundleStillCounts(t *testing.T) {
 	if err != nil || rerr != nil {
 		t.Fatal(manifest, err, rerr)
 	}
-	newer := strings.Replace(string(data), `"version": 3,`, `"version": 4,`, 1)
+	newer := strings.Replace(string(data), `"version": 4,`, `"version": 5,`, 1)
 	if newer == string(data) {
 		t.Fatal(string(data))
 	}

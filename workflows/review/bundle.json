@@ -1,19 +1,29 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "name": "review",
-  "version": 3,
+  "version": 4,
   "entry": "main.lua",
   "lua_version": "5.5",
   "engine_version": "lua-5.5-v11",
+  "purpose": "Reads what a build committed as a whole and reports findings on units that do not fit, gaps in the specs and risks.",
+  "requires": [
+    "a run of legatus/build gives the input",
+    "Claude Code is signed in"
+  ],
   "input_contract": {
     "schema_version": 1,
     "additional_properties": true,
     "required": {}
   },
+  "output_contract": {
+    "required": {
+      "cost_usd": "number"
+    }
+  },
   "authorized_principals": [
     "local"
   ],
-  "grants": [
+  "needs": [
     {
       "capability": "process.exec",
       "limits": {
@@ -63,5 +73,49 @@
         "max_deadline_ms": 600000
       }
     }
-  ]
+  ],
+  "pools": {},
+  "options": {},
+  "steps": [
+    {
+      "id": "scope",
+      "kind": "exec",
+      "repeats": "once"
+    },
+    {
+      "id": "look",
+      "kind": "exec",
+      "repeats": "for each turn of the reviewer"
+    },
+    {
+      "id": "turn-*",
+      "kind": "model"
+    },
+    {
+      "id": "sort",
+      "kind": "exec",
+      "repeats": "once"
+    },
+    {
+      "id": "check",
+      "kind": "exec",
+      "repeats": "for each second look"
+    },
+    {
+      "id": "settle",
+      "kind": "exec",
+      "repeats": "once"
+    }
+  ],
+  "gates": [],
+  "children": [],
+  "effects": {
+    "writes": [],
+    "never": [
+      "write in a repository",
+      "run a command of the project",
+      "commit"
+    ]
+  },
+  "slots": []
 }

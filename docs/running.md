@@ -48,7 +48,7 @@ changes nothing:
 |---|---|
 | 127 | A tool the work uses is not installed |
 | 1 | The install is damaged, such as a missing program: `lgs install` puts it back |
-| 4 | A tool is too old, or the running daemon is |
+| 4 | A tool is too old, or the running daemon is, or is of another version than the installed Centurion |
 | 5 | Centurion does not list the work, lists it with a problem, or cannot list its workflows, as with a mistake in its `config.toml` |
 | 6 | Centurion's daemon does not start or answer |
 | 7 | An agent host (`claude` or `codex`) is not found |
@@ -453,6 +453,9 @@ and no first gate.
    no model is called but for the draft above and that of a [profile](#the-profile).
 3. Units that do not require each other are built at the same time, four at
    most. Each has a detached worktree under `work/builds/` of the Legatus home.
+   The number is the default of the option `at_once` of `legatus/build`, as
+   three attempts and two rounds of fixing are of `attempts` and `fix_rounds`;
+   `lgs` sets no option.
 4. The builder is a model with no tool. It is given the unit's spec, the names
    of the repository's files and the files it asks for, and answers with files
    to write; `lgs` writes them, in that worktree only, through no link and into

@@ -27,7 +27,7 @@ end
 -- One model turn in a run of its own, or nil and why it gave nothing.
 local function propose(key, task, feedback, budget)
   workflow.children(key, {
-    workflow = "legatus/onboard-propose@1",
+    workflow = "legatus/onboard-propose@2",
     items = { { key = "propose", input = json.encode({
       task = task, feedback = json.array(feedback), max_budget_usd = budget,
     }) } },

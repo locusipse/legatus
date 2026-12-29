@@ -1,10 +1,12 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "name": "paint",
   "version": 1,
   "entry": "main.lua",
   "lua_version": "5.5",
   "engine_version": "lua-5.5-v11",
+  "purpose": "Asks for a colour and an approval, with no model: enough to start, follow and answer a run.",
+  "requires": [],
   "input_contract": {
     "schema_version": 1,
     "additional_properties": false,
@@ -12,9 +14,67 @@
       "wall": "string"
     }
   },
-  "authorized_principals": ["local"],
-  "grants": [
-    { "capability": "store.put", "limits": { "records": ["gate", "gate_settlement"] } },
-    { "capability": "store.read", "limits": { "records": ["gate_answer", "steering_note"] } }
-  ]
+  "output_contract": {
+    "required": {
+      "result": {
+        "type": "object",
+        "fields": {
+          "required": {
+            "summary": "string"
+          }
+        }
+      },
+      "logs": "array"
+    }
+  },
+  "authorized_principals": [
+    "local"
+  ],
+  "needs": [
+    {
+      "capability": "store.put",
+      "limits": {
+        "records": [
+          "gate",
+          "gate_settlement"
+        ]
+      }
+    },
+    {
+      "capability": "store.read",
+      "limits": {
+        "records": [
+          "gate_answer",
+          "steering_note"
+        ]
+      }
+    }
+  ],
+  "pools": {},
+  "options": {},
+  "steps": [],
+  "gates": [
+    {
+      "name": "colour",
+      "kind": "question",
+      "shows": [
+        "the wall"
+      ]
+    },
+    {
+      "name": "paint",
+      "kind": "approval",
+      "shows": [
+        "the wall and its colour"
+      ]
+    }
+  ],
+  "children": [],
+  "effects": {
+    "writes": [],
+    "never": [
+      "write a file"
+    ]
+  },
+  "slots": []
 }

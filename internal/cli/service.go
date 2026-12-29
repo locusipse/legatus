@@ -42,6 +42,7 @@ func serviceSet(dir string) service.Set {
 		Centurion: filepath.Join(dir, "centurion"),
 		CLI:       filepath.Join(dir, "current", "centurion", "bin", "centurion"),
 		Viewers:   filepath.Join(dir, "run"),
+		Follow:    true,
 	}
 	if !service.SocketsFit(set.Viewers) {
 		set.Viewers = ""

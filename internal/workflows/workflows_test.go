@@ -26,18 +26,18 @@ var frozen = map[string]struct {
 	version int
 	digest  string
 }{
-	"assess-draft":    {2, "f02f12151db28f3ba76571d4e70265dcc89c9e0ac067e57323509f3dfce384c8"},
-	"assess":          {2, "04e293be16834db3ac026c582690fe71ba6edb4d4cd5e18673f6cd72db156e30"},
-	"build":           {8, "ebbad0e8b45f2032d076368e17a6e577e68f204bdd66b72f59fb5a1be9d3e674"},
-	"build-draft":     {1, "8ce240d19717a5f1f50a8a67f3e7f39d8276e3d875c4866961e6ee680aec8d34"},
-	"build-unit":      {5, "8b6644e5285a6dcfa7ed8b70dfa930cb2e856113c4b1ac6e529b8b8d8601d3a4"},
-	"catch-up":        {3, "c10244d0aec7cbdcfb3e8f4023a3cbd14adb01fbda37d0200a67ae738a3e773d"},
-	"catch-up-draft":  {1, "b399c63f7415af9688dd6497721f3dec2a15ac9265f6b2ef5fbce3b7ec463570"},
-	"onboard":         {3, "2c0ef3053118d3440f88d720cf4b88011bc3d41b3fcdbfdf9a6e289f00b39a09"},
-	"onboard-propose": {1, "551590acab430cb2e51d6b46985195ab042784d894b84a94b3d30d6b7431e0cc"},
-	"repair":          {3, "6a0a06781ba30d4613715ca8a703c0f5fc8ef76b4fbf58cc1de91e3720b545ac"},
-	"repair-propose":  {1, "d2bbbd011a2494dd6c5604495af2dd44bd3ac11745f9b848d689c6839d4b1c0e"},
-	"review":          {3, "2963a7fd79325211734458935d4e13b1de2bcc20154896da7bc65270e808ed5a"},
+	"assess-draft":    {3, "e924366be9904ef38ed20a82bf97f15efb9d87238620d5b999aef9bd18ec4cd9"},
+	"assess":          {3, "dd1daad0189a650db3b0ac79316bf6f2f0e8aed21ae1acb07672586d75d79bf0"},
+	"build":           {9, "1cfcc6f420445bc51ab115fb7e81890d5ae06143011812364e343bebcd21f079"},
+	"build-draft":     {2, "84461ab72139d043320c69959318264123ae28a79ca53f16dab6ed9c8c4a5643"},
+	"build-unit":      {6, "87afa658d4ba9d7e4a14648c748657c85d023ffa00834c7bf8705fb01b12cba8"},
+	"catch-up":        {4, "7f9101b84d098be83ba6a0c4c40462d5d5638c06f203f7358f274c706add2689"},
+	"catch-up-draft":  {2, "3374646600cc7aa1b69940c400bacbad82b928833cc5f16542a5f9cf16e3badb"},
+	"onboard":         {4, "b2ef79576dd9e13505870222fd2a672a7f429a3c8dbfea27a12776576203f3d1"},
+	"onboard-propose": {2, "9536aeeec923537bc25ad8b6fa08b96719aa8d98f9f28e58414f66589fd23501"},
+	"repair":          {4, "63a695368fb076a1a06c9dfe2c90c9b3fa61a5411ff2d4758d9b318185cb9809"},
+	"repair-propose":  {2, "8e068dd3a2893b0f6e897c979663b20e2fee9b2ab844d0c789d4cf799ae1f663"},
+	"review":          {4, "75d3c68c116c4ebdee8631707a61291a6254a6d8d99a8f8e41544ddbac54de34"},
 }
 
 func TestAChangedWorkflowHasAChangedVersion(t *testing.T) {
@@ -78,6 +78,7 @@ func TestAChangedWorkflowHasAChangedVersion(t *testing.T) {
 // the others is tested where their runs are started, in internal/cli.
 func TestAStepIsGivenPATH(t *testing.T) {
 	sent := map[string]bool{"catch-up": true, "onboard": true, "repair": true}
+	runs := 0
 	bundles, err := filepath.Glob(filepath.Join(root, "*", "bundle.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -88,7 +89,7 @@ func TestAStepIsGivenPATH(t *testing.T) {
 			t.Fatal(err)
 		}
 		var b struct {
-			Grants []struct {
+			Needs []struct {
 				Capability string
 				Limits     struct {
 					Env struct{ Pass, Allow []string }
@@ -99,12 +100,18 @@ func TestAStepIsGivenPATH(t *testing.T) {
 			t.Fatal(p, err)
 		}
 		name := filepath.Base(filepath.Dir(p))
-		for _, g := range b.Grants {
+		for _, g := range b.Needs {
 			env := g.Limits.Env
+			if g.Capability == "process.exec" {
+				runs++
+			}
 			if g.Capability == "process.exec" && !slices.Contains(env.Pass, "PATH") && !(sent[name] && slices.Contains(env.Allow, "PATH")) {
 				t.Errorf("%s: the steps get no PATH", name)
 			}
 		}
+	}
+	if runs == 0 {
+		t.Error("no workflow runs a step")
 	}
 }
 

@@ -337,7 +337,21 @@ func (a *app) install(ctx context.Context, args *installArgs) error {
 	for _, n := range settingNotices(in.Home) {
 		a.say("%s", n)
 	}
+	a.daemonHint(ctx)
 	return nil
+}
+
+// daemonHint says that a daemon of an earlier release is still running: an
+// install stops none.
+func (a *app) daemonHint(ctx context.Context) {
+	c, err := a.work()
+	if err != nil {
+		return
+	}
+	var stale *run.Error
+	if errors.As(c.Stale(ctx), &stale) {
+		a.say("%s", strings.TrimSuffix(stale.Message, ", then run this again"))
+	}
 }
 
 func (a *app) update(ctx context.Context, args *updateArgs) error {
@@ -361,6 +375,7 @@ func (a *app) update(ctx context.Context, args *updateArgs) error {
 	}
 	a.pathHint(in.Home, false)
 	a.pluginHint(in.Home, had)
+	a.daemonHint(ctx)
 	return nil
 }
 
