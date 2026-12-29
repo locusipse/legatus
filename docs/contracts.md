@@ -254,6 +254,9 @@ on the daemon's socket `<database>.sock`, with the scope `local`
 | `CENTURION_POOL_LEASE` and `CENTURION_POOL_DATABASE` in a step's environment, which the commands of its evals keep | a command that runs `centurion pool run` not waiting for its own step |
 | `workflow rehearse --help` prints `Usage: centurion workflow rehearse `: the first Centurion after 0.4.0, which reads a manifest's `needs`, `options`, `steps`, `gates` and `children`, fills the options' defaults and holds a result to `output_contract` | every workflow of `lgs`, and saying that an older Centurion is too old |
 | `centurion workflow rehearse <folder>` runs a bundle's `rehearsal.json` with no model, and names what a case took that the manifest does not list | the tests of the workflows |
+| `centurion version` prints `centurion <version>` first, which is what a daemon's `welcome` names in `server` | not starting a run on a daemon that an update left running |
+| The engine says `a daemon is serving <database>; ...` when it will not migrate under a running daemon | showing that refusal, and `lgs stop centurion` |
+| `forma workflows` writes `workflows/extract/bundle.json` into `FORMA_HOME`, with `schema_version` 2 | refusing an older Forma before `lgs .` proposes anything |
 | `centurion eval` replays `testdata/<entry>_eval/recordings.jsonl` beside a bundle; a function of an eval's `checks` returns true or false | the evals of the model steps |
 | An agent host is the program `CENTURION_CLAUDE` or `CENTURION_CODEX` names, else `claude` or `codex` on the daemon's `PATH` | checking before a start |
 

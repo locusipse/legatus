@@ -62,15 +62,16 @@ Register every new top-level document in this table.
 
 With `LGS_E2E_CENTURION` and `LGS_E2E_CENTURIOND` naming a built
 Centurion's programs, `go test` also installs, starts and follows runs against
-them, in temporary homes. With `LGS_E2E_FORMA` and `LGS_E2E_PLANAR` too,
+them, in temporary homes; `LGS_E2E_CENTURION` alone runs every workflow's
+rehearsal. With `LGS_E2E_FORMA` and `LGS_E2E_PLANAR` too,
 `lgs repair` and `lgs catch-up` run on two linked projects, `lgs .` on a
 folder of repositories, and `lgs build` through to a built branch, with a
 stand-in for the model. With the last two alone, `internal/onboard` runs its apply tests
 on them. With `LGS_E2E_PAGE` naming a checkout of Planar Explorer,
 `LGS_E2E_PLANAR` and a `LGS_E2E_FORMA` built with its viewer,
 `internal/releasescripts` builds the page's archive, installs it and runs it;
-that needs `node` and `npm`. With all four of the first, pass `-timeout 30m`: `internal/cli` takes longer
-than the default. Without them those tests are skipped.
+that needs `node` and `npm`. With all four of the first, pass `-timeout 60m`: `internal/cli` alone takes
+half an hour on a busy machine. Without them those tests are skipped.
 
 The evals beside the model steps replay their recordings in the same
 tests. After a change to a turn, record them again with

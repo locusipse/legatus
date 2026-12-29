@@ -212,6 +212,7 @@ func TestAFindingWithAQuoteThatIsNotInTheSpec(t *testing.T) {
 // The units that require a patched one have their evals run again only when the
 // patch changed what it gives, and one that then fails is patched itself.
 func TestWhatRequiresAPatchedUnit(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, gives string
 		breaks      bool
@@ -289,6 +290,7 @@ func TestWhatRequiresAPatchedUnit(t *testing.T) {
 // A builder that says the finding is wrong leaves the unit as it is, and a
 // patch that fails its evals does too.
 func TestAPatchThatIsNotMade(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		replies fakehost.Replies
 		why     string
@@ -440,6 +442,7 @@ func TestNoBranchWithoutAFix(t *testing.T) {
 // there, loses no commit, and lgs build goes on without paying again for the
 // review that was recorded.
 func TestAFixThatIsCutShort(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, at, how string
 	}{

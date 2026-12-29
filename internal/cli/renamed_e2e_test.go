@@ -16,6 +16,7 @@ import (
 // about the unit: what is not decided keeps the branch from being ready, and
 // what was decided is drafted.
 func TestWhatWasAskedSurvivesARename(t *testing.T) {
+	t.Parallel()
 	renames := map[string]struct {
 		now    string // the unit's name after it
 		rename func(w *world, folder string)
@@ -79,6 +80,7 @@ func TestWhatWasAskedSurvivesARename(t *testing.T) {
 // the person name another node in the question, and the branch is not ready until
 // the question is settled.
 func TestWhatWasAskedOfADeletedUnit(t *testing.T) {
+	t.Parallel()
 	remove := func(w *world, folder, id string) {
 		if err := os.RemoveAll(filepath.Join(folder, "graph", partID(0))); err != nil {
 			w.t.Fatal(err)
