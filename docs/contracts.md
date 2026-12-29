@@ -218,7 +218,10 @@ already set wins.
 | `centurion workflow install <prefix/name>` installs that workflow under its prefixed name; the socket starts installed ones only | starting work |
 
 `serve stop` stops a busy daemon too, so `lgs stop` asks first and stops only
-one that is `on_demand`, idle, unheld and has no unfinished run. A daemon
+one that is `on_demand`, idle, unheld and has no unfinished run. A daemon says
+`active_work` for about a second after its last work has ended (a `centurion
+pool run`, for one), so `lgs stop` asks again for a few seconds before it gives
+up. A daemon
 started by hand does not say whether it is working and is left running.
 
 ### Starting and following work

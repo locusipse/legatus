@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `lgs stop` waits a few seconds for a daemon that has just ended its work,
+  instead of refusing at once: right after `centurion pool run`, Centurion's
+  daemon says `active_work` for about a second.
+
 ## v2027.1.0 (2026-12-28)
 
 - The commands a profile marks heavy wait for a slot of Centurion's pool
