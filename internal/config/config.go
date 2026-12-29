@@ -226,7 +226,7 @@ func Unset(home, name string) (change Change, set bool, err error) {
 // next is the file the change writes, which for a link is where it leads, and
 // what it then holds.
 func (c Change) next() (string, []byte, error) {
-	file, err := target(c.path)
+	file, err := atomicfile.Target(c.path)
 	if err != nil {
 		return "", nil, err
 	}
@@ -247,11 +247,11 @@ func (c Change) Write() (string, error) {
 	if err := os.MkdirAll(filepath.Dir(c.path), 0o700); err != nil {
 		return "", err
 	}
-	file, err := target(c.path)
+	file, err := atomicfile.Target(c.path)
 	if err != nil {
 		return "", err
 	}
-	unlock, err := lock(file)
+	unlock, err := atomicfile.Lock(file)
 	if err != nil {
 		return "", err
 	}

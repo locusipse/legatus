@@ -212,6 +212,7 @@ already set wins.
 | `... run list` prints an array of the unfinished runs, each with `id` and `status` | stop, migration |
 | `... serve stop` returns once the lock is free | stop, migration, uninstall |
 | `centurion version` | check |
+| A program that writes `config.toml` takes an exclusive `flock` on the folder that holds it, the folder of the file a link leads to, then reads, writes beside and renames; a link that leads nowhere is not written. `lgs` does so when it makes the file and when it lists or removes its tables, and Forma, Planar and `lgs` do so for their own settings files. A program or an editor that takes no lock can still overwrite a change | install, uninstall |
 | `config.toml` lists folders as `[workflow_folder."<label>"]` tables with an absolute `path`; a folder declares its prefix in `workflows.json` ([workflow folders](https://github.com/locusipse/centurion/blob/main/docs/guides/workflow-folders.md)) | install, uninstall, check |
 | `centurion workflow list --json` prints `centurion.workflows.v1`: `folders` with `entry` and `problems`, `workflows` with `name`, `path`, `entry` and `problems` | check, starting work |
 | A command `centurion` does not know exits 2; another failure does not | telling an old Centurion from a `config.toml` it refuses |
