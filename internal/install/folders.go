@@ -47,9 +47,42 @@ func (in *Installer) holdConfig(p string) (file string, release func(), err erro
 	return file, release, err
 }
 
-// A change is what listFolders did to the table of one label.
+// An entry is one of lgs's tables in Centurion's config.toml, and whether an
+// install is to have it.
+type entry struct {
+	kind, label, path string
+	wanted            bool
+	what              string // what it is for, in a message
+}
+
+func (e entry) name() string { return fmt.Sprintf("[%s.%q]", e.kind, e.label) }
+
+// entries are the tables of an install that ships the workflows of ships: one
+// that lists each folder of workflows, and, for Legatus's own, the folder they
+// run in and the program they run, so that no start of theirs asks for them.
+// Those two are written as they resolve, which is what Centurion compares.
+func (in *Installer) entries(ships map[string]bool) []entry {
+	var out []entry
+	for _, tool := range folders.Tools {
+		out = append(out, entry{folders.WorkflowFolder, folders.Label(tool), folders.Path(in.Home, tool), ships[tool], "the workflows of " + tool})
+	}
+	home := resolved(in.Home)
+	return append(out,
+		entry{folders.GrantFolder, folders.WorkLabel, resolved(filepath.Join(home, "work")), ships["legatus"], "the folder the workflows of legatus run in"},
+		entry{folders.GrantProgram, folders.ProgramLabel, resolved(filepath.Join(home, "bin", Program)), ships["legatus"], "the program the workflows of legatus run"})
+}
+
+// resolved is where p leads, or p itself while it is not there.
+func resolved(p string) string {
+	if to, err := filepath.EvalSymlinks(p); err == nil {
+		return to
+	}
+	return p
+}
+
+// A change is what listFolders did to one table.
 type change struct {
-	label    string
+	entry
 	was, now table
 }
 
@@ -59,14 +92,15 @@ type table struct {
 	listed bool
 }
 
-func tableOf(text, label string) table {
-	path, listed := folders.Get(text, label)
+func tableOf(text string, e entry) table {
+	path, listed := folders.Get(text, e.kind, e.label)
 	return table{path, listed}
 }
 
-// listFolders writes into Centurion's config.toml a table for each tool in
-// ships, and removes the tables of the others. It returns how to undo that. A
-// table it cannot write is reported by Check; it does not fail the run.
+// listFolders writes into Centurion's config.toml the tables of an install that
+// ships the workflows of ships, and removes the others of lgs. It returns how
+// to undo that. A table it cannot write is reported by Check; it does not fail
+// the run.
 func (in *Installer) listFolders(ships map[string]bool) (undo func() error, err error) {
 	undo = func() error { return nil }
 	p := in.path("centurion", "config.toml")
@@ -90,20 +124,19 @@ func (in *Installer) listFolders(ships map[string]bool) (undo func() error, err 
 	}
 	text := string(old)
 	var changes []change
-	for _, tool := range folders.Tools {
-		label := folders.Label(tool)
+	for _, e := range in.entries(ships) {
 		var next string
-		if ships[tool] {
-			next, err = folders.Set(text, label, folders.Path(in.Home, tool))
+		if e.wanted {
+			next, err = folders.Set(text, e.kind, e.label, e.path)
 		} else {
-			next, err = folders.Remove(text, label)
+			next, err = folders.Remove(text, e.kind, e.label)
 		}
 		if err != nil {
-			in.say("left %s as it is for the workflows of %s: %v", p, tool, err)
+			in.say("left %s as it is for %s: %v", p, e.what, err)
 			continue
 		}
 		if next != text {
-			changes = append(changes, change{label, tableOf(text, label), tableOf(next, label)})
+			changes = append(changes, change{e, tableOf(text, e), tableOf(next, e)})
 		}
 		text = next
 	}
@@ -143,16 +176,16 @@ func (in *Installer) putBack(p, old, written string, changes []change) error {
 	}
 	var errs []error
 	for _, c := range changes {
-		if tableOf(text, c.label) != c.now {
-			in.say("left [workflow_folder.%q] in %s as it is: it was changed meanwhile", c.label, p)
+		if tableOf(text, c.entry) != c.now {
+			in.say("left %s in %s as it is: it was changed meanwhile", c.name(), p)
 			continue
 		}
 		var next string
 		switch {
 		case !c.was.listed:
-			next, err = folders.Remove(text, c.label)
+			next, err = folders.Remove(text, c.kind, c.label)
 		case c.was.path != "":
-			next, err = folders.Set(text, c.label, c.was.path)
+			next, err = folders.Set(text, c.kind, c.label, c.was.path)
 		default:
 			errs = append(errs, fmt.Errorf("put %s back in %s: it named no path before; remove the path line by hand", c.label, p))
 			continue
@@ -185,8 +218,9 @@ type listing struct {
 	}
 }
 
-// verifyFolders returns what is wrong with the folders of workflows: a table
-// that is missing or points elsewhere, and a workflow with a problem.
+// verifyFolders returns what is wrong with the tables of lgs and the folders of
+// workflows: a table that is missing or points elsewhere, and a workflow with a
+// problem.
 func (in *Installer) verifyFolders(ctx context.Context, m manifest.Manifest, centurion bool) []string {
 	var problems []string
 	add := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
@@ -205,16 +239,19 @@ func (in *Installer) verifyFolders(ctx context.Context, m manifest.Manifest, cen
 		add("cannot read %s: %v", p, err)
 		return problems
 	}
-	for _, tool := range folders.Tools {
-		label := folders.Label(tool)
-		got, ok := folders.Get(string(data), label)
+	shipped := map[string]bool{}
+	for _, tool := range ships {
+		shipped[tool] = true
+	}
+	for _, e := range in.entries(shipped) {
+		got, ok := folders.Get(string(data), e.kind, e.label)
 		switch {
-		case slices.Contains(ships, tool) && !ok:
-			add(`%s has no table [workflow_folder."%s"] for the workflows of %s`, p, label, tool)
-		case slices.Contains(ships, tool) && got != folders.Path(in.Home, tool):
-			add(`[workflow_folder."%s"] in %s points at %q, not %s`, label, p, got, folders.Path(in.Home, tool))
-		case !slices.Contains(ships, tool) && ok:
-			add(`[workflow_folder."%s"] in %s lists workflows this release does not have`, label, p)
+		case e.wanted && !ok:
+			add(`%s has no table %s for %s`, p, e.name(), e.what)
+		case e.wanted && got != e.path:
+			add(`%s in %s points at %q, not %s`, e.name(), p, got, e.path)
+		case !e.wanted && ok:
+			add(`%s in %s is for %s, which this release does not have`, e.name(), p, e.what)
 		}
 	}
 	if len(ships) == 0 || !centurion {

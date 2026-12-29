@@ -2,6 +2,7 @@ package install
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -19,7 +20,7 @@ func (f fixture) lists(t *testing.T, tools ...string) {
 	t.Helper()
 	text := f.config(t)
 	for _, tool := range folders.Tools {
-		path, ok := folders.Get(text, folders.Label(tool))
+		path, ok := folders.Get(text, folders.WorkflowFolder, folders.Label(tool))
 		want := false
 		for _, w := range tools {
 			want = want || w == tool
@@ -134,5 +135,77 @@ func TestCheckReportsTheFolders(t *testing.T) {
 	}
 	if got := f.problems(t, dir); got != "" {
 		t.Error(got)
+	}
+}
+
+// An install lists what Legatus's own workflows name of this machine, its
+// program and the folder it runs in, and nothing else. A home reached by a link
+// is listed by where it leads, which is what Centurion compares.
+func TestInstallListsItsProgramAndWorkFolder(t *testing.T) {
+	f := newFixture(t)
+	link := filepath.Join(t.TempDir(), "home")
+	if err := os.MkdirAll(f.home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(f.home, link); err != nil {
+		t.Fatal(err)
+	}
+	home, err := filepath.EvalSymlinks(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.home = link
+	write(t, f.path("centurion/config.toml"), theirs)
+	want := map[string][2]string{
+		"grant_folder":  {"lgs-work", filepath.Join(home, "work")},
+		"grant_program": {"lgs-program", filepath.Join(home, "bin", Program)},
+	}
+	check := func() {
+		t.Helper()
+		text := f.config(t)
+		for kind, w := range want {
+			if got, ok := folders.Get(text, kind, w[0]); !ok || got != w[1] {
+				t.Errorf("%s: %q %v, not %q:\n%s", kind, got, ok, w[1], text)
+			}
+			if n := strings.Count(text, "["+kind); n != 1 {
+				t.Errorf("%d tables of %s:\n%s", n, kind, text)
+			}
+		}
+	}
+	with := releaseDir(t, "1", fake.WithWorkflows(fake.Standard("1"), "forma", "legatus"))
+	install := func(dir string) {
+		t.Helper()
+		if _, err := f.installer(dir).Install(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	install(with)
+	check()
+	if got := f.problems(t, with); got != "" {
+		t.Error(got)
+	}
+	once := f.config(t)
+	install(with)
+	if got := f.config(t); got != once {
+		t.Errorf("not idempotent:\n%q\n%q", once, got)
+	}
+	good := once
+	write(t, f.path("centurion/config.toml"), strings.Replace(good, "[grant_program.", "[was_program.", 1))
+	if got := f.problems(t, with); !strings.Contains(got, `no table [grant_program."lgs-program"]`) {
+		t.Error(got)
+	}
+	write(t, f.path("centurion/config.toml"), good)
+
+	// A release without Legatus's workflows needs neither.
+	install(releaseDir(t, "2", fake.Standard("2")))
+	if got := f.config(t); got != theirs {
+		t.Errorf("a release without them left:\n%q", got)
+	}
+	install(with)
+	if err := f.installer(with).Uninstall(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.config(t); got != theirs {
+		t.Errorf("uninstall left:\n%q", got)
 	}
 }

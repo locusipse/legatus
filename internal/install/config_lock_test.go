@@ -141,7 +141,7 @@ func TestUndoingAnInstallLeavesATableChangedMeanwhile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed, err := folders.Set(f.config(t), folders.Label("forma"), "/opt/mine")
+	changed, err := folders.Set(f.config(t), folders.WorkflowFolder, folders.Label("forma"), "/opt/mine")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +249,7 @@ func TestUndoingAnInstallSaysWhichTableItLeaves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed, err := folders.Set(f.config(t), folders.Label("forma"), "/opt/mine")
+	changed, err := folders.Set(f.config(t), folders.WorkflowFolder, folders.Label("forma"), "/opt/mine")
 	if err != nil {
 		t.Fatal(err)
 	}

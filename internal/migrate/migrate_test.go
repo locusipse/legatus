@@ -735,8 +735,19 @@ func TestCopyKeepsThePersonsWorkflowFolders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := folders.Set(theirs, folders.Label("legatus"), folders.Path(f.home, "legatus"))
-	if err != nil || string(config) != want {
-		t.Fatalf("config.toml:\n%s\nwant:\n%s\n%v", config, want, err)
+	// The release's tables: its workflows, and what they may be granted.
+	home, err := filepath.EvalSymlinks(f.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := theirs
+	for _, table := range [][3]string{{folders.WorkflowFolder, folders.Label("legatus"), folders.Path(f.home, "legatus")},
+		{folders.GrantFolder, folders.WorkLabel, filepath.Join(home, "work")}, {folders.GrantProgram, folders.ProgramLabel, filepath.Join(home, "bin", "lgs")}} {
+		if want, err = folders.Set(want, table[0], table[1], table[2]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if string(config) != want {
+		t.Fatalf("config.toml:\n%s\nwant:\n%s", config, want)
 	}
 }
