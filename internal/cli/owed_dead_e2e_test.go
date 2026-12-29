@@ -64,6 +64,7 @@ func TestAFindingIsPatchedBesideADroppedRepository(t *testing.T) {
 	w.run(two, "git", "init", "-q")
 	w.run(two, "git", "commit", "-q", "--allow-empty", "-m", "start")
 	w.forma(two, "project", "add", "--as", "two", "desk")
+	w.profiled(folder, "two")
 	place := func(places string) {
 		w.write(strings.TrimPrefix(folder, w.root)+"/graph/placement.json", `{"forma":"placement","version":1,"places":[`+places+`]}`)
 	}

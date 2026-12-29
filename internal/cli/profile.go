@@ -130,12 +130,16 @@ func onBranch(name string) string {
 // whether the build may start. reread reads the design and the repositories
 // again.
 //
+// settle keeps that a draft an earlier command left has been paid: it is called
+// when the build that pays it starts.
+//
 // What the drafts cost is taken from maxUSD, which is the whole of what the
 // command may spend: spent says how much of it is gone. They never get so much
 // of it that no build could follow. A run says what it cost when it has ended:
 // no build starts before, and one that was left is paid by the command that
 // starts the build after it.
-func (a *app) profiled(ctx context.Context, c *run.Client, project string, answer build.Answer, reread func() (build.Answer, error), env map[string]string, maxUSD float64) (_ map[string]profile.Entry, ready bool, spent float64, _ error) {
+func (a *app) profiled(ctx context.Context, c *run.Client, project string, answer build.Answer, reread func() (build.Answer, error), env map[string]string, maxUSD float64) (_ map[string]profile.Entry, ready bool, spent float64, settle func() error, _ error) {
+	settle = func() error { return nil }
 	req := run.Request{Workflow: assessWork, Work: "assess:" + project, Needs: needBuild, Hosts: []string{"claude"}}
 	// drafted adds what the run id cost, also when it ended badly, and reports
 	// whether it has ended. One that has not is left for a later command, with
@@ -153,37 +157,37 @@ func (a *app) profiled(ctx context.Context, c *run.Client, project string, answe
 		}
 		return true, nil
 	}
-	left := func() {
-		a.say("no build was started: what drafting costs is known when its run has ended. Answer what it asks, " +
-			"then run lgs build again, which takes the cost off its limit")
+	left := func(id string) {
+		a.say("no build was started: what drafting costs is known when its run has ended. Answer what it asks, "+
+			"then run lgs build again, which takes the cost off its limit; '%s --stop' stops the draft", run.ComeBack(id))
 	}
 	// What an earlier command drafted and left comes first.
 	earlier, spent, err := c.Unpaid(req)
 	if err != nil {
-		return nil, false, 0, err
+		return nil, false, 0, settle, err
 	}
 	if earlier != "" {
 		joined, followed := c.Join(ctx, req)
 		done, err := drafted(earlier)
 		if err := errors.Join(followed, err); err != nil {
-			return nil, false, spent, err
+			return nil, false, spent, settle, err
 		}
 		if !done {
-			left()
-			return nil, false, spent, nil
+			left(earlier)
+			return nil, false, spent, settle, nil
 		}
 		if joined {
 			if answer, err = reread(); err != nil {
-				return nil, false, spent, err
+				return nil, false, spent, settle, err
 			}
 			if answer.Refused != "" {
-				return nil, false, spent, fmt.Errorf("%s; no build was started", answer.Why)
+				return nil, false, spent, settle, fmt.Errorf("%s; no build was started", answer.Why)
 			}
 		}
 	}
 	found, need, why, notes, err := profiles(ctx, answer)
 	if err != nil {
-		return nil, false, spent, err
+		return nil, false, spent, settle, err
 	}
 	if len(need) > 0 {
 		for _, line := range why {
@@ -191,7 +195,7 @@ func (a *app) profiled(ctx context.Context, c *run.Client, project string, answe
 		}
 		limit := cents(math.Min(maxUSD-spent-build.LeastBuildUSD, turnUSD*assessTurns*float64(len(need))))
 		if least := build.LeastUSD * float64(len(need)); limit < least {
-			return nil, false, spent, fmt.Errorf("no build was started and no model was called: --max-cost %.2f USD is too small. "+
+			return nil, false, spent, settle, fmt.Errorf("no build was started and no model was called: --max-cost %.2f USD is too small. "+
 				"Drafting %s takes at least %.2f USD of it and the build then needs at least %.2f: the least that works is %.2f",
 				maxUSD, profilesOf(len(need)), least, build.LeastBuildUSD, spent+least+build.LeastBuildUSD)
 		}
@@ -206,26 +210,26 @@ func (a *app) profiled(ctx context.Context, c *run.Client, project string, answe
 				err = c.Paid(req, id)
 			}
 			if err := errors.Join(started, err); err != nil {
-				return nil, false, spent, err
+				return nil, false, spent, settle, err
 			}
 			if !done {
-				left()
-				return nil, false, spent, nil
+				left(id)
+				return nil, false, spent, settle, nil
 			}
 		}
 		if started != nil {
-			return nil, false, spent, started
+			return nil, false, spent, settle, started
 		}
 		// The approval can wait a day: a profile has to be current for what is
 		// there to build now. It is not drafted again here, so nothing loops.
 		if answer, err = reread(); err != nil {
-			return nil, false, spent, err
+			return nil, false, spent, settle, err
 		}
 		if answer.Refused != "" {
-			return nil, false, spent, fmt.Errorf("%s; no build was started", answer.Why)
+			return nil, false, spent, settle, fmt.Errorf("%s; no build was started", answer.Why)
 		}
 		if found, need, why, notes, err = profiles(ctx, answer); err != nil {
-			return nil, false, spent, err
+			return nil, false, spent, settle, err
 		}
 		if len(need) > 0 {
 			var names []string
@@ -235,20 +239,17 @@ func (a *app) profiled(ctx context.Context, c *run.Client, project string, answe
 			for _, line := range why {
 				a.say("%s", line)
 			}
-			return nil, false, spent, fmt.Errorf("no build was started: there is no approved profile of %s yet: run lgs build again to have it drafted, or write it in %s",
+			return nil, false, spent, settle, fmt.Errorf("no build was started: there is no approved profile of %s yet: run lgs build again to have it drafted, or write it in %s",
 				strings.Join(names, ", "), profile.Path(answer.Project.Folder))
 		}
 	}
-	// The build starts now, so what was left to pay is counted in its limit.
 	if earlier != "" {
-		if err := c.Paid(req, earlier); err != nil {
-			return nil, false, spent, err
-		}
+		settle = func() error { return c.Paid(req, earlier) }
 	}
 	for _, line := range notes {
 		a.say("%s", line)
 	}
-	return found, true, spent, nil
+	return found, true, spent, settle, nil
 }
 
 func (a *app) assessStep(ctx context.Context, name string) error {

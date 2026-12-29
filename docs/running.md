@@ -403,10 +403,10 @@ and a light one is not held up.
   you approve a new one.
 - It is kept for a repository and the branch you have checked out there, or the
   earlier build branch that a build goes on from. A branch with none uses that
-  of another branch whose files still match, and `lgs build` names it: the one
-  whose tip lacks the fewest of this branch's commits, and of those alike, the
-  one with the fewest of its own. Git does not record which branch one left, so
-  a branch made from this one can be taken for it.
+  of another branch that was made at a commit of its history and whose files
+  still match, the one made nearest, and `lgs build` names it. So a profile made
+  on a sibling, or at a commit that was since amended, rebased or squashed away,
+  does not count for a new branch: it has its own drafted.
 - A branch's entry is the one of its name, also after an amend or a rebase:
   the files' hashes alone say whether it is out of date. So a name you use again
   takes the earlier branch's entry.
@@ -430,9 +430,9 @@ and a light one is not held up.
   the profile was drawn from, the result says so, and a later build that starts
   from that code has it drafted again.
 - A build that first drafts a change of the design takes the profiles before it
-  drafts. When the change gives a repository its first command, its question
-  says that those commands run with no profile, as light and with five minutes
-  each.
+  drafts. When the change gives a repository that has none its first command,
+  the change is made and committed and the run ends before the build's question:
+  the next `lgs build` has the profile drafted, and asks for no change again.
 
 ### What happens
 

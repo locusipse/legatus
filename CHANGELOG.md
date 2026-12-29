@@ -15,6 +15,9 @@
   was drawn from changed, is drafted by a model before the build, and you
   approve it. A build says when a build file is there that the profile was not
   drawn from, and when it uses the profile of another branch.
+  No command runs without an approved profile: a change of the design that gives
+  a repository its first command is committed, and the next build drafts the
+  profile first.
 - An install holds the licences of the third-party code in `lgs`, in
   `share/legatus/THIRD-PARTY-NOTICES.txt`, and a release has the file beside
   `lgs-<platform>`. A component's archive holds its licence notices when the

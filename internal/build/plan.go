@@ -305,11 +305,13 @@ func (x *step) plan() (any, error) {
 		return nil, err
 	}
 	pending := x.pending(owed)
-	none, err := x.unprofiled()
-	if err != nil {
+	switch why, err := x.unprofiled(); {
+	case err != nil:
 		return nil, err
+	case why != "":
+		return refusal("unprofiled", why)
 	}
-	cost += followUp(pending) + triedBefore(owed.patchable()) + none
+	cost += followUp(pending) + triedBefore(owed.patchable())
 	return Planned{
 		Summary: summary, Cost: cost + "\n\nApprove to start.", Graph: x.u.Graph, Branch: branch,
 		Repositories: repositories, Stages: x.stages(waves), Only: only,
@@ -455,14 +457,16 @@ func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, bran
 	if !fix {
 		tried = triedBefore(owed.patchable())
 	}
-	none, err := x.unprofiled()
-	if err != nil {
+	switch why, err := x.unprofiled(); {
+	case err != nil:
 		return nil, err
+	case why != "":
+		return refusal("unprofiled", why)
 	}
 	planned := reviewPlan(most, typical)
 	planned.Again, planned.Fix = recorded != nil, fix
 	return Planned{
-		Summary: summary, Cost: cost + never + followUp(pending) + tried + none + "\n\nApprove to start.", Graph: x.u.Graph, Branch: branch,
+		Summary: summary, Cost: cost + never + followUp(pending) + tried + "\n\nApprove to start.", Graph: x.u.Graph, Branch: branch,
 		Repositories: repositories, Only: only, Review: planned, ReviewOnly: true, Bases: x.bases(), Pending: pending, Tips: Tips(unmerged),
 	}, nil
 }

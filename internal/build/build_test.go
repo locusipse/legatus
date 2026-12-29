@@ -162,9 +162,23 @@ func (b *bench) add(name string, evals ...fakeforma.Eval) {
 	b.save()
 }
 
-// call runs a step as a workflow does.
+// call runs a step as a workflow does. A plan that names no profiles is given
+// an approved one of each repository, with no command: lgs build starts no run
+// without.
 func (b *bench) call(name string, input map[string]any) (map[string]any, error) {
 	b.t.Helper()
+	if _, said := input["profiles"]; name == "plan" && !said {
+		all := map[string]profile.Entry{}
+		for _, r := range b.d.Repositories {
+			all[r.Name] = profile.Entry{Repository: r.Name}
+		}
+		data, err := json.Marshal(all)
+		if err != nil {
+			b.t.Fatal(err)
+		}
+		input = maps.Clone(input)
+		input["profiles"] = string(data)
+	}
 	data, err := json.Marshal(input)
 	if err != nil {
 		b.t.Fatal(err)
@@ -1156,15 +1170,16 @@ func TestABuildRunsItsCommandsByItsProfile(t *testing.T) {
 		}
 		return map[string]any{"profiles": string(data)}
 	}
-	plan := b.plan("model")
-	if said := plan["cost"].(string); !strings.Contains(said, "No profile of desk was taken for this run") {
-		t.Error("the question does not say that there is no profile:", said)
+	// With commands and no profile nothing is planned: as after a change of the
+	// design that gave a repository its first command.
+	none := map[string]any{"project": "PRJ-app", "node": "model", "max_cost_usd": 10, "profiles": ""}
+	if refused, err := b.call("plan", none); err != nil || refused["refused"] != "unprofiled" || refused["cost"] != nil ||
+		!strings.Contains(fmt.Sprint(refused["why"]), "there is no profile of desk yet") || !strings.Contains(fmt.Sprint(refused["why"]), "next lgs build drafts it") {
+		t.Error("a plan with no profile:", refused, err)
 	}
+	b.plan("model")
 	with := profiles(1)
 	with["project"], with["node"], with["max_cost_usd"] = "PRJ-app", "model", 10
-	if planned, err := b.call("plan", with); err != nil || strings.Contains(planned["cost"].(string), "No profile") {
-		t.Error(planned["cost"], err)
-	}
 
 	// A commit made while a question waited: the plan does not take the profile.
 	stale := profiles(1)

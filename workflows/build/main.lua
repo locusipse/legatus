@@ -111,6 +111,9 @@ local function called(before)
   return before > 0 and string.format(" %.2f USD spent.", before) or " No model was called."
 end
 
+-- Whether a drafted change of the design was made and committed.
+local changed = false
+
 -- The changes of the design that follow from answered questions. Answers why
 -- there is nothing to plan, or nil when every answer is followed. by_hand says
 -- how a person settles the answers of the last draft without one.
@@ -171,7 +174,7 @@ local function follow_answers()
         elseif not applied.applied then
           return applied.why
         end
-        outcome = nil
+        outcome, changed = nil, true
       else
         outcome = "you did not accept the change"
         if answer.reason == nil or answer.reason == "" then
@@ -206,6 +209,15 @@ end
 local prior = kept_of(input.prior)
 local plan, planned = step("plan", { node = input.node, max_cost_usd = math.floor((max_cost - cost) * 100 + 1e-6) / 100,
   recorded = kept_of(input.recorded), did = json.array(input.did or {}), prior = prior }, 900000)
+-- A change of the design gave a repository its first command: the change
+-- stands, and the profile is drafted before the next build, by lgs.
+if plan.refused == "unprofiled" then
+  return wf.finish({
+    project = input.project, state = "not_started", cost_usd = cost,
+    summary = "Nothing was built: " .. plan.why .. "." .. (changed and
+      " The change of the design that follows from what you decided is made and committed." or "") .. called(cost),
+  })
+end
 if plan.refused then
   -- The limit is then what the drafts left of the person's.
   return wf.fail(plan.refused, plan.why .. (cost > 0 and string.format(
