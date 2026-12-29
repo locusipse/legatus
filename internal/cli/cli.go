@@ -324,11 +324,13 @@ func (a *app) install(ctx context.Context, args *installArgs) error {
 	if err := a.oldInstall(in, args.CopyFromCenturion, args.Fresh); err != nil {
 		return err
 	}
+	had := pluginVersion(in.Home)
 	res, err := a.apply(ctx, in, args.Release)
 	if err != nil {
 		return err
 	}
 	a.pathHint(in.Home, args.ModifyPath)
+	a.pluginHint(in.Home, had)
 	if res.Before == "" {
 		a.linkHint(in.Home)
 	}
@@ -353,10 +355,12 @@ func (a *app) update(ctx context.Context, args *updateArgs) error {
 	if in.Source, in.Repo, err = source(ctx, "", m.Source); err != nil {
 		return err
 	}
+	had := pluginVersion(in.Home)
 	if _, err := a.apply(ctx, in, args.Release); err != nil {
 		return err
 	}
 	a.pathHint(in.Home, false)
+	a.pluginHint(in.Home, had)
 	return nil
 }
 

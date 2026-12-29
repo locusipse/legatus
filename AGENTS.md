@@ -18,6 +18,7 @@ It depends on the tools; none of them depends on it or names it. It holds work t
 | The screen `lgs` opens alone | [docs/running.md](docs/running.md#the-screen), [docs/contracts.md](docs/contracts.md#the-screen), [internal/screen](internal/screen), [internal/cli/front.go](internal/cli/front.go) |
 | What a run's step is given of the person's: homes, git identity | [docs/running.md](docs/running.md#what-a-step-is-given), [internal/cli/environment.go](internal/cli/environment.go), [internal/tool/gituser.go](internal/tool/gituser.go) |
 | `lgs config`: lgs's own settings, the tools' listings and what only a person sets | [docs/settings.md](docs/settings.md), [docs/contracts.md](docs/contracts.md#settings), [internal/config](internal/config), [internal/cli/config.go](internal/cli/config.go) |
+| The plugin for Claude Code and Codex: the skill that proposes settings, its evals | [plugins/legatus](plugins/legatus/README.md), [evals/settings](evals/settings), [docs/contracts.md](docs/contracts.md#legatuss-plugin) |
 | Passing commands to a tool | [internal/route](internal/route) |
 | Starting, following and answering work on Centurion | [docs/running.md](docs/running.md), [internal/run](internal/run) |
 | Link repair and catching up | [docs/running.md](docs/running.md#repairing-a-link), [internal/links](internal/links), [workflows/](workflows) |
@@ -55,8 +56,9 @@ Register every new top-level document in this table.
 
 ## Verify before reporting done
 
-`make check` (Go and ShellCheck). The release script tests run `sh`, `git`,
-`make`, `tar` and `shasum`.
+`make check` (Go, ShellCheck and the plugin's model-free tests, which need
+`python3`; `make plugin-test` runs those alone). The release script tests run
+`sh`, `git`, `make`, `tar` and `shasum`.
 
 With `LGS_E2E_CENTURION` and `LGS_E2E_CENTURIOND` naming a built
 Centurion's programs, `go test` also installs, starts and follows runs against
@@ -74,6 +76,10 @@ The evals beside the model steps replay their recordings in the same
 tests. After a change to a turn, record them again with
 `LGS_RECORD=1 go test -run TestEvals ./internal/workflows`; the recordings are
 the stand-in's, not a model's: `internal/fakehost` answers the turns.
+
+The live evals of the plugin's skill call models and cost money: run them only
+on the owner's go-ahead, with the telemetry endpoint set
+([evals/settings/live.py](evals/settings/live.py)).
 
 ## Git
 

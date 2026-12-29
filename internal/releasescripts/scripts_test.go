@@ -168,6 +168,7 @@ func newRepo(t *testing.T) *repo {
 		}
 	}
 	copyLicences(t, filepath.Join(r.dir, "vendor"))
+	copyPlugin(t, r)
 	write(t, filepath.Join(r.bin, "gh"), gh)
 	origin := filepath.Join(root, "origin.git")
 	r.git(root, "init", "-q", "--bare", origin)
@@ -483,8 +484,16 @@ echo "$GOOS-$GOARCH" > "$2"
 
 func TestBuildWorkflows(t *testing.T) {
 	r := newRepo(t)
+	// What a checkout gathers and an install must not get.
+	write(t, filepath.Join(r.dir, "plugins", "legatus", ".DS_Store"), "x")
+	write(t, filepath.Join(r.dir, "plugins", "legatus", "skills", "__pycache__", "x.pyc"), "x")
 	r.script("build-workflows.sh", "2027.1.0", r.dist, "linux-arm64")
-	want := []string{"share", "share/legatus", "share/legatus/THIRD-PARTY-NOTICES.txt", "share/legatus/workflows", "share/legatus/workflows/workflows.json"}
+	want := []string{"share", "share/legatus", "share/legatus/THIRD-PARTY-NOTICES.txt", "share/legatus/workflows", "share/legatus/workflows/workflows.json",
+		"share/legatus/.claude-plugin/marketplace.json", "share/legatus/plugins/legatus/LICENSE",
+		"share/legatus/plugins/legatus/plugin.json", "share/legatus/plugins/legatus/.claude-plugin/plugin.json",
+		"share/legatus/plugins/legatus/.codex-plugin/plugin.json", "share/legatus/plugins/legatus/skills/settings/SKILL.md",
+		"share/legatus/plugins/legatus/agents/settings-advisor.md", "share/legatus/plugins/legatus/references/cli.md",
+		"share/legatus/plugins/legatus/references/hosts.md"}
 	got := entries(t, filepath.Join(r.dist, "legatus-2027.1.0-linux-arm64.tar.gz"))
 	for _, name := range want {
 		if !slices.Contains(got, name) {
@@ -495,8 +504,26 @@ func TestBuildWorkflows(t *testing.T) {
 		t.Errorf("no workflow in %v", got)
 	}
 	for _, name := range got {
-		if strings.Contains(name, "/._") || strings.HasPrefix(name, "bin") || strings.Contains(name, "_eval.lua") || strings.Contains(name, "testdata") {
+		if strings.Contains(name, "/._") || strings.HasPrefix(name, "bin") || strings.Contains(name, "_eval.lua") || strings.Contains(name, "testdata") ||
+			strings.Contains(name, "evals") || strings.Contains(name, "__pycache__") || strings.Contains(name, ".DS_Store") {
 			t.Errorf("%s is in the archive", name)
+		}
+	}
+}
+
+// copyPlugin gives r the plugin and the marketplace file that lists it.
+func copyPlugin(t *testing.T, r *repo) {
+	t.Helper()
+	for _, dir := range []string{"plugins", ".claude-plugin"} {
+		err := filepath.WalkDir(filepath.Join("../..", dir), func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			write(t, filepath.Join(r.dir, strings.TrimPrefix(filepath.ToSlash(p), "../../")), read(t, p))
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 }
