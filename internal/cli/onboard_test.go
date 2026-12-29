@@ -311,3 +311,24 @@ func TestAFormaWithTheEarlierWorkflowsIsRefused(t *testing.T) {
 		t.Fatal(exit(err), string(out), l.d.Runs())
 	}
 }
+
+// A run that is open is joined whatever Forma writes: nothing new is paid.
+func TestAnOpenOnboardingIsJoinedWithAnEarlierForma(t *testing.T) {
+	l := newFolder(t)
+	term := faketerm.Start(t, l.in("w", "."))
+	term.Wait("q leave")
+	term.Send("q")
+	term.Exit()
+	data, err := os.ReadFile(l.root + "/bin/forma")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.write("bin/forma", strings.Replace(string(data), `"schema_version":2`, `"schema_version":1`, 1), 0o755)
+	term = faketerm.Start(t, l.in("w", "."))
+	term.Wait("q leave")
+	term.Send("q")
+	term.Exit()
+	if strings.Contains(term.Text(), "forma is too old") || len(l.d.Runs()) != 1 {
+		t.Fatal(term.Text(), l.d.Runs())
+	}
+}

@@ -96,6 +96,9 @@ second is refused. Forma's and Planar's releases hold no folder yet.
 stay of one release. It stops no daemon: a Centurion daemon that is running goes
 on as the earlier one, and `lgs` says to run `lgs stop centurion`, after an
 update and before it starts anything. A run that is open is still joined.
+`lgs stop centurion` refuses while a run is unfinished: answer it first with
+`lgs follow <run>`, or stop the daemon anyway with `lgs centurion serve stop`,
+and the run goes on under the next daemon.
 
 The workflows of `lgs` and Forma are in the manifest form of the Centurion
 after 0.4.0. A component updated on its own leaves a mix, which `lgs` refuses

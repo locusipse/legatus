@@ -13,7 +13,9 @@
   to run `lgs update` ([updating](docs/install.md#updating)).
 - An update stops no daemon. `lgs` starts nothing on a Centurion daemon of
   another version than the installed one, joins the runs that are open, and
-  says to run `lgs stop centurion`; `lgs install` and `update` say it too.
+  says to run `lgs stop centurion`; `lgs install` and `update` say it too. With an
+  unfinished run, the refusal to stop says how to answer it, and that it goes
+  on under the next daemon when this one is stopped anyway.
 - A build that is open can be joined and stopped whatever Centurion is
   installed.
 - The rehearsal of `lgs build` is refused, with "run 'lgs update'", for a
