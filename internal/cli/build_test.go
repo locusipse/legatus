@@ -54,7 +54,7 @@ case "$1 $2" in
 "workflow list") echo '{"format":"centurion.workflows.v1","folders":[],"workflows":[{"name":"legatus/build","entry":"lgs-legatus","problems":[]},{"name":"legatus/build-unit","entry":"lgs-legatus","problems":[]},{"name":"legatus/review","entry":"lgs-legatus","problems":[]},{"name":"legatus/assess","entry":"lgs-legatus","problems":[]}]}' ;;
 "workflow install") ;;
 "version ") echo 'centurion 0.5.0' ;;
-"grant list") echo 'Usage: centurion grant list [OPTIONS]' ;;
+"grant carry") echo 'Usage: centurion grant carry [OPTIONS]' ;;
 "delivery start") echo 'Usage: centurion delivery start [OPTIONS] <bundle>' ;;
 "pool list") echo 'Usage: centurion pool list [OPTIONS]' ;;
 *) exit 2 ;;
@@ -819,7 +819,7 @@ fi
 exit 2
 `, 0o755)
 	code, out := b.run(b.code, "build", "app")
-	if code != run.ExitOld || !strings.Contains(out, "centurion is too old for this: it has no 'centurion grant list'") || len(b.linked.d.Runs()) != 0 {
+	if code != run.ExitOld || !strings.Contains(out, "centurion is too old for this: it has no 'centurion grant carry'") || len(b.linked.d.Runs()) != 0 {
 		t.Fatal(code, out, b.linked.d.Runs())
 	}
 }

@@ -345,11 +345,12 @@ func save(path string, r record) error {
 	return atomicfile.Write(path, append(data, '\n'), 0o600)
 }
 
-// NeedsGrants is the least Centurion lgs runs its workflows on: one that keeps
-// a list of what a run may be granted, and fills a grant from the input of a
-// start. An older one refuses lgs's manifests, or has them granted unasked. It
-// is known by the command that reads the list.
-var NeedsGrants = Need{Tool: "centurion", Args: []string{"grant", "list", "--help"}, Says: "Usage: centurion grant list ", Help: true}
+// NeedsGrants is the least Centurion lgs runs its workflows on: one whose list
+// of what a run may be granted holds for one exact workflow, and carries a
+// person's approvals over an update. An older one ignores or refuses the grants
+// of an install, or has them hold for any workflow. It is known by the command
+// that carries them.
+var NeedsGrants = Need{Tool: "centurion", Args: []string{"grant", "carry", "--help"}, Says: "Usage: centurion grant carry ", Help: true}
 
 // Check fails when a tool the work needs is missing or too old.
 func (c *Client) Check(ctx context.Context, needs []Need) error {

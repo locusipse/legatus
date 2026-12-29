@@ -290,3 +290,64 @@ func (in *Installer) verifyGrants(ctx context.Context, m manifest.Manifest, ship
 	}
 	return problems
 }
+
+// formaBefore copies the workflows of the installed Forma into a folder under
+// tmp, before an install of another release changes it, or returns "".
+func (in *Installer) formaBefore(ctx context.Context, old manifest.Manifest, rel, tmp string) string {
+	if old.Release == "" || old.Release == rel {
+		return ""
+	}
+	dir := filepath.Join(tmp, "forma-before")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return ""
+	}
+	if err := in.formaCopy(ctx, dir); err != nil {
+		in.say("could not read the workflows of the installed Forma (%v): an approval you gave one of them will be asked again", err)
+		return ""
+	}
+	return dir
+}
+
+// carry has Centurion add, for the workflows of release rel, what a person
+// approved for the exact workflows of the same names of the release before.
+// Only Centurion writes approvals a person gave. It is done once, when the
+// release changes: a repeated install would bring back what a person removed.
+func (in *Installer) carry(ctx context.Context, old manifest.Manifest, rel, formaBefore, tmp string) {
+	if old.Release == "" || old.Release == rel {
+		return
+	}
+	one := func(from, to string) {
+		if !isFile(filepath.Join(from, folders.File)) || !isFile(filepath.Join(to, folders.File)) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(ctx, versionWait)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, in.path("bin", "centurion"), "grant", "carry", "--from", from, "--to", to)
+		cmd.WaitDelay = time.Second
+		cmd.Env = in.centurionEnv()
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			in.say("could not carry your approvals over: %v %s; what was not carried is asked again", err, strings.TrimSpace(string(out)))
+			return
+		}
+		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			if line != "" {
+				in.say("%s", line)
+			}
+		}
+	}
+	one(in.shipped(old.Release), in.shipped(rel))
+	if formaBefore == "" {
+		return
+	}
+	now := filepath.Join(tmp, "forma-now")
+	err := os.Mkdir(now, 0o700)
+	if err == nil {
+		err = in.formaCopy(ctx, now)
+	}
+	if err != nil {
+		in.say("could not read the workflows of Forma (%v): an approval you gave one of them will be asked again", err)
+		return
+	}
+	one(formaBefore, now)
+}

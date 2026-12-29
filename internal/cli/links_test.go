@@ -93,7 +93,7 @@ esac
 case "$1 $2" in
 "workflow list") echo '{"format":"centurion.workflows.v1","folders":[],"workflows":[`+strings.Join(list, ",")+`]}' ;;
 "workflow install") ;;
-"grant list") echo 'Usage: centurion grant list [OPTIONS]' ;;
+"grant carry") echo 'Usage: centurion grant carry [OPTIONS]' ;;
 *) exit 2 ;;
 esac
 `, 0o755)

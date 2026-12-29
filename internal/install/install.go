@@ -254,10 +254,14 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 		}
 		newDir = true
 	}
+	formaBefore := in.formaBefore(ctx, old, m.Release, tmp)
 	previous, err := in.switchTo(ctx, m, assets, p, old, program, tmp)
 	if err != nil {
 		return Result{}, errors.Join(err, undoDir(), undoDatabase())
 	}
+	unquiet()
+	unquiet = func() {}
+	in.carry(ctx, old, m.Release, formaBefore, tmp)
 	// The install has succeeded; what is left aside costs only space.
 	if err := os.RemoveAll(aside); err != nil {
 		in.say("could not remove %s: %v", aside, err)
