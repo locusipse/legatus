@@ -308,7 +308,8 @@ wins.
 
 Used by `lgs config` ([internal/cli/config.go](../internal/cli/config.go)).
 `lgs` opens no tool's settings file. `forma`, `planar` and `centurion` are each
-asked for this; Centurion does not have it yet, and is named as too old.
+asked for this; Centurion does not have it yet, and is named with the
+`config.toml` to edit.
 
 | Relied on | Used for |
 |---|---|
@@ -317,7 +318,7 @@ asked for this; Centurion does not have it yet, and is named as too old.
 | `<tool> config set <name> <value>` writes a value it accepts and keeps the file's comments and unknown keys; a refused value changes nothing, exits 1 and says why, before anyone is asked | setting |
 | `<tool> config unset <name>` removes the setting's line and keeps the rest; what is not set exits 0 and says so | returning to a default |
 | For a setting that widens, `config set` and `unset` ask a person at a terminal, and with none changes nothing and exits 4 | with nobody there, `config` widens no run (a variable, a flag and an edit of the file are not gated); `lgs` then exits 8 and names its own command |
-| A tool without `config` exits 2 or answers with no `config.v1` document; 2 means nothing else | naming a tool that is too old |
+| A tool without `config` exits 2 or answers with no `config.v1` document; 2 means nothing else | naming a tool with no settings to show |
 
 [testdata/contract/](../testdata/contract) holds one listing of Forma
 (`forma-config.json`, Forma's `testdata/contract/config.json`) and one of Planar
