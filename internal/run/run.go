@@ -363,7 +363,8 @@ func (c *Client) Check(ctx context.Context, needs []Need) error {
 			continue
 		}
 		if err != nil || !strings.Contains(string(out), n.Says) {
-			return fail(ExitOld, "%s is too old for this ('%s %s' failed); run 'lgs update'", n.Tool, n.Tool, strings.Join(n.Args, " "))
+			command := n.Tool + " " + strings.Join(n.Args[:len(n.Args)-1], " ")
+			return fail(ExitOld, "%s is too old for this: it has no '%s'; run 'lgs update'", n.Tool, command)
 		}
 	}
 	return nil

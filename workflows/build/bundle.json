@@ -9,6 +9,7 @@
   "requires": [
     "the project is one Forma holds, with its repositories",
     "lgs built the input, with the profiles of the repositories",
+    "the design is committed, and git in each repository has an identity to commit with",
     "Claude Code is signed in"
   ],
   "input_contract": {
@@ -223,14 +224,15 @@
   ],
   "effects": {
     "writes": [
-      "commits on a new branch of the project's repositories, in worktrees that are removed",
-      "evals' results and review decisions in Forma",
-      "an accepted change of the design, committed"
+      "commits on a new branch of the project's repositories, or on the branch of an earlier build, in worktrees that are removed",
+      "what the evals' commands write: they run as you, with no sandbox, when a unit is built and again when the results are recorded",
+      "evals' results, questions and proposed changes for you, in Forma's project folder",
+      "an accepted change of the design and its specs, committed in Forma's project folder"
     ],
     "never": [
       "write or build before you approve",
       "merge, push or delete a branch",
-      "write in a checked out branch"
+      "write in a checked out branch of the project's repositories"
     ]
   },
   "slots": []

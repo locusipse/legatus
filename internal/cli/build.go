@@ -34,15 +34,20 @@ type buildArgs struct {
 
 // needBuild are the commands of the tools the work uses: an older one refuses
 // them.
-var needBuild = []run.Need{
-	{Tool: "forma", Args: []string{"units", "-h"}},
-	{Tool: "forma", Args: []string{"green", "-h"}},
-	{Tool: "forma", Args: []string{"results", "-h"}},
-	{Tool: "forma", Args: []string{"ask", "-h"}},
+var needBuild = append(slices.Clip(needBuildForma), []run.Need{
 	{Tool: "centurion", Args: []string{"delivery", "start", "--help"}, Says: "Usage: centurion delivery start "},
 	// The pools of slots heavy commands wait in.
 	{Tool: "centurion", Args: []string{"pool", "list", "--help"}, Says: "Usage: centurion pool list "},
 	run.NeedsManifests,
+}...)
+
+// needBuildForma are needed to say which project is built, also to stop its
+// build.
+var needBuildForma = []run.Need{
+	{Tool: "forma", Args: []string{"units", "-h"}},
+	{Tool: "forma", Args: []string{"green", "-h"}},
+	{Tool: "forma", Args: []string{"results", "-h"}},
+	{Tool: "forma", Args: []string{"ask", "-h"}},
 }
 
 // buildBudget is what a build's run keeps more of than other work: every turn
@@ -120,7 +125,7 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	if err != nil {
 		return err
 	}
-	if err := c.Check(ctx, needBuild); err != nil {
+	if err := c.Check(ctx, needBuildForma); err != nil {
 		return err
 	}
 	t, err := buildTools()
@@ -158,6 +163,11 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	}
 	if joined, err := c.Join(ctx, req); joined || err != nil {
 		a.tidy(ctx, c, t, req, p.ID)
+		return err
+	}
+	// A build that is open is joined or stopped whatever Centurion is
+	// installed; a new one needs what needBuild says.
+	if err := c.Check(ctx, needBuild); err != nil {
 		return err
 	}
 	// What an earlier build left when it was stopped with nobody looking.

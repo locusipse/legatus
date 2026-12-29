@@ -797,7 +797,7 @@ fi
 exit 2
 `, 0o755)
 	code, out := b.run(b.code, "build", "app")
-	if code != run.ExitOld || !strings.Contains(out, "centurion is too old for this ('centurion pool list --help'") || len(b.linked.d.Runs()) != 0 {
+	if code != run.ExitOld || !strings.Contains(out, "centurion is too old for this: it has no 'centurion pool list'") || len(b.linked.d.Runs()) != 0 {
 		t.Fatal(code, out, b.linked.d.Runs())
 	}
 }
@@ -819,7 +819,7 @@ fi
 exit 2
 `, 0o755)
 	code, out := b.run(b.code, "build", "app")
-	if code != run.ExitOld || !strings.Contains(out, "centurion is too old for this ('centurion workflow rehearse --help'") || len(b.linked.d.Runs()) != 0 {
+	if code != run.ExitOld || !strings.Contains(out, "centurion is too old for this: it has no 'centurion workflow rehearse'") || len(b.linked.d.Runs()) != 0 {
 		t.Fatal(code, out, b.linked.d.Runs())
 	}
 }
@@ -867,5 +867,20 @@ func TestTheRefusalToMigrateUnderADaemonIsShown(t *testing.T) {
 		if code != run.ExitOld || !strings.Contains(out, words) || !strings.Contains(out, "lgs stop centurion") || len(b.linked.d.Runs()) != 0 {
 			t.Error(command, code, out, b.linked.d.Runs())
 		}
+	}
+}
+
+// Joining and stopping an open build need no new manifest, so an older
+// Centurion does not stand in their way.
+func TestAnOpenBuildIsStoppedWithAnOlderCenturion(t *testing.T) {
+	b := newBuilds(t)
+	term := faketerm.Start(t, b.command("build", "app"))
+	term.Wait("q leave")
+	term.Send("q")
+	term.Exit()
+	b.write("bin/centurion", "#!/bin/sh\necho 'Usage: centurion [OPTIONS] <command>'\n", 0o755)
+	code, out := b.run(b.code, "build", "--stop", "app")
+	if code != ExitOK || strings.Contains(out, "too old") {
+		t.Fatal(code, out)
 	}
 }
