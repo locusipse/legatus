@@ -145,7 +145,9 @@ second is refused. Forma's and Planar's releases hold no folder yet.
 2. Reads `release.txt`, checks it against `SHA256SUMS`, and checks the
    release's `lgs`. An installed `lgs` that differs is replaced first and
    runs the rest. A failure after that leaves the new `lgs` with the old
-   tools.
+   tools. Going back with [a copy to put back](#the-database-and-going-back),
+   the older `lgs` is run from a file beside `bin/`, and `bin/lgs` changes
+   only with the switch.
 3. Downloads, verifies and unpacks every archive, and checks every name it
    will write in `bin/` and `share/`. A file it did not write is never
    replaced.
@@ -195,19 +197,29 @@ holds for an install after `uninstall`, which keeps the data.
   installs that release first, then copies what stands, and puts the copy made
   for that Centurion in its place. Without such a copy of the same files
   nothing is changed. If the release's own `lgs` is older, this `lgs` waits
-  for it and puts the database back afterwards.
+  for it and puts the database back afterwards, also when a signal such as
+  Ctrl-C arrives meanwhile.
 - What was run since the update is not shown in the older release. A run that
   was open at the update is open again there, also one that has ended since:
   look at what it did before you answer it, or it may do it again.
 - Going forward again takes up the database as it then stands. The runs that
   were set aside are not merged; an install says which folders hold some.
+- A copy made after an earlier install was cut off while it switched to
+  another Centurion is kept, and going back does not take it; the update says
+  so.
 - No file of a database is replaced before what it holds is in a copy that was
   checked and named to you, and `lgs` removes no copy. Each adds up to the size
   of the database. Remove a folder of `centurion-copies/` yourself when you
   need it no more: one named `set-aside` may hold runs that are nowhere else.
-- When putting a copy back is cut off or fails, `lgs check` says so and the
-  next `lgs install` finishes it; an `lgs update` to the newer release instead
+- A journal says what is owed when putting a copy back is cut off or fails.
+  Where the installed `lgs` knows it, `lgs check` says so and the next
+  `lgs install` finishes it; an `lgs update` to the newer release instead
   keeps or puts back what stood.
+- **If going back to a release with an older `lgs` is cut off** (killed
+  outright, or a power loss) after that release is installed, its `lgs` knows
+  nothing of the journal: `lgs check` calls the install sound, `lgs install`
+  changes nothing, and Centurion refuses the database, which is untouched. Run
+  `lgs update`, then go back again.
 - `CENTURION_DATABASE` and `CENTURION_STORE`, when set, say which files these
   are. A copy records the files it is of, with links followed, and is put back
   only there.
