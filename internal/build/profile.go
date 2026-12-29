@@ -116,16 +116,21 @@ func (x *step) stale() (string, error) {
 	return "", nil
 }
 
-// unprofiled is what the question of a build says of the repositories whose
-// commands it runs with no profile, as when the change of the design that was
-// just made gives one its first command.
+// unprofiled says which repositories a build would run commands of with no
+// profile, as after a change of the design that gave one its first command: no
+// build runs a command without one. "" when there is none.
 func (x *step) unprofiled() (string, error) {
 	all, err := x.profiles()
 	if err != nil {
 		return "", err
 	}
+	bases := x.bases()
 	var none []string
 	for _, name := range slices.Sorted(maps.Keys(x.u.Commands(true))) {
+		// One that cannot be built from runs nothing.
+		if _, refused := x.repo(name); refused != nil || bases[name] == "" {
+			continue
+		}
 		if _, ok := all[name]; !ok {
 			none = append(none, name)
 		}
@@ -133,8 +138,8 @@ func (x *step) unprofiled() (string, error) {
 	if len(none) == 0 {
 		return "", nil
 	}
-	return fmt.Sprintf(" No profile of %s was taken for this run: each of its commands has %d minutes and counts as light. "+
-		"An lgs build after this one takes it, or has it drafted.", strings.Join(none, ", "), int(commandLimit.Minutes())), nil
+	return fmt.Sprintf("there is no profile of %s yet, and a build runs no command without one: the next lgs build drafts it",
+		strings.Join(none, ", ")), nil
 }
 
 // outdated says of each repository whose build changed a file its profile was

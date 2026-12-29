@@ -199,49 +199,43 @@ func TestTheStepsOfAnAssessment(t *testing.T) {
 	}
 }
 
-// Of branches whose profiles match, that of the one this branch left: measured
-// to where each stands now, not to where its profile was made.
-func TestABranchGetsTheProfileOfTheBranchItLeft(t *testing.T) {
+// A branch with no profile takes, of those of other branches that were made in
+// its history, the one made nearest.
+func TestABranchWithoutAProfileGetsTheNearestOfItsHistory(t *testing.T) {
 	r, ctx := newRepository(t), context.Background()
-	made := r.commit("Makefile", "a")
-	files := map[string]string{"Makefile": r.git("rev-parse", made+":Makefile")}
+	first := r.commit("Makefile", "a")
+	files := map[string]string{"Makefile": r.git("rev-parse", first+":Makefile")}
 	of := func(branch, commit string) Entry {
 		return Entry{Repository: "desk", Branch: branch, Commit: commit, Files: files}
 	}
-	r.commit("two.go", "2")
-	r.commit("three.go", "3")
+	second := r.commit("two.go", "2")
 	r.git("checkout", "-q", "-b", "sibling")
 	sibling := r.commit("sibling.go", "s")
-	d := Document{Profiles: []Entry{of("sibling", sibling), of("main", made)}}
-	find := func() string {
-		t.Helper()
-		f, err := d.Find(ctx, r.dir, "desk", "topic", r.git("rev-parse", "HEAD"), "")
-		if err != nil || f.State != Current {
-			t.Fatal(f, err)
-		}
-		return f.Entry.Branch
-	}
-	// topic leaves main where sibling did, and main has not moved.
 	r.git("checkout", "-q", "-b", "topic", "main")
 	r.commit("topic.go", "t")
-	if got := find(); got != "main" {
-		t.Error("main has not moved:", got)
+	find := func(entries ...Entry) Found {
+		t.Helper()
+		d := Document{Profiles: entries}
+		f, err := d.Find(ctx, r.dir, "desk", "topic", r.git("rev-parse", "HEAD"), "")
+		if err != nil {
+			t.Fatal(f, err)
+		}
+		return f
 	}
-	// And later than sibling did, with main moved on since.
-	r.git("checkout", "-q", "main")
-	r.commit("four.go", "4")
-	r.git("checkout", "-q", "-B", "topic")
-	r.commit("topic.go", "t")
-	r.git("checkout", "-q", "main")
-	r.commit("five.go", "5")
-	r.git("checkout", "-q", "topic")
-	if got := find(); got != "main" {
-		t.Error("main has moved:", got)
+	// The branch of an entry may have moved on: where it was made counts.
+	if f := find(of("old", first), of("new", second), of("sibling", sibling)); f.State != Current || f.Entry.Branch != "new" {
+		t.Error("the nearest of the history:", f)
 	}
-	// A branch that is gone is measured to where its profile was made.
-	d.Profiles = []Entry{of("gone", made), of("sibling", sibling)}
-	if got := find(); got != "sibling" {
-		t.Error("gone:", got)
+	r.git("branch", "-q", "-f", "new", sibling)
+	if f := find(of("new", second), of("old", first)); f.State != Current || f.Entry.Branch != "new" {
+		t.Error("its branch moved:", f)
+	}
+	// One made outside the history does not count, however near its branch is.
+	if f := find(of("sibling", sibling), of("old", first)); f.State != Current || f.Entry.Branch != "old" {
+		t.Error("a sibling's:", f)
+	}
+	if f := find(of("sibling", sibling)); f.State != Missing || f.Stale {
+		t.Error("a sibling's alone:", f)
 	}
 }
 
@@ -404,14 +398,12 @@ func TestAnAmendOrARebaseKeepsTheProfile(t *testing.T) {
 	if f := find(Document{Profiles: []Entry{of("main", made)}}, "main"); f.State != Current || f.Entry.Commit != made {
 		t.Error("amended:", f)
 	}
-	// Another branch's distance is to where main stands now, not to the commit
-	// that was amended away.
-	r.git("checkout", "-q", "-b", "sibling")
-	sibling := r.commit("sibling.go", "s")
+	// A new branch takes only one made in its history: the commit main's was
+	// made at was amended away.
 	r.git("checkout", "-q", "-b", "topic", "main")
 	r.commit("topic.go", "t")
-	if f := find(Document{Profiles: []Entry{of("sibling", sibling), of("main", made)}}, "topic"); f.Entry.Branch != "main" {
-		t.Error("measured after an amend:", f)
+	if f := find(Document{Profiles: []Entry{of("main", made)}}, "topic"); f.State != Missing {
+		t.Error("made at a commit that was amended away:", f)
 	}
 	own := r.git("rev-parse", "HEAD")
 	r.git("checkout", "-q", "main")

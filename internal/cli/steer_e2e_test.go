@@ -13,6 +13,7 @@ import (
 
 	"github.com/locusipse/legatus/internal/fakehost"
 	"github.com/locusipse/legatus/internal/faketerm"
+	"github.com/locusipse/legatus/internal/profile"
 )
 
 // between is a blocking finding that two units do not fit together.
@@ -634,4 +635,50 @@ func TestADraftThatFormaRefuses(t *testing.T) {
 		finished(t, term, "Built: shelf.model")
 		w.followed(t, folder, repo, q)
 	})
+}
+
+// A change of the design that gives a repository its first command is made, and
+// the run then ends before the build's question: the next build has the profile
+// drafted and builds it. The change is asked for and paid for once.
+func TestAChangeThatNeedsAProfileEndsTheRunBeforeItsQuestion(t *testing.T) {
+	gives := fakehost.CatchUp{Why: "It was answered.", Edits: []fakehost.Edit{{Node: "shelf.model",
+		Manifest: map[string]any{"invariants": []string{"`test -f shelf.model.txt` succeeds"}}}}}
+	w := newInstall(t, fakehost.Replies{Reviews: reviews(found(silent("The model is silent", "shelf.model")), found()), Answers: []fakehost.CatchUp{gives},
+		Assess: map[string][]fakehost.Assess{"desk": {{Commands: []map[string]any{{"argv": []string{"test"}, "heavy": false, "timeout_seconds": 60}}, Why: "A stand-in."}}}})
+	folder, repo := w.shelf()
+	w.node(folder, partID(0), "library", "model", deskSystem, map[string]any{"intent": "It is model.",
+		"pattern": map[string]any{"name": "plain", "version": "1"}, "exposes": []any{map[string]any{"names": []string{"model"}}},
+		"invariants": []string{"A book keeps its title."}})
+	if err := os.Remove(profile.Path(folder)); err != nil {
+		t.Fatal(err)
+	}
+	w.commitDesign(folder)
+	w.wrapHost()
+	w.build(t, repo, "Waiting for you: 1 decision in Forma")
+	w.answers(folder, w.open(folder, "question"), sayIt)
+	term := w.begin(repo)
+	term.Wait("It was answered.")
+	approve(term)
+	term.Wait("there is no profile of desk yet")
+	if code := term.Exit(); code != ExitOK {
+		t.Error("ended with", code, term.Text())
+	}
+	holds(t, flat(term.Text()), "Nothing was built", "the next lgs build drafts it", "is made and committed")
+	if strings.Contains(term.Text(), "Approve to start.") {
+		t.Error("the build's question was asked:", term.Text())
+	}
+	if out := w.run(folder, "git", "status", "--porcelain"); strings.TrimSpace(out) != "" {
+		t.Error("the change is not committed:", out)
+	}
+	drafts := len(w.given("answers"))
+	// The next build drafts the profile, and asks for no change again.
+	term = faketerm.Start(t, w.lgsIn(repo, "build"))
+	term.Wait("test: light, at most 1m0s")
+	approve(term)
+	term.Wait("Approve to start.")
+	approve(term)
+	finished(t, term, "Built: ")
+	if len(w.given("answers")) != drafts || strings.Contains(term.Text(), "It was answered.") {
+		t.Error("the change was drafted again", term.Text())
+	}
 }

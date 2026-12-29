@@ -64,7 +64,15 @@ esac
 // profiled gives the project an approved profile that is never out of date.
 func (b *builds) profiled(folder string) {
 	b.t.Helper()
-	if err := profile.Keep(folder, profile.Entry{Repository: "desk", Commit: strings.Repeat("0", 40), Commands: []profile.Command{}}); err != nil {
+	git := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", b.code}, args...)...).Output()
+		if err != nil {
+			b.t.Fatal(args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if err := profile.Keep(folder, profile.Entry{Repository: "desk", Branch: git("symbolic-ref", "--short", "HEAD"), Commit: git("rev-parse", "HEAD"),
+		Commands: []profile.Command{}}); err != nil {
 		b.t.Fatal(err)
 	}
 }
@@ -738,7 +746,7 @@ func TestAProfileLeftBeforeItsRunEndedIsPaidByTheNextStart(t *testing.T) {
 	<-written
 	term.Send("q")
 	term.Wait("no build was started")
-	term.Wait("lgs build")
+	term.Wait("lgs follow run-1 --stop")
 	term.Exit()
 	if n := len(b.linked.d.Runs()); n != 1 {
 		t.Fatal(n, "runs", term.Text())
@@ -754,6 +762,13 @@ func TestAProfileLeftBeforeItsRunEndedIsPaidByTheNextStart(t *testing.T) {
 		t.Fatal(n, "runs", term.Text())
 	}
 	b.linked.d.End("run-1", "completed", `{"summary":"Done.","cost_usd":2.5}`)
+	// A limit that what is left of cannot build with starts nothing, and the
+	// draft is still owed when it is asked again.
+	for range 2 {
+		if code, out := b.run(b.code, "build", "app", "--max-cost", "2"); code != ExitFailed || !strings.Contains(out, "drafting the profile cost 2.50 USD of the limit of 2.00") || len(b.linked.d.Runs()) != 1 {
+			t.Fatal(code, out, b.linked.d.Runs())
+		}
+	}
 	code, out := b.run(b.code, "build", "app", "--max-cost", "4")
 	if code != ExitOK || len(b.linked.d.Runs()) != 2 || b.built("run-2").MaxUSD != 1.5 || !strings.Contains(out, "drafting cost $2.50 of the limit of $4.00: $1.50 is left") {
 		t.Fatal(code, out, b.linked.d.Runs())

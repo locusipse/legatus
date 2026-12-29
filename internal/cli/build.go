@@ -299,7 +299,7 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		return err
 	}
 	// Before the one question of the build: the profiles its commands are run by.
-	found, ready, spent, err := a.profiled(ctx, c, p.ID, answer, func() (build.Answer, error) { return t.Units(ctx, p.ID, node, nil) }, env, max)
+	found, ready, spent, settle, err := a.profiled(ctx, c, p.ID, answer, func() (build.Answer, error) { return t.Units(ctx, p.ID, node, nil) }, env, max)
 	if err != nil || !ready {
 		return err
 	}
@@ -341,6 +341,10 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		input["recorded"] = recorded
 	}
 	req.Input = input
+	// What a draft that was left cost is in this build's limit: it is paid.
+	if err := settle(); err != nil {
+		return err
+	}
 	err = c.Start(ctx, req)
 	a.tidy(ctx, c, t, req, p.ID)
 	return err

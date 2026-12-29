@@ -160,7 +160,13 @@ func TestAFailingBuildWithTheRealPrograms(t *testing.T) {
 func (w *world) profiled(folder string, repositories ...string) {
 	w.t.Helper()
 	for _, name := range repositories {
-		if err := profile.Keep(folder, profile.Entry{Repository: name, Commit: strings.Repeat("0", 40), Commands: []profile.Command{}}); err != nil {
+		// One that is made later is profiled then.
+		repo := filepath.Join(w.root, name)
+		if _, err := os.Stat(filepath.Join(repo, ".git")); err != nil {
+			continue
+		}
+		if err := profile.Keep(folder, profile.Entry{Repository: name, Branch: strings.TrimSpace(w.run(repo, "git", "symbolic-ref", "--short", "HEAD")),
+			Commit: w.head(repo), Commands: []profile.Command{}}); err != nil {
 			w.t.Fatal(err)
 		}
 	}

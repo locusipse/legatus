@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -200,8 +201,8 @@ type Found struct {
 }
 
 // Find is the profile of a branch of a repository for a build of commit: that
-// of the branch, and with none that of the branch it left, while the files it
-// was drawn from have the same hashes. The entry's Branch says whose it is.
+// of the branch, and with none that of another branch, while the files it was
+// drawn from have the same hashes. The entry's Branch says whose it is.
 //
 // The entry of a branch's name is its own, and the hashes alone decide whether
 // it is current: an amend or a rebase changes nothing. Where a name says
@@ -212,10 +213,9 @@ type Found struct {
 // own: it was made for an earlier branch of that number, which is merged. One
 // under the branch's name that is not its own is not used at all.
 //
-// Git does not record which branch one left. It is taken to be, among those
-// whose profile still matches, the one whose tip lacks the fewest commits of
-// commit; of those alike, the one with the fewest commits of its own. A branch
-// made from this one can look the same, so who uses the answer names it.
+// Of other branches' entries only those made at a commit of commit's history
+// count, and the one made nearest is taken: the one after which commit has the
+// fewest commits. Who uses the answer names whose it is.
 func (d Document) Find(ctx context.Context, repo, repository, branch, commit, merged string) (Found, error) {
 	var own, others []Entry
 	stale := false
@@ -223,7 +223,9 @@ func (d Document) Find(ctx context.Context, repo, repository, branch, commit, me
 		switch {
 		case e.Repository != repository:
 		case e.Branch != branch:
-			others = append(others, e)
+			if within(ctx, repo, e.Commit, commit) {
+				others = append(others, e)
+			}
 		case named(branch), within(ctx, repo, e.Commit, commit) && (merged == "" || !within(ctx, repo, e.Commit, merged)):
 			own = append(own, e)
 		default:
@@ -235,7 +237,7 @@ func (d Document) Find(ctx context.Context, repo, repository, branch, commit, me
 		candidates = others
 	}
 	out := Found{}
-	var nearest []int
+	nearest := 0
 	for _, e := range candidates {
 		changed, err := Changed(ctx, repo, commit, e.Files)
 		if err != nil {
@@ -247,8 +249,8 @@ func (d Document) Find(ctx context.Context, repo, repository, branch, commit, me
 			}
 			continue
 		}
-		far := distance(ctx, repo, tip(ctx, repo, e), commit)
-		if order := slices.Compare(far, nearest); out.State != Current || order < 0 || order == 0 && e.Branch < out.Entry.Branch {
+		far := since(ctx, repo, e.Commit, commit)
+		if out.State != Current || far < nearest || far == nearest && e.Branch < out.Entry.Branch {
 			out, nearest = Found{State: Current, Entry: e}, far
 		}
 	}
@@ -272,32 +274,18 @@ func within(ctx context.Context, repo, of, commit string) bool {
 	return err == nil
 }
 
-// tip is where the branch of an entry stands now. With no such branch, or a
-// build's branch of that name that does not hold the entry's commit, it is that
-// commit.
-func tip(ctx context.Context, repo string, e Entry) string {
-	if e.Branch != "" {
-		out, err := tool.GitRead(ctx, repo, nil, "rev-parse", "--verify", "--quiet", "--end-of-options", "refs/heads/"+e.Branch+"^{commit}")
-		if at := strings.TrimSpace(string(out)); err == nil && (named(e.Branch) || within(ctx, repo, e.Commit, at)) {
-			return at
-		}
-	}
-	return e.Commit
-}
-
-// distance is how many commits of to are not in from, then how many of from
-// are not in to; the most there is when that cannot be told.
-func distance(ctx context.Context, repo, from, to string) []int {
-	unknown := []int{math.MaxInt, math.MaxInt}
-	out, err := tool.GitRead(ctx, repo, nil, "rev-list", "--left-right", "--count", "--end-of-options", from+"..."+to)
+// since is how many commits of to are not in from; the most there is when that
+// cannot be told.
+func since(ctx context.Context, repo, from, to string) int {
+	out, err := tool.GitRead(ctx, repo, nil, "rev-list", "--count", "--end-of-options", from+".."+to)
 	if err != nil {
-		return unknown
+		return math.MaxInt
 	}
-	var theirs, ours int
-	if _, err := fmt.Sscan(string(out), &theirs, &ours); err != nil {
-		return unknown
+	n, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		return math.MaxInt
 	}
-	return []int{ours, theirs}
+	return n
 }
 
 // Added are the build files of a commit that were not there to draw from when

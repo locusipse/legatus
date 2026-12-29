@@ -247,7 +247,7 @@ on the daemon's socket `<database>.sock`, with the scope `local`
 | `centurion.turn@1` over `turn.call` with `response_schema` and `max_budget_usd`; `workflow.children` with narrowed `grants`; `wf.gate`, whose answer has the reason | the model turns and approvals |
 | A run starts at most 64 child runs | putting a large build's units in fewer of them |
 | `centurion --daemon never --database D delivery start <name> --input J --key K --local --wait --json` runs in its own process up to a gate or the end; `gate approve <run> --local`; `workflow install` | a build's rehearsal |
-| `workflow.children` of `legatus/build-draft@1`, `legatus/build-unit@5`, `legatus/review@3` and `legatus/assess-draft@2`; a bundle's version rises with every change to its files: `legatus/build` is at 7, `legatus/assess` at 2, `legatus/assess-draft` at 2, `legatus/build-draft` at 1, `legatus/build-unit` at 5, `legatus/review` at 3 | the drafts that follow from answers, the units, the patches and the reviews of a build, and the drafts of a profile |
+| `workflow.children` of `legatus/build-draft@1`, `legatus/build-unit@5`, `legatus/review@3` and `legatus/assess-draft@2`; a bundle's version rises with every change to its files: `legatus/build` is at 8, `legatus/assess` at 2, `legatus/assess-draft` at 2, `legatus/build-draft` at 1, `legatus/build-unit` at 5, `legatus/review` at 3 | the drafts that follow from answers, the units, the patches and the reviews of a build, and the drafts of a profile |
 | `centurion pool list --help` prints `Usage: centurion pool list `, and `delivery start --help` `Usage: centurion delivery start ` (a command Centurion does not know gets its own help, with status 0); a manifest's `pools` and `engine_version` `lua-5.5-v12`; `uses` of an activity, whose wait counts against no time limit of its attempt or its run | heavy commands waiting their turn |
 | `pool.list` on the socket answers `pools`, each with `name`, `holders` and `waiters` (`run_id`, `label`, `waits_for_slot`); asked only when `welcome.ops` lists it | saying what a run waits for |
 | `CENTURION_POOL_LEASE` and `CENTURION_POOL_DATABASE` in a step's environment, which the commands of its evals keep | a command that runs `centurion pool run` not waiting for its own step |
@@ -308,7 +308,8 @@ wins.
 
 Used by `lgs config` ([internal/cli/config.go](../internal/cli/config.go)).
 `lgs` opens no tool's settings file. `forma`, `planar` and `centurion` are each
-asked for this; Centurion does not have it yet, and is named as too old.
+asked for this; Centurion does not have it yet, and is named with the
+`config.toml` to edit.
 
 | Relied on | Used for |
 |---|---|
@@ -317,7 +318,7 @@ asked for this; Centurion does not have it yet, and is named as too old.
 | `<tool> config set <name> <value>` writes a value it accepts and keeps the file's comments and unknown keys; a refused value changes nothing, exits 1 and says why, before anyone is asked | setting |
 | `<tool> config unset <name>` removes the setting's line and keeps the rest; what is not set exits 0 and says so | returning to a default |
 | For a setting that widens, `config set` and `unset` ask a person at a terminal, and with none changes nothing and exits 4 | with nobody there, `config` widens no run (a variable, a flag and an edit of the file are not gated); `lgs` then exits 8 and names its own command |
-| A tool without `config` exits 2 or answers with no `config.v1` document; 2 means nothing else | naming a tool that is too old |
+| A tool without `config` exits 2 or answers with no `config.v1` document; 2 means nothing else | naming a tool with no settings to show |
 
 [testdata/contract/](../testdata/contract) holds one listing of Forma
 (`forma-config.json`, Forma's `testdata/contract/config.json`) and one of Planar
