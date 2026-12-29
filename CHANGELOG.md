@@ -9,6 +9,13 @@
 - The rehearsal of `lgs build` is refused, with "run 'lgs update'", for a
   workflow that does not list its needs, where it could have run the real
   program.
+- A plugin for Claude Code and Codex comes with an install: the skill
+  `/legatus:settings` reads the machine, proposes settings and sets them through
+  `lgs config`; a change that can widen what a run may do is left to you, as the
+  command to type. `lgs install` and `update` print how to load it.
+- `lgs install`, `update` and `uninstall` take the lock of the settings folder
+  while they write Centurion's `config.toml`, so a setting written at the same
+  time is not lost, and a failed install puts back only the tables it changed.
 
 ## v2027.1.0 (2026-12-28)
 

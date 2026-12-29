@@ -29,8 +29,16 @@ that owns a setting checks the value and asks the person itself, so its own
 `config set` and `unset` ask too. A value the tool refuses is refused with its reason,
 before anyone is asked. Unsetting what is not set needs nobody. Only these two
 commands are gated: an environment variable, a
-flag and an edit of the file are not. `lgs` takes no name or value that starts
+flag and an edit of the file are not, and a program that imitates a terminal can
+type `yes`. `lgs` takes no name or value that starts
 with `-`.
+
+## A skill that proposes values
+
+Legatus's [plugin](../plugins/legatus/README.md) for Claude Code and Codex has
+the skill `/legatus:settings`. It reads the machine and `lgs config list`,
+proposes values, sets what you say yes to that does not widen, and hands you the
+command for each change that does.
 
 ## Settings of lgs
 
