@@ -55,7 +55,7 @@ for turn = 1, touched and TURNS or 1 do
       end
     end
     workflow.children(key, {
-      workflow = "legatus/catch-up-draft@1",
+      workflow = "legatus/catch-up-draft@2",
       items = { { key = "draft", input = json.encode({
         links = json.array(links), nodes = json.array(read.nodes), feedback = json.array(feedback), max_budget_usd = budget,
       }) } },

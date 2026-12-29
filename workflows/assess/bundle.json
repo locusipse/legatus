@@ -1,10 +1,15 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "name": "assess",
-  "version": 2,
+  "version": 3,
   "entry": "main.lua",
   "lua_version": "5.5",
   "engine_version": "lua-5.5-v11",
+  "purpose": "Drafts the profile of each repository a build needs one for, has a person approve it and writes it to the project's folder.",
+  "requires": [
+    "the project is one Forma holds, with its repositories",
+    "Claude Code is signed in"
+  ],
   "input_contract": {
     "schema_version": 1,
     "additional_properties": false,
@@ -15,10 +20,26 @@
       "env": "object"
     }
   },
+  "output_contract": {
+    "required": {
+      "result": {
+        "type": "object",
+        "fields": {
+          "required": {
+            "summary": "string",
+            "written": "array",
+            "left": "array",
+            "cost_usd": "number"
+          }
+        }
+      },
+      "logs": "array"
+    }
+  },
   "authorized_principals": [
     "local"
   ],
-  "grants": [
+  "needs": [
     {
       "capability": "process.exec",
       "limits": {
@@ -80,5 +101,54 @@
         ]
       }
     }
-  ]
+  ],
+  "pools": {},
+  "options": {},
+  "steps": [
+    {
+      "id": "read",
+      "kind": "exec",
+      "repeats": "for each repository"
+    },
+    {
+      "id": "draft-*",
+      "kind": "child",
+      "repeats": "for each draft",
+      "bundle": "legatus/assess-draft@3"
+    },
+    {
+      "id": "check",
+      "kind": "exec",
+      "repeats": "for each draft"
+    },
+    {
+      "id": "write",
+      "kind": "exec",
+      "repeats": "for each approved profile"
+    }
+  ],
+  "gates": [
+    {
+      "name": "profile-*",
+      "kind": "approval",
+      "shows": [
+        "the commands of a repository, which are heavy and how long each may take"
+      ],
+      "repeats": "for each draft of each repository"
+    }
+  ],
+  "children": [
+    "legatus/assess-draft@3"
+  ],
+  "effects": {
+    "writes": [
+      "the profile of a repository in the project's folder"
+    ],
+    "never": [
+      "write in a repository",
+      "write a profile you did not approve",
+      "run a command of the project"
+    ]
+  },
+  "slots": []
 }

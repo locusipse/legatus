@@ -1,13 +1,16 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "name": "build",
-  "version": 8,
+  "version": 9,
   "entry": "main.lua",
   "lua_version": "5.5",
   "engine_version": "lua-5.5-v12",
-  "pools": {
-    "heavy": 1
-  },
+  "purpose": "Builds the units of a project's design that are not built, reviews what was built and patches what the review finds broken.",
+  "requires": [
+    "the project is one Forma holds, with its repositories",
+    "lgs built the input, with the profiles of the repositories",
+    "Claude Code is signed in"
+  ],
   "input_contract": {
     "schema_version": 1,
     "additional_properties": true,
@@ -18,10 +21,32 @@
       "env": "object"
     }
   },
+  "output_contract": {
+    "required": {
+      "result": {
+        "type": "object",
+        "fields": {
+          "required": {
+            "state": "string",
+            "summary": "string",
+            "cost_usd": "number"
+          },
+          "states": [
+            "not_started",
+            "nothing",
+            "done",
+            "waiting",
+            "stopped_at_cost"
+          ]
+        }
+      },
+      "logs": "array"
+    }
+  },
   "authorized_principals": [
     "local"
   ],
-  "grants": [
+  "needs": [
     {
       "capability": "process.exec",
       "limits": {
@@ -89,5 +114,124 @@
         ]
       }
     }
-  ]
+  ],
+  "pools": {
+    "heavy": 1
+  },
+  "options": {
+    "at_once": {
+      "default": 4,
+      "min": 1,
+      "max": 4
+    },
+    "attempts": {
+      "default": 3,
+      "min": 1,
+      "max": 3
+    },
+    "fix_rounds": {
+      "default": 2,
+      "min": 0,
+      "max": 2
+    }
+  },
+  "steps": [
+    {
+      "id": "answers",
+      "kind": "exec",
+      "repeats": "for each draft of an answered question"
+    },
+    {
+      "id": "drafting-*",
+      "kind": "child",
+      "bundle": "legatus/build-draft@2"
+    },
+    {
+      "id": "draft",
+      "kind": "exec",
+      "repeats": "for each draft"
+    },
+    {
+      "id": "follow",
+      "kind": "exec",
+      "repeats": "for each accepted draft"
+    },
+    {
+      "id": "plan",
+      "kind": "exec"
+    },
+    {
+      "id": "rehearse",
+      "kind": "exec"
+    },
+    {
+      "id": "stage-*",
+      "kind": "child",
+      "repeats": "for each stage",
+      "bundle": "legatus/build-unit@6"
+    },
+    {
+      "id": "fix-*",
+      "kind": "child",
+      "repeats": "for each wave of a round of fixing",
+      "bundle": "legatus/build-unit@6"
+    },
+    {
+      "id": "review-*",
+      "kind": "child",
+      "repeats": "for each review",
+      "bundle": "legatus/review@4"
+    },
+    {
+      "id": "record",
+      "kind": "exec",
+      "repeats": "after the units and after each round of fixing"
+    },
+    {
+      "id": "clean",
+      "kind": "exec",
+      "repeats": "after each record"
+    },
+    {
+      "id": "steer",
+      "kind": "exec"
+    }
+  ],
+  "gates": [
+    {
+      "name": "change-*",
+      "kind": "approval",
+      "shows": [
+        "the change of the design that follows from the answers, and why"
+      ],
+      "repeats": "for each draft"
+    },
+    {
+      "name": "begin",
+      "kind": "approval",
+      "shows": [
+        "the units to build and their evals",
+        "what the rehearsal showed",
+        "what the run may cost"
+      ]
+    }
+  ],
+  "children": [
+    "legatus/build-unit@6",
+    "legatus/review@4",
+    "legatus/build-draft@2"
+  ],
+  "effects": {
+    "writes": [
+      "commits on a new branch of the project's repositories, in worktrees that are removed",
+      "evals' results and review decisions in Forma",
+      "an accepted change of the design, committed"
+    ],
+    "never": [
+      "write or build before you approve",
+      "merge, push or delete a branch",
+      "write in a checked out branch"
+    ]
+  },
+  "slots": []
 }

@@ -3,7 +3,8 @@
 -- a child run of legatus/build-unit, gives forma the results, and when every
 -- unit is built has a child run of legatus/review read what was built as a
 -- whole. What that finds the code to break is patched, again in child runs of
--- legatus/build-unit, and the branch is reviewed again, at most two times. With
+-- legatus/build-unit, and the branch is reviewed again, as often as the option
+-- "fix_rounds" says. With
 -- nothing to build it checks the evals and reviews, or goes on from a recorded
 -- review. Nothing is written in a repository and no unit is built before the
 -- person approves. Nothing is merged, pushed or deleted.
@@ -21,21 +22,20 @@
 --         unit workflow did to units,
 --         "profiles": the profiles of the repositories, as a JSON text, when there
 --         are any: every step and unit run is given it as it is,
---         "drafts": whether answered questions wait for their change}
+--         "drafts": whether answered questions wait for their change,
+--         "options": as the manifest declares them}
 -- What a branch still owes is decided by `lgs step` alone, from the commits, what
 -- the runs did and what Forma holds: this one passes on what its own did.
 -- Every read, check and write is done by `lgs step`.
 local wf = require("centurion.workflow")
 
-local UNIT = "legatus/build-unit@5"
-local REVIEW = "legatus/review@3"
-local DRAFT = "legatus/build-draft@1"
+local UNIT = "legatus/build-unit@6"
+local REVIEW = "legatus/review@4"
+local DRAFT = "legatus/build-draft@2"
 local LEAST_COST, MOST_COST = 0.05, 50
 local CHECK_MS = 14400000
-local AT_ONCE = 4
--- A run has at most CHILDREN child runs; FIX_ROUNDS rounds of fixing are each
--- followed by a review.
-local CHILDREN, FIX_ROUNDS = 64, 2
+-- A run has at most CHILDREN child runs.
+local CHILDREN = 64
 -- The drafts of changes that follow from answers: how many a run makes, and
 -- what one may cost.
 local DRAFTS, DRAFT_USD = 3, 0.5
@@ -64,6 +64,17 @@ local function listed_fix(waves)
 end
 
 local input = json.decode(workflow.input())
+-- The manifest holds each option within its bounds, and takes a number between
+-- two whole ones as any other.
+for _, name in ipairs({ "at_once", "attempts", "fix_rounds" }) do
+  if input.options[name] % 1 ~= 0 then
+    return wf.fail("bad_input", "options." .. name .. " is a whole number")
+  end
+end
+-- AT_ONCE child runs build at the same time; FIX_ROUNDS rounds of fixing are
+-- each followed by a review.
+local AT_ONCE, FIX_ROUNDS = math.floor(input.options.at_once), math.floor(input.options.fix_rounds)
+local UNIT_OPTIONS = { attempts = math.floor(input.options.attempts) }
 local max_cost = input.max_cost_usd
 if type(max_cost) ~= "number" or max_cost < LEAST_COST or max_cost > MOST_COST then
   return wf.fail("bad_input", "max_cost_usd is a number from " .. LEAST_COST .. " to " .. MOST_COST)
@@ -347,7 +358,7 @@ for number, stage in ipairs(plan.stages or {}) do
       budgets[at] = math.floor(spendable * #units / ready * 100) / 100
       items[at] = { key = "b" .. at, input = json.encode({
         project = input.project, graph = plan.graph, branch = plan.branch, units = json.array(list),
-        budget_usd = budgets[at], env = input.env, profiles = input.profiles,
+        budget_usd = budgets[at], env = input.env, profiles = input.profiles, options = UNIT_OPTIONS,
       }) }
     end
     local group = "stage-" .. number
@@ -615,6 +626,7 @@ local function round(number, waves, reserve, allowance, known)
         items[at] = { key = "b" .. at, input = json.encode({
           project = input.project, graph = plan.graph, branch = branch, fix = true, units = json.array(sent),
           changed = json.array(names), budget_usd = budgets[at], env = input.env, profiles = input.profiles,
+          options = UNIT_OPTIONS,
         }) }
       end
       local key = "fix-" .. number .. "-" .. g

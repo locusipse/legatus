@@ -495,7 +495,7 @@ func TestBuildWorkflows(t *testing.T) {
 		t.Errorf("no workflow in %v", got)
 	}
 	for _, name := range got {
-		if strings.Contains(name, "/._") || strings.HasPrefix(name, "bin") || strings.Contains(name, "_eval.lua") || strings.Contains(name, "testdata") {
+		if strings.Contains(name, "/._") || strings.HasPrefix(name, "bin") || strings.Contains(name, "_eval.lua") || strings.Contains(name, "testdata") || strings.Contains(name, "rehearsal.json") {
 			t.Errorf("%s is in the archive", name)
 		}
 	}

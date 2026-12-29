@@ -1,10 +1,14 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "name": "build-draft",
-  "version": 1,
+  "version": 2,
   "entry": "main.lua",
   "lua_version": "5.5",
   "engine_version": "lua-5.5-v11",
+  "purpose": "Drafts the change of a design that follows from questions a person answered, in one model turn.",
+  "requires": [
+    "Claude Code is signed in"
+  ],
   "input_contract": {
     "schema_version": 1,
     "additional_properties": false,
@@ -13,10 +17,15 @@
       "max_budget_usd": "number"
     }
   },
+  "output_contract": {
+    "required": {
+      "cost_usd": "number"
+    }
+  },
   "authorized_principals": [
     "local"
   ],
-  "grants": [
+  "needs": [
     {
       "capability": "turn.call",
       "limits": {
@@ -37,5 +46,23 @@
         "max_deadline_ms": 300000
       }
     }
-  ]
+  ],
+  "pools": {},
+  "options": {},
+  "steps": [
+    {
+      "id": "draft",
+      "kind": "model"
+    }
+  ],
+  "gates": [],
+  "children": [],
+  "effects": {
+    "writes": [],
+    "never": [
+      "write a file",
+      "give the model a tool"
+    ]
+  },
+  "slots": []
 }

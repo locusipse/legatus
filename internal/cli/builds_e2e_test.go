@@ -796,7 +796,7 @@ func TestAReviewOfAnOlderBundleStillCounts(t *testing.T) {
 	if err != nil || rerr != nil {
 		t.Fatal(manifest, err, rerr)
 	}
-	newer := strings.Replace(string(data), `"version": 3,`, `"version": 4,`, 1)
+	newer := strings.Replace(string(data), `"version": 4,`, `"version": 5,`, 1)
 	if newer == string(data) {
 		t.Fatal(string(data))
 	}

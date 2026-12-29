@@ -425,7 +425,7 @@ func (b *builds) steps(bundle string, daemon []string, input map[string]string) 
 		b.t.Error(err)
 	}
 	var manifest struct {
-		Grants []struct {
+		Needs []struct {
 			Capability string
 			Limits     struct {
 				Env struct{ Pass, Allow []string }
@@ -437,7 +437,7 @@ func (b *builds) steps(bundle string, daemon []string, input map[string]string) 
 	}
 	// The test program is lgs when this says so.
 	env := []string{commandEnv + "=1", "HOME=" + b.root + "/run-home", "GIT_CONFIG_NOSYSTEM=1"}
-	for _, g := range manifest.Grants {
+	for _, g := range manifest.Needs {
 		if g.Capability != "process.exec" {
 			continue
 		}

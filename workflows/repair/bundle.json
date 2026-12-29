@@ -1,10 +1,15 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "name": "repair",
-  "version": 3,
+  "version": 4,
   "entry": "main.lua",
   "lua_version": "5.5",
   "engine_version": "lua-5.5-v11",
+  "purpose": "Repairs links that point at nothing: a model proposes what each item became, and a person approves it.",
+  "requires": [
+    "the projects are ones Forma holds",
+    "Claude Code is signed in"
+  ],
   "input_contract": {
     "schema_version": 1,
     "additional_properties": false,
@@ -14,10 +19,26 @@
       "env": "object"
     }
   },
+  "output_contract": {
+    "required": {
+      "result": {
+        "type": "object",
+        "fields": {
+          "required": {
+            "summary": "string",
+            "repaired": "array",
+            "left": "array",
+            "cost_usd": "number"
+          }
+        }
+      },
+      "logs": "array"
+    }
+  },
   "authorized_principals": [
     "local"
   ],
-  "grants": [
+  "needs": [
     {
       "capability": "process.exec",
       "limits": {
@@ -77,5 +98,56 @@
         ]
       }
     }
-  ]
+  ],
+  "pools": {},
+  "options": {},
+  "steps": [
+    {
+      "id": "read",
+      "kind": "exec"
+    },
+    {
+      "id": "reread",
+      "kind": "exec",
+      "repeats": "for each link after the first"
+    },
+    {
+      "id": "propose-*",
+      "kind": "child",
+      "repeats": "for each proposal",
+      "bundle": "legatus/repair-propose@2"
+    },
+    {
+      "id": "check",
+      "kind": "exec",
+      "repeats": "for each proposal"
+    },
+    {
+      "id": "apply",
+      "kind": "exec",
+      "repeats": "for each approved repair"
+    }
+  ],
+  "gates": [
+    {
+      "name": "link-*",
+      "kind": "approval",
+      "shows": [
+        "the link, what would replace its item and why"
+      ],
+      "repeats": "for each proposal"
+    }
+  ],
+  "children": [
+    "legatus/repair-propose@2"
+  ],
+  "effects": {
+    "writes": [
+      "the repaired links, committed in their projects"
+    ],
+    "never": [
+      "change a project before you approve"
+    ]
+  },
+  "slots": []
 }

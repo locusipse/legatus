@@ -1,0 +1,6 @@
+{"schema_version": 1, "cases": [
+  {"name": "completed with a drafted change", "input": {"task": "t", "max_budget_usd": 0.5}, "answers": {"draft": {"result": {"outcome": "completed", "structured": {"edits": [{"node": "n", "manifest": "{}", "text": ""}], "why": "w"}, "model_calls": [{"cost_usd": 0.01}]}}}},
+  {"name": "completed with why not: the turn is lost", "input": {"task": "t", "max_budget_usd": 0.5}, "answers": {"draft": {"fail": {"code": "lost", "message": "it was lost"}}}},
+  {"name": "completed with why not: the turn does not complete", "input": {"task": "t", "max_budget_usd": 0.5}, "answers": {"draft": {"result": {"outcome": "failed", "structured": {}, "model_calls": []}}}},
+  {"name": "completed with why not: the answer has another shape", "input": {"task": "t", "max_budget_usd": 0.5}, "answers": {"draft": {"result": {"outcome": "completed", "structured": {"edits": 1, "why": "w"}, "model_calls": [{"cost_usd": 0.01}]}}}}
+]}

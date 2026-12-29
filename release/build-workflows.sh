@@ -20,8 +20,10 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/legatus-release.XXXXXX")
 trap 'rm -rf "$work"' EXIT INT TERM
 mkdir -p "$work/stage/share/legatus"
 cp -R "$REPO_ROOT/workflows" "$work/stage/share/legatus/workflows"
-# The evals and their recordings check the source; an install does not run them.
+# The evals, their recordings and the rehearsals check the source; an install
+# does not run them.
 find "$work/stage/share/legatus/workflows" -name '*_eval.lua' -exec rm {} +
+find "$work/stage/share/legatus/workflows" -name rehearsal.json -exec rm {} +
 find "$work/stage/share/legatus/workflows" -depth -type d -name testdata -exec rm -r {} +
 sh "$RELEASE_DIR/notices.sh" "$work/stage/share/legatus/THIRD-PARTY-NOTICES.txt"
 for platform in "$@"; do
