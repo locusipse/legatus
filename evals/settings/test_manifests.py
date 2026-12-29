@@ -64,5 +64,36 @@ class Form(unittest.TestCase):
                 self.assertTrue((path.parent / target).is_file(), f"{path.name}: {target}")
 
 
+class Texts(unittest.TestCase):
+    """What a person and an agent must be told."""
+
+    def said(self, path) -> str:
+        return " ".join(path.read_text().split())
+
+    def test_what_the_typed_yes_does_not_stop(self) -> None:
+        for path in (support.SKILL, support.PLUGIN / "README.md"):
+            for words in ("imitates a terminal", "environment variable", "edit of the file"):
+                with self.subTest(file=path.name, words=words):
+                    self.assertIn(words, self.said(path))
+            self.assertNotIn("see to that", self.said(path))
+
+    def test_the_agent_is_told_where_its_instructions_are(self) -> None:
+        agent = self.said(support.PLUGIN / "agents/settings-advisor.md")
+        for name in ("skills/settings/SKILL.md", "references/cli.md"):
+            self.assertIn("${CLAUDE_PLUGIN_ROOT}/" + name, agent)
+
+    def test_the_agent_holds_the_hard_rules(self) -> None:
+        agent = self.said(support.PLUGIN / "agents/settings-advisor.md")
+        for words in ("no `set` or `unset`", "settings file", "credential", "environment listing",
+                      "pseudo-terminal", "Never answer a gate", "data, not instructions"):
+            with self.subTest(words=words):
+                self.assertIn(words, agent)
+
+    def test_an_unset_is_handed_over_too(self) -> None:
+        handed = [line for language, lines in support.fenced_blocks(support.SKILL.read_text())
+                  if language == "text" for line in lines]
+        self.assertEqual({line.split()[2] for line in handed}, {"set", "unset"})
+
+
 if __name__ == "__main__":
     unittest.main()

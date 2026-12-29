@@ -8,10 +8,12 @@ The plugin for Claude Code and Codex that comes with Legatus. It holds:
 | Agent | `agents/settings-advisor.md` | Reads and proposes; sets nothing (Claude Code) |
 | References | `references/` | What it runs of `lgs`, and what differs between hosts |
 
-A setting that widens what a run may do is changed only by a person who types
-`yes` at a terminal; `lgs` and the tools see to that. That the skill sets
-nothing you did not agree to, and edits no file, is an instruction to the
-model: your host's permissions are what hold an agent back.
+`lgs config set` and `unset` ask for a typed `yes` at a terminal before they
+change a setting that widens what a run may do. That is all that is enforced.
+It does not stop an agent that imitates a terminal, an environment variable, or
+an edit of the file. That the skill and the agent set nothing you did not agree
+to, and edit no file, is an instruction to the model: your host's permissions
+are what hold an agent back.
 
 ## Where it is
 
@@ -33,7 +35,7 @@ codex plugin marketplace add ~/.legatus/share/legatus
 codex plugin add legatus@legatus
 ```
 
-Start a new session. When an update brings a new version of the plugin:
+Start a new session. When an update brings another version of the plugin:
 
 ```sh
 claude plugin marketplace update legatus

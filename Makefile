@@ -18,7 +18,7 @@ PLANAR_EXPLORER_SRC = build/src/planar-explorer-$(PLANAR_EXPLORER_TAG)
 LINUX_PLATFORMS := $(filter linux-%,$(PLATFORMS))
 DARWIN_PLATFORMS := $(filter darwin-%,$(PLATFORMS))
 
-.PHONY: help check go-check lint plugin-test plugin-test release-doctor toolchain-image dist-lgs \
+.PHONY: help check go-check lint plugin-test release-doctor toolchain-image dist-lgs \
 	dist-centurion dist-explorer dist-forma dist-planar release-manifest release \
 	release-publish dist-workflows need-release need-centurion-tag need-explorer-tag \
 	need-forma-tags need-planar-tag dist-planar-explorer need-planar-explorer-tag

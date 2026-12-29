@@ -6,6 +6,7 @@
   `/legatus:settings` reads the machine, proposes settings and sets them through
   `lgs config`; a change that can widen what a run may do is left to you, as the
   command to type. `lgs install` and `update` print how to load it.
+
 ## v2027.1.0 (2026-12-28)
 
 - The commands a profile marks heavy wait for a slot of Centurion's pool
