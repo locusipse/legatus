@@ -59,6 +59,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.program("centurion", `case "$1 $2" in
 "workflow list") cat '`+root+`/listing.json' ;;
+"version ") ;;
 *) echo "$*" >>'`+root+`/calls' ;;
 esac`)
 	f.program("centuriond", "exit 1")

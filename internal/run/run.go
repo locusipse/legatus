@@ -199,6 +199,8 @@ func (c *Client) listed(ctx context.Context, centurion, name string) ([]string, 
 	// Exit 2 is a command Centurion does not know.
 	var exit *exec.ExitError
 	switch {
+	case err != nil && guarded(err) != nil:
+		return nil, guarded(err)
 	case errors.As(err, &exit) && exit.ExitCode() == 2:
 		return nil, fail(ExitOld, "this Centurion cannot do this (%v); run 'lgs update'", err)
 	case err != nil:
@@ -367,6 +369,44 @@ func (c *Client) Check(ctx context.Context, needs []Need) error {
 	return nil
 }
 
+// Stale is the refusal when the daemon that serves is not of the installed
+// Centurion, or nil. An update leaves a daemon running, which would take up the
+// new workflows without what they rely on. It starts no daemon and stops none.
+func (c *Client) Stale(ctx context.Context) error {
+	d, err := c.daemon()
+	if err != nil {
+		return err
+	}
+	dc, err := dial(ctx, d.socket(), d.client)
+	if err != nil {
+		return nil
+	}
+	dc.Close()
+	centurion, err := c.find("centurion")
+	if err != nil {
+		return err
+	}
+	out, err := c.command(ctx, centurion, "version")
+	installed, _, _ := strings.Cut(string(out), "\n")
+	if err != nil || installed == "" || dc.server == "" || dc.server == installed {
+		return nil
+	}
+	return fail(ExitOld, "the Centurion daemon that is running is %s, and the installed one is %s; run 'lgs stop centurion', then run this again", dc.server, installed)
+}
+
+// underDaemon is what the engine says when it will not migrate a database that
+// a running daemon serves.
+const underDaemon = "a daemon is serving "
+
+// guarded is that refusal with what to do about it, or nil for another error.
+func guarded(err error) error {
+	_, words, found := strings.Cut(err.Error(), underDaemon)
+	if !found {
+		return nil
+	}
+	return fail(ExitOld, "%s%s; run 'lgs stop centurion', then run this again", underDaemon, strings.TrimSpace(words))
+}
+
 // Start does the work of req and follows it. What can be known early is
 // checked first, and nothing is changed when a check fails.
 func (c *Client) Start(ctx context.Context, req Request) error {
@@ -392,6 +432,15 @@ func (c *Client) StartRun(ctx context.Context, req Request) (string, error) {
 	d, err := c.daemon()
 	if err != nil {
 		return "", err
+	}
+	// Under a daemon of another version nothing is asked of the database: a run
+	// that is open is joined, and none is started.
+	if stale := c.Stale(ctx); stale != nil {
+		if joined, err := c.Join(ctx, req); joined || err != nil {
+			_, _, r, _ := c.active(ctx, req)
+			return r.Run, err
+		}
+		return "", stale
 	}
 	names, err := c.listed(ctx, centurion, req.Workflow)
 	if err != nil {
@@ -521,6 +570,9 @@ func (c *Client) begin(ctx context.Context, d *daemon, dc *conn, centurion strin
 	}
 	for i, name := range names {
 		if _, err := c.command(ctx, centurion, "workflow", "install", name); err != nil {
+			if refusal := guarded(err); refusal != nil {
+				return "", refusal
+			}
 			if i == 0 {
 				return "", fail(ExitNotListed, "Centurion could not take up %s: %v", name, err)
 			}

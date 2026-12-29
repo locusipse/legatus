@@ -91,7 +91,9 @@ type Daemon struct {
 	holds      int
 	started    int // turns so far
 	// Without names operations the welcome leaves out.
-	without   []string
+	without []string
+	// server is the version the welcome names.
+	server    string
 	retired   []string
 	undefined bool
 	// pools are what pool.list answers.
@@ -166,6 +168,9 @@ func (d *Daemon) LoseReplies(n int) { d.mu.Lock(); d.loseReplies = n; d.mu.Unloc
 
 // Pools sets what pool.list answers: each pool as the daemon names it.
 func (d *Daemon) Pools(pools ...any) { d.mu.Lock(); d.pools = pools; d.mu.Unlock() }
+
+// Server is the version the welcome names.
+func (d *Daemon) Server(name string) { d.mu.Lock(); d.server = name; d.mu.Unlock() }
 
 // Without leaves operations out of the welcome.
 func (d *Daemon) Without(ops ...string) { d.mu.Lock(); d.without = ops; d.mu.Unlock() }
@@ -378,8 +383,9 @@ func (d *Daemon) serve(c *client) {
 	d.mu.Lock()
 	d.clients[c] = true
 	offered := slices.DeleteFunc(slices.Clone(ops), func(op string) bool { return slices.Contains(d.without, op) })
+	server := d.server
 	d.mu.Unlock()
-	c.send(map[string]any{"type": "welcome", "protocol": 1, "ops": offered})
+	c.send(map[string]any{"type": "welcome", "protocol": 1, "ops": offered, "server": server})
 	held := 0
 	defer func() {
 		d.mu.Lock()

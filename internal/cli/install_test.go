@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/locusipse/legatus/internal/fakedaemon"
 	fake "github.com/locusipse/legatus/internal/fakerelease"
 )
 
@@ -104,6 +105,29 @@ func TestASettingThatLeadsElsewhereIsNamed(t *testing.T) {
 	for _, args := range [][]string{{"install", "--from-dir", release}, {"check"}, {"ps"}} {
 		if out := lgs(t, args...); !strings.Contains(out, "CENTURION_HOME is set to "+os.Getenv("CENTURION_HOME")) {
 			t.Errorf("lgs %v did not name the setting:\n%s", args, out)
+		}
+	}
+}
+
+// An update leaves a daemon of the earlier release running: it says to stop it,
+// and stops nothing.
+func TestAnUpdateOverARunningDaemonSaysToStopIt(t *testing.T) {
+	installed(t)
+	short, err := os.MkdirTemp("/tmp", "lgu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(short) })
+	t.Setenv("CENTURION_DATABASE", filepath.Join(short, "c.db"))
+	d := fakedaemon.New(t, filepath.Join(short, "c.db.sock"))
+	for _, command := range []string{"install", "update"} {
+		d.Server("centurion 0")
+		if out := lgs(t, command); !strings.Contains(out, "lgs stop centurion") {
+			t.Error(command, out)
+		}
+		d.Server("centurion 1")
+		if out := lgs(t, command); strings.Contains(out, "lgs stop centurion") {
+			t.Error(command, out)
 		}
 	}
 }

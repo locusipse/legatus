@@ -30,6 +30,7 @@ type message struct {
 	Data   json.RawMessage `json:"data"`
 	Reason string          `json:"reason"`
 	Ops    []string        `json:"ops"`
+	Server string
 	// A connection error frame carries these at the top.
 	Code    string `json:"code"`
 	Message string `json:"message"`
@@ -50,10 +51,11 @@ func (e *apiError) Error() string { return e.Message }
 var errQuiet = errors.New("nothing to read")
 
 type conn struct {
-	c    net.Conn
-	buf  []byte
-	next uint64
-	ops  []string
+	c      net.Conn
+	buf    []byte
+	next   uint64
+	ops    []string
+	server string // the version the daemon says it is
 }
 
 // dial connects and says hello as the person at their own terminal.
@@ -76,7 +78,7 @@ func dial(ctx context.Context, socket, client string) (*conn, error) {
 		nc.Close()
 		return nil, err
 	}
-	c.ops = m.Ops
+	c.ops, c.server = m.Ops, m.Server
 	return c, nil
 }
 
