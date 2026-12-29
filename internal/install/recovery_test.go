@@ -175,7 +175,7 @@ func TestGoingForwardNamesWhatWasSetAside(t *testing.T) {
 	*f.said = nil
 	f.install(t, "2", schema("2", 2))
 	t.Log(f.everywhere(t))
-	if !strings.Contains(strings.Join(*f.said, "\n"), "set-aside") {
+	if said := strings.Join(*f.said, "\n"); !strings.Contains(said, "set-aside") || !strings.Contains(said, "https://") {
 		t.Error("run b is hidden and nothing is said")
 	}
 }

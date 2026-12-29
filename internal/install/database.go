@@ -56,6 +56,9 @@ const (
 	cutOff = "after-a-cut-off-update"
 )
 
+// staging ends the name of a file written beside a database, to replace it.
+const staging = ".lgs-restore"
+
 // The names of the two databases in a copy.
 const (
 	engineCopy = "engine.db"
@@ -376,6 +379,12 @@ func (in *Installer) needs(ctx context.Context, old manifest.Manifest, m release
 		return n, err
 	}
 	n.databases = d
+	// What a killed run staged beside the databases; the copy it came from stays.
+	for _, f := range d.byCopy() {
+		if err := ignoreMissing(os.Remove(f[1] + staging)); err != nil {
+			return n, err
+		}
+	}
 	if home, err := service.Database(in.path("centurion")); err == nil && home != d.Lock {
 		in.say("CENTURION_DATABASE names %s, not the database of this install, %s: what is copied or put back is the named one", d.Lock, home)
 	}
@@ -385,6 +394,8 @@ func (in *Installer) needs(ctx context.Context, old manifest.Manifest, m release
 		return n, err
 	}
 	last, known := in.lastOpener(old)
+	// While a restore was owed, the database may have been replaced by hand.
+	owed := j != nil
 	switch {
 	case j != nil && j.To.Centurion == target:
 		n.databases, n.take = j.Databases, j
@@ -395,10 +406,10 @@ func (in *Installer) needs(ctx context.Context, old manifest.Manifest, m release
 		}
 		known = true
 	}
-	if !d.present() || known && last.Centurion == target {
+	if !d.present() || known && last.Centurion == target && !owed {
 		return n, nil
 	}
-	if !known || !older(m.Release, last.Release) {
+	if !known || last.Centurion == target || !older(m.Release, last.Release) {
 		n.keep = &last
 		return n, nil
 	}
@@ -435,9 +446,14 @@ func (in *Installer) keepDatabase(ctx context.Context, d databases, last opener)
 	if release, err = in.quiet(ctx, d); err != nil {
 		return nil, refused(err)
 	}
-	kind := beforeUpdate
+	// A switch that was killed, to another Centurion than the databases are of
+	// or to one it does not name, may have let that one open them.
+	kind, use := beforeUpdate, "for going back"
 	if isFile(in.path(journalName)) {
-		kind = cutOff
+		j, err := in.readJournal()
+		if err != nil || len(j.Centurions) == 0 || slices.ContainsFunc(j.Centurions, func(c string) bool { return c != last.Centurion }) {
+			kind, use = cutOff, "but not for going back: an earlier install was cut off, and the newer Centurion may have opened it"
+		}
 	}
 	dir, err := in.makeCopy(ctx, d, last, kind)
 	if err != nil {
@@ -449,8 +465,8 @@ func (in *Installer) keepDatabase(ctx context.Context, d databases, last opener)
 	if len(all) > 1 {
 		many = fmt.Sprintf("%d copies", len(all))
 	}
-	in.say("kept Centurion's database as it was in %s, for going back; %s holds %s, which lgs does not remove",
-		dir, in.path(copiesDir), many)
+	in.say("kept Centurion's database as it was in %s, %s; %s holds %s, which lgs does not remove",
+		dir, use, in.path(copiesDir), many)
 	return release, nil
 }
 
@@ -479,8 +495,8 @@ func (in *Installer) put(ctx context.Context, j *restore, from string) error {
 	}
 	for _, f := range d.byCopy() {
 		if src := filepath.Join(from, f[0]); isFile(src) {
-			staged = append(staged, f[1]+".lgs-restore")
-			if err := atomicfile.Copy(src, f[1]+".lgs-restore", 0o600); err != nil {
+			staged = append(staged, f[1]+staging)
+			if err := atomicfile.Copy(src, f[1]+staging, 0o600); err != nil {
 				drop()
 				return fmt.Errorf("write %s beside %s: %w; the databases are as they were", src, f[1], err)
 			}
@@ -509,7 +525,7 @@ func (in *Installer) put(ctx context.Context, j *restore, from string) error {
 		}
 		var err error
 		if isFile(filepath.Join(from, f[0])) {
-			err = os.Rename(f[1]+".lgs-restore", f[1])
+			err = os.Rename(f[1]+staging, f[1])
 		} else {
 			err = ignoreMissing(os.Remove(f[1]))
 		}
@@ -566,7 +582,7 @@ func (in *Installer) wentBack(j *restore) {
 }
 
 // takingUp is where the steps are that take up a set-aside copy.
-const takingUp = `"Taking up what was set aside" in docs/install.md of Legatus`
+const takingUp = "https://github.com/locusipse/legatus/blob/main/docs/install.md#taking-up-what-was-set-aside"
 
 // Settle ends what going back owes once an older lgs has installed, or failed
 // to: with its release installed the copy is put in place; else nothing is.
@@ -583,7 +599,8 @@ func (in *Installer) Settle(ctx context.Context) error {
 	now, _ := installed(old)
 	last, err := in.settle(ctx, now.Centurion)
 	if err != nil {
-		return fmt.Errorf("release %s is installed, but Centurion's database was not put back: %w; run 'lgs install' again, or 'lgs update' to return to the newer release", old.Release, err)
+		// bin/lgs may be an older one that knows nothing of this.
+		return fmt.Errorf("release %s is installed, but Centurion's database was not put back: %w; run 'lgs update', then go back again", old.Release, err)
 	}
 	// The release the databases are of stayed: nothing is owed.
 	if last.Centurion == now.Centurion {

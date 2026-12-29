@@ -96,6 +96,8 @@ type Result struct {
 	// HandBack says, with ErrRestart, that the caller runs the older lgs, waits
 	// for it and calls Settle.
 	HandBack bool
+	// Program is then the older lgs to run.
+	Program string
 }
 
 func (in *Installer) say(format string, args ...any) {
@@ -130,6 +132,12 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	if err := in.cleanStaging(); err != nil {
 		return Result{}, err
 	}
+	// Left when a hand over was cut off. The older lgs may be running from it.
+	if !in.Restarted {
+		if err := ignoreMissing(os.Remove(in.path(olderName))); err != nil {
+			return Result{}, err
+		}
+	}
 	j, err := in.readJournal()
 	if err != nil {
 		return Result{}, err
@@ -162,11 +170,18 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 				return Result{}, err
 			}
 		}
+		if handBack {
+			p := in.path(olderName)
+			if err := atomicfile.Copy(program, p, 0o755); err != nil {
+				return Result{}, err
+			}
+			return Result{HandBack: true, Program: p}, ErrRestart
+		}
 		if err := in.replaceProgram(program, old); err != nil {
 			return Result{}, err
 		}
 		in.say("replaced lgs with the copy in release %s", m.Release)
-		return Result{HandBack: handBack}, ErrRestart
+		return Result{}, ErrRestart
 	}
 	assets, err := m.For(in.Platform)
 	if err != nil {

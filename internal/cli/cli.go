@@ -412,16 +412,13 @@ func (a *app) apply(ctx context.Context, in *install.Installer, rel *string) (in
 	if errors.Is(err, install.ErrRestart) {
 		program := filepath.Join(in.Home, "bin", install.Program)
 		if res.HandBack {
+			program = res.Program
 			// The older lgs runs beside this one, which puts the database back
 			// once it has installed.
 			cmd := exec.Command(program, a.args...)
 			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 			cmd.Env = append(os.Environ(), noSelfUpdate+"=1", databaseByCaller+"=1")
-			err := cmd.Run()
-			if err != nil {
-				err = fmt.Errorf("run %s: %w", program, err)
-			}
-			if err = errors.Join(err, in.Settle(ctx)); err == nil {
+			if err = in.HandBack(ctx, cmd); err == nil {
 				// The older lgs has said what there is to say of the install.
 				err = errHandedBack
 			}

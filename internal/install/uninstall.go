@@ -111,6 +111,9 @@ func (in *Installer) Uninstall(ctx context.Context) error {
 	if err := os.RemoveAll(in.path("versions")); err != nil {
 		return fmt.Errorf("remove %s: %w", in.path("versions"), err)
 	}
+	if err := ignoreMissing(os.Remove(in.path(olderName))); err != nil {
+		return err
+	}
 	if err := os.Remove(in.path(journalName)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}

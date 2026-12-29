@@ -312,6 +312,9 @@ func (in *Installer) switchTo(ctx context.Context, m release.Manifest, assets []
 	if err != nil {
 		return abort(err)
 	}
+	if c := centurionOf(m, in.Platform); !slices.Contains(j.Centurions, c) {
+		j.Centurions = append(j.Centurions, c)
+	}
 	if err := in.writeJournal(j); err != nil {
 		return abort(err)
 	}
