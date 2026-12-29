@@ -216,3 +216,40 @@ func TestABuildEndsACommandAtTheProfilesLimit(t *testing.T) {
 	term.Wait("no unit passed")
 	term.Exit()
 }
+
+// A new install has listed what its own workflows name of the machine, so the
+// first build's questions are its own: the profile's and the build's. Neither
+// the draft of a profile, the rehearsal nor the build asks to be allowed the
+// program or the folder they run in.
+func TestTheFirstBuildAsksForNoPermission(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{Assess: map[string][]fakehost.Assess{"desk": {{
+		Commands: []map[string]any{{"argv": []string{"test"}, "heavy": false, "timeout_seconds": 60}}, Why: "A stand-in."}}}})
+	folder, repo := w.desk()
+	if err := os.Remove(profile.Path(folder)); err != nil {
+		t.Fatal(err)
+	}
+	listed := func() string {
+		return w.run(w.root, filepath.Join(w.root, ".legatus", "bin", "centurion"), "grant", "list")
+	}
+	installed := listed()
+	if lines := strings.Count(installed, "\n"); lines != 2 || !strings.Contains(installed, filepath.Join(w.root, ".legatus", "work")) ||
+		!strings.Contains(installed, filepath.Join(w.root, ".legatus", "bin", "lgs")) {
+		t.Fatalf("listed by the install:\n%s", installed)
+	}
+	term := faketerm.Start(t, w.lgsIn(repo, "build"))
+	term.Wait("there is no profile of desk yet")
+	term.Wait("test: light, at most 1m0s")
+	if said := flat(term.Text()); strings.Contains(said, "asks to be allowed") {
+		t.Fatal(said)
+	}
+	approve(term)
+	term.Wait("Approve to start")
+	approve(term)
+	finished(t, term, "Built: shelf.model")
+	if said := flat(term.Text()); strings.Contains(said, "asks to be allowed") {
+		t.Error(said)
+	}
+	if got := listed(); got != installed {
+		t.Errorf("the list grew:\n%s", got)
+	}
+}

@@ -344,6 +344,17 @@ func TestHereStartsFormasExtraction(t *testing.T) {
 	term.Wait("Which projects should be extracted")
 	answer(term, "billing")
 	term.Wait("extracting \"billing\"")
+	// Forma's workflows are not the install's to list, so their first start
+	// asks to be allowed: Forma's home, and the launcher, whose path an update
+	// keeps.
+	term.Wait("asks to be allowed, on this machine")
+	term.Wait("approve")
+	for _, path := range []string{filepath.Join(".legatus", "forma"), filepath.Join(".legatus", "bin", "forma")} {
+		if said := flat(term.Text()); !strings.Contains(said, filepath.Join(w.root, path)) {
+			t.Error("not asked for", path, said)
+		}
+	}
+	approve(term)
 	// Forma's own approval, with the share as its limit. It is rejected.
 	term.Wait("Approve to start")
 	if !strings.Contains(term.Text(), "at most 19.99 USD") {
