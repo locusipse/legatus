@@ -23,8 +23,10 @@ type Grant struct {
 // ours is what starts the label of every table of lgs.
 const ours = "lgs-"
 
-// grantHead is the header of a table of a grant of lgs, as lgs writes it.
-var grantHead = regexp.MustCompile(`^[ \t]*\[[ \t]*(` + GrantFolder + `|` + GrantProgram + `)[ \t]*\.[ \t]*"?(` + ours + `[^"\]]*)"?[ \t]*\][ \t]*(?:#.*)?$`)
+// grantHead is the header of a table of a grant of lgs, as lgs writes it: the
+// labels of earlier lgs, or "lgs-<release> <workflow> <folder|program>". Every
+// other label is a person's.
+var grantHead = regexp.MustCompile(`^[ \t]*\[[ \t]*(` + GrantFolder + `|` + GrantProgram + `)[ \t]*\.[ \t]*"?(` + ours + `(?:work|program|[^ "/]+ [^ "]+ (?:folder|program)))"?[ \t]*\][ \t]*(?:#.*)?$`)
 
 var keyLine = regexp.MustCompile(`^[ \t]*([A-Za-z0-9_-]+)[ \t]*=[ \t]*("(?:[^"\\]|\\.)*"|'[^']*')[ \t]*(?:#.*)?$`)
 
