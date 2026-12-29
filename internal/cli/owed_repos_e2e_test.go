@@ -25,6 +25,7 @@ func (w *world) split() (folder, repo string) {
 	w.run(two, "git", "init", "-q")
 	w.run(two, "git", "commit", "-q", "--allow-empty", "-m", "start")
 	w.forma(two, "project", "add", "--as", "two", "desk")
+	w.profiled(folder, "two")
 	var places []map[string]string
 	for at, r := range []string{"desk", "two", "two"} {
 		places = append(places, map[string]string{"node": partID(at), "repository": r,

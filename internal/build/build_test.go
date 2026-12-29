@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/locusipse/legatus/internal/fakeforma"
+	"github.com/locusipse/legatus/internal/profile"
 )
 
 func TestMain(m *testing.M) {
@@ -160,9 +162,23 @@ func (b *bench) add(name string, evals ...fakeforma.Eval) {
 	b.save()
 }
 
-// call runs a step as a workflow does.
+// call runs a step as a workflow does. A plan that names no profiles is given
+// an approved one of each repository, with no command: lgs build starts no run
+// without.
 func (b *bench) call(name string, input map[string]any) (map[string]any, error) {
 	b.t.Helper()
+	if _, said := input["profiles"]; name == "plan" && !said {
+		all := map[string]profile.Entry{}
+		for _, r := range b.d.Repositories {
+			all[r.Name] = profile.Entry{Repository: r.Name}
+		}
+		data, err := json.Marshal(all)
+		if err != nil {
+			b.t.Fatal(err)
+		}
+		input = maps.Clone(input)
+		input["profiles"] = string(data)
+	}
 	data, err := json.Marshal(input)
 	if err != nil {
 		b.t.Fatal(err)
@@ -433,12 +449,16 @@ func TestACommandIsEndedWithAllItStarted(t *testing.T) {
 	t.Setenv("LEGATUS_HOME", "/nowhere")
 	t.Setenv("FORMA_HOME", "/nowhere")
 	t.Setenv("GIT_DIR", "/nowhere")
+	t.Setenv("CENTURION_HOME", "/nowhere")
+	// Which slots the step holds does reach a command.
+	t.Setenv("CENTURION_POOL_LEASE", "/the/lease")
+	t.Setenv("CENTURION_POOL_DATABASE", "/the/database")
 	dir := t.TempDir()
-	got := RunCommands(context.Background(), dir, Eval{Commands: [][]string{{"sh", "-c", "sleep 30 & wait"}}}, 100*time.Millisecond)
+	got := RunCommands(context.Background(), dir, Eval{Commands: [][]string{{"sh", "-c", "sleep 30 & wait"}}}, lasting(100*time.Millisecond))
 	if got.Status != StatusFail || !strings.Contains(got.Detail, "did not end") {
 		t.Fatalf("%+v", got)
 	}
-	got = RunCommands(context.Background(), dir, Eval{Commands: [][]string{{"sh", "-c", "test -z \"$LEGATUS_HOME$FORMA_HOME$GIT_DIR\" && test \"$GIT_CONFIG_NOSYSTEM\" = 1"}, {"false"}, {"true"}}}, time.Minute)
+	got = RunCommands(context.Background(), dir, Eval{Commands: [][]string{{"sh", "-c", "test -z \"$LEGATUS_HOME$FORMA_HOME$GIT_DIR$CENTURION_HOME\" && test \"$CENTURION_POOL_LEASE $CENTURION_POOL_DATABASE\" = '/the/lease /the/database' && test \"$GIT_CONFIG_NOSYSTEM\" = 1"}, {"false"}, {"true"}}}, lasting(time.Minute))
 	if got.Status != StatusFail || strings.Count(got.Detail, "succeeded") != 1 || !strings.Contains(got.Detail, "`false` failed") {
 		t.Fatalf("%+v", got)
 	}
@@ -1123,5 +1143,140 @@ func TestKeepsAnotherRunnersResultOfWhatNoUnitHas(t *testing.T) {
 		if got["PROD-x:invariant:1"] != StatusPass || got["PROD-x:invariant:2"] != StatusFail || got["PROD-x:invariant:3"] != StatusSkip {
 			t.Fatalf("%v", got)
 		}
+	}
+}
+
+func lasting(d time.Duration) func([]string) time.Duration {
+	return func([]string) time.Duration { return d }
+}
+
+// The steps run a build's commands by the profiles the run was started with,
+// which each is given: nothing on this machine changes them under it.
+func TestABuildRunsItsCommandsByItsProfile(t *testing.T) {
+	b := newBench(t)
+	b.unit("model").Evals = []fakeforma.Eval{command(modelID+":invariant:1", "sleep 3")}
+	b.save()
+	if err := os.WriteFile(filepath.Join(b.code, "Makefile"), []byte("a:\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, b.code, "add", "Makefile")
+	gitIn(t, b.code, "commit", "-q", "-m", "Makefile")
+	profiles := func(seconds int) map[string]any {
+		data, err := json.Marshal(map[string]profile.Entry{"desk": {Repository: "desk",
+			Files:    map[string]string{"Makefile": strings.TrimSpace(gitIn(t, b.code, "rev-parse", "HEAD:Makefile"))},
+			Commands: []profile.Command{{Argv: []string{"sleep"}, TimeoutSeconds: seconds}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return map[string]any{"profiles": string(data)}
+	}
+	// With commands and no profile nothing is planned: as after a change of the
+	// design that gave a repository its first command.
+	none := map[string]any{"project": "PRJ-app", "node": "model", "max_cost_usd": 10, "profiles": ""}
+	if refused, err := b.call("plan", none); err != nil || refused["refused"] != "unprofiled" || refused["cost"] != nil ||
+		!strings.Contains(fmt.Sprint(refused["why"]), "there is no profile of desk yet") || !strings.Contains(fmt.Sprint(refused["why"]), "next lgs build drafts it") {
+		t.Error("a plan with no profile:", refused, err)
+	}
+	b.plan("model")
+	with := profiles(1)
+	with["project"], with["node"], with["max_cost_usd"] = "PRJ-app", "model", 10
+
+	// A commit made while a question waited: the plan does not take the profile.
+	stale := profiles(1)
+	stale["profiles"] = strings.Replace(stale["profiles"].(string), strings.TrimSpace(gitIn(t, b.code, "rev-parse", "HEAD:Makefile")), strings.Repeat("0", 40), 1)
+	stale["project"], stale["node"], stale["max_cost_usd"] = "PRJ-app", "model", 10
+	if refused, err := b.call("plan", stale); err != nil || refused["refused"] != "profile" || !strings.Contains(fmt.Sprint(refused["why"]), "Makefile") {
+		t.Error("the plan took a profile that is out of date:", refused, err)
+	}
+
+	ready := b.step("prepare", "model")
+	// The build changes the file the profile was drawn from.
+	if err := os.WriteFile(filepath.Join(ready["worktree"].(string), "Makefile"), []byte("b:\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	taken := b.step("take", "model")
+	at := map[string]any{"base": taken["base"], "tree": taken["tree"]}
+	checked := b.step("check", "model", at, profiles(1))
+	if said := fmt.Sprint(checked["results"]); !strings.Contains(said, "did not end in 1s") {
+		t.Fatal("check did not end the command at the profile's limit:", said)
+	}
+	at["commands"] = []any{map[string]any{"id": modelID + ":invariant:1", "status": "pass"}}
+	at["checked"], at["verdicts"] = checked["checked"], []any{}
+	if made := b.step("commit", "model", at); made["commit"] == nil {
+		t.Fatal(made)
+	}
+	// The last step runs a unit's commands again when the branch is past its commit.
+	after := strings.TrimSpace(gitIn(t, b.code, "commit-tree", b.branch+"^{tree}", "-p", b.branch, "-m", "after"))
+	gitIn(t, b.code, "update-ref", "refs/heads/"+b.branch, after)
+	recorded := b.step("record", "", profiles(1))
+	if said := fmt.Sprint(recorded["outdated"]); !strings.Contains(said, "Makefile of desk changed") {
+		t.Error("record does not say that the profile's file changed:", said)
+	}
+	if results, data := b.loaded(); results[modelID+":invariant:1"] != StatusFail || !strings.Contains(data, "did not end in 1s") {
+		t.Error("record did not end the command at the profile's limit:", data)
+	}
+}
+
+// A step runs a command the profile marks heavy only when it holds a slot: one
+// that holds none says so, and has run and written nothing.
+func TestAHeavyCommandRunsOnlyInAStepThatHoldsASlot(t *testing.T) {
+	b := newBench(t)
+	ran := filepath.Join(t.TempDir(), "ran")
+	heavy := command(modelID+":invariant:1", "sh")
+	heavy.Commands = [][]string{{"sh", "-c", "echo x >>" + ran}}
+	b.unit("model").Evals = []fakeforma.Eval{heavy}
+	b.save()
+	data, err := json.Marshal(map[string]profile.Entry{"desk": {Repository: "desk",
+		Commands: []profile.Command{{Argv: []string{"sh"}, Heavy: true}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	with := func(held bool, more map[string]any) map[string]any {
+		out := map[string]any{"profiles": string(data), "held": held}
+		maps.Copy(out, more)
+		return out
+	}
+	times := func() int {
+		said, _ := os.ReadFile(ran)
+		return strings.Count(string(said), "x")
+	}
+	needs := func(step, unit string, in map[string]any) {
+		t.Helper()
+		before := times()
+		if got := b.step(step, unit, with(false, in)); got["needs_slot"] != true || times() != before {
+			t.Fatal(step, "ran with no slot:", got, times())
+		}
+	}
+	b.plan("model")
+	ready := b.step("prepare", "model")
+	if err := os.WriteFile(filepath.Join(ready["worktree"].(string), "model.txt"), []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	taken := b.step("take", "model")
+	at := map[string]any{"base": taken["base"], "tree": taken["tree"]}
+	needs("check", "model", at)
+	checked := b.step("check", "model", with(true, at))
+	if times() != 1 {
+		t.Fatal(checked)
+	}
+	at["commands"] = []any{map[string]any{"id": modelID + ":invariant:1", "status": "pass"}}
+	at["verdicts"] = []any{}
+	// What would be committed is not what was checked: the command runs again,
+	// so the commit asks for a slot first. A commit of what was checked takes none.
+	at["checked"] = strings.Repeat("0", 40)
+	needs("commit", "model", at)
+	at["checked"] = checked["checked"]
+	if made := b.step("commit", "model", with(false, at)); made["commit"] == nil || times() != 1 {
+		t.Fatal(made, times())
+	}
+	after := strings.TrimSpace(gitIn(t, b.code, "commit-tree", b.branch+"^{tree}", "-p", b.branch, "-m", "after"))
+	gitIn(t, b.code, "update-ref", "refs/heads/"+b.branch, after)
+	needs("record", "", nil)
+	if results, _ := b.loaded(); len(results) != 0 {
+		t.Fatal("recorded with no slot:", results)
+	}
+	b.step("record", "", with(true, nil))
+	if results, _ := b.loaded(); results[modelID+":invariant:1"] != StatusPass || times() != 2 {
+		t.Fatal(results, times())
 	}
 }

@@ -314,6 +314,126 @@ where it is, or a limit under 1.05 USD in all. A repository that cannot be
 read, such as a shallow clone, stops the builds of its units and of those that
 require them, and no other.
 
+### The profile
+
+The commands a build runs are those the design's evals name. How long each may
+take, and which of them are heavy, is data of the project: its profile. It is
+one file, `legatus/profile.json` in the project's folder in Forma's home, never
+in a repository. Forma does not read it.
+
+A build whose evals name a command in a repository needs a profile of that
+repository that is current. With none, or one that is out of date, `lgs build`
+says so and first runs `legatus/assess`, a run of its own: a model reads the
+build files at the commit that would be built and drafts the profile, code
+checks it, and you approve it at a gate, or reject it with a reason for another
+draft, three in all. Only then is the build planned and its own question asked.
+Unless you approve, no build is started.
+
+The drafts cost at most 3 USD a repository and are taken from `--max-cost`,
+which is all that one `lgs build` spends: the build may then spend what is
+left, and its question says so. They never get the last 1.05 USD, which a
+build needs: a limit too small for both is refused before a model is called.
+What a draft cost is known when its run has ended, and no build starts before.
+Leaving with `q` stops nothing: answer what the run asks, then run `lgs build`
+again. That command, or a later one that finds the run ended, takes what it cost
+off its own limit, until one of them starts the build. A run that failed or was
+stopped says no cost.
+
+### Heavy commands
+
+Commands the profile marks heavy wait for a slot of Centurion's pool `heavy`,
+which every run on the machine shares, as does `centurion pool run`. The pool
+has one slot unless Centurion's `config.toml` sets more under `[pools]`. So
+two projects that build at once run their heavy commands one after the other,
+and a light one is not held up.
+
+- A step that finds a heavy command to run asks for the slot: the checks of a
+  unit, a commit that has to run them again, and the results at the end. A
+  step that runs no command, or light ones only, waits for nothing. A step
+  holds the slot until it ends, so the light commands of a unit that also has
+  a heavy one run while it holds the slot, and others wait for them too.
+- Waiting does not count against the time limit of the step or the run.
+- The run screen says `waiting for a slot of the pool heavy` and who holds it.
+  `lgs centurion pool list` shows everyone in line.
+- A command that itself runs `centurion pool run` runs on its step's slot and
+  does not wait, when the step holds one. Under a command not marked heavy it
+  waits in line, the wait counts against the command's own limit, and the unit
+  can fail with that limit: mark such a command heavy.
+- Waiting and holding are the run's: a daemon killed while a heavy command runs
+  leaves the command running and ends its hold on the slot. The step is run
+  again, so the same command can run beside its first copy until that ends,
+  which with a long command can be hours. End the first one yourself.
+- A Centurion with no pools is refused before anything starts.
+
+```json
+{
+  "schema_version": 1,
+  "profiles": [
+    {
+      "repository": "desk",
+      "branch": "main",
+      "commit": "<the commit it was made at>",
+      "files": { "Makefile": "<git's hash of it>" },
+      "commands": [
+        { "argv": ["make"], "timeout_seconds": 600 },
+        { "argv": ["make", "asan"], "heavy": true, "timeout_seconds": 3300 }
+      ]
+    }
+  ]
+}
+```
+
+- A command of the profile stands for every command that begins with its words;
+  the one with the most words applies. A command no entry covers is light and
+  has five minutes.
+- A command is light unless it is marked `heavy`. A heavy one waits its turn:
+  see [Heavy commands](#heavy-commands).
+- `timeout_seconds` is from 1 to 14100, or 0 or absent for five minutes. A step
+  of a build that runs commands ends after four hours, the making of its
+  worktrees included, so the commands of one step share that: a unit's checks,
+  and at the end of a build the commands of every unit whose results are
+  recorded again. A run is admitted for 24 hours, not counting waits for a
+  slot, which is the most Centurion allows.
+- The profile is out of date when a file in `files` has another hash at the
+  commit to be built. A change to any other file leaves it good.
+- A build file that is added does not make it out of date: `lgs build` says in a
+  line that one is there that was not there when the profile was drafted. To
+  have it drafted again, add that file to the entry's `files` with an empty
+  hash (`"CMakeLists.txt": ""`): the entry is then out of date, and stays until
+  you approve a new one.
+- It is kept for a repository and the branch you have checked out there, or the
+  earlier build branch that a build goes on from. A branch with none uses that
+  of another branch that was made at a commit of its history and whose files
+  still match, the one made nearest, and `lgs build` names it. So a profile made
+  on a sibling, or at a commit that was since amended, rebased or squashed away,
+  does not count for a new branch: it has its own drafted.
+- A branch's entry is the one of its name, also after an amend or a rebase:
+  the files' hashes alone say whether it is out of date. So a name you use again
+  takes the earlier branch's entry.
+- A build branch's number is used again, and a detached HEAD has no name. Their
+  entry is their own only while the commit it was made at is in their history.
+  When a build goes on from a build branch, an entry whose commit your checkout
+  already holds is that of an earlier branch of the same number. `lgs build`
+  says when it uses a profile made for an earlier detached HEAD.
+- It has to be current when the build starts: `lgs build` reads the
+  repositories again after you approve a profile, and the plan checks once
+  more. One that went out of date meanwhile stops the build, and the next
+  `lgs build` drafts it.
+- So after you merge a build branch that changed a build file, the branch you
+  merged into has its profile drafted once more.
+- You may edit the file. One that cannot be read, or has a key that is not
+  known, stops the build and is not written over.
+- `lgs` writes the file and does not commit it: commit it in the project's
+  folder for it to travel with the project.
+- A run keeps the profile it started with: it is part of the run's input, and
+  another `lgs build` does not change it. When the build itself changes a file
+  the profile was drawn from, the result says so, and a later build that starts
+  from that code has it drafted again.
+- A build that first drafts a change of the design takes the profiles before it
+  drafts. When the change gives a repository that has none its first command,
+  the change is made and committed and the run ends before the build's question:
+  the next `lgs build` has the profile drafted, and asks for no change again.
+
 ### What happens
 
 When you answered a question of an earlier build so that the design changes, the
@@ -330,7 +450,7 @@ and no first gate.
    cost, the typical and the most one review can cost, and the most they may
    cost in all, reviews and rounds of fixing included, with what a round
    typically costs. Until you approve, nothing is written in a repository, and
-   no model is called but for the draft above.
+   no model is called but for the draft above and that of a [profile](#the-profile).
 3. Units that do not require each other are built at the same time, four at
    most. Each has a detached worktree under `work/builds/` of the Legatus home.
 4. The builder is a model with no tool. It is given the unit's spec, the names
@@ -643,8 +763,11 @@ One with a character that is not printed is shown quoted.
 Their `HOME` is the run's own, empty at its start, and they get no variable
 whose name starts with `FORMA_`, `LEGATUS_`, `LGS_`, `CENTURION_`, `PLANAR_`,
 `ANTHROPIC_`, `CLAUDE_`, `OPENAI_`, `CODEX_` or `GIT_`, apart from
-`GIT_CONFIG_NOSYSTEM`. Each has five minutes. A command that outlives its run,
-as when the daemon is killed, is not ended.
+`GIT_CONFIG_NOSYSTEM`, `CENTURION_POOL_LEASE` and `CENTURION_POOL_DATABASE`,
+which let a `centurion pool run` use the step's slot. Each has five minutes, or the time the
+[profile](#the-profile) gives it. A command that outlives its run,
+as when the daemon is killed, is not ended, and the step's next try runs it
+again beside it.
 
 ### Limits
 

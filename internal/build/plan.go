@@ -186,6 +186,13 @@ func (x *step) plan() (any, error) {
 		return refusal("uncommitted", "the design has changes that are not committed: commit or restore them in "+x.u.Project.Folder+", then run lgs build again")
 	}
 
+	switch why, err := x.stale(); {
+	case err != nil:
+		return nil, err
+	case why != "":
+		return refusal("profile", why)
+	}
+
 	// Only the units to build and those they wait on can refuse the build.
 	kind, why, in, err := x.u.Ready(x.ctx, x.in.MaxUSD)
 	switch {
@@ -298,6 +305,12 @@ func (x *step) plan() (any, error) {
 		return nil, err
 	}
 	pending := x.pending(owed)
+	switch why, err := x.unprofiled(); {
+	case err != nil:
+		return nil, err
+	case why != "":
+		return refusal("unprofiled", why)
+	}
 	cost += followUp(pending) + triedBefore(owed.patchable())
 	return Planned{
 		Summary: summary, Cost: cost + "\n\nApprove to start.", Graph: x.u.Graph, Branch: branch,
@@ -443,6 +456,12 @@ func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, bran
 	tried := ""
 	if !fix {
 		tried = triedBefore(owed.patchable())
+	}
+	switch why, err := x.unprofiled(); {
+	case err != nil:
+		return nil, err
+	case why != "":
+		return refusal("unprofiled", why)
 	}
 	planned := reviewPlan(most, typical)
 	planned.Again, planned.Fix = recorded != nil, fix

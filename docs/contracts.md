@@ -127,6 +127,16 @@ What a build reads was built and tested against Forma
 | A decision that `cites` a question (`ref`), as `forma intake` shows a decision's manifest | whether the change that follows from an answer was made, also of a question that `forma record <folder> <id> answered` closed without `--answer` |
 | `forma propose --edits` with an added decision and its statement, `forma record <folder> <id> accepted`, `forma spec <copy>` | drafting and making that change, as `lgs repair` does. The specs are written in a copy of the commit and taken over from there |
 | `-h` of `units`, `green`, `results` and `ask` succeeds | refusing an older Forma |
+| A project folder may hold files Forma does not know, in `legatus/`: Forma neither reads nor commits them, and `committed` of `forma units` is of `graph/` alone. Tried against a build of Forma with `project list`, `units`, `green`, `query`, `link list`, `lint`, `fmt`, `spec`, `drop` and `ask -h` | the [profile](running.md#the-profile), `legatus/profile.json` |
+
+For the profile, a build also reads each repository with `symbolic-ref`,
+`ls-tree`, `cat-file`, `rev-parse`, `rev-list` and `merge-base`, and writes
+nothing there.
+The profiles a run starts with are the text `profiles` of its input, which every
+step that runs commands is given.
+A step that holds no slot of the pool `heavy` and finds a heavy command to run
+answers `needs_slot`, and the workflow asks for it again with
+`uses = { heavy = 1 }`.
 
 The record of what is built is the commits of the branches `forma/build-<n>`,
 numbered over all of a project's repositories. One commit is one unit, also
@@ -237,7 +247,10 @@ on the daemon's socket `<database>.sock`, with the scope `local`
 | `centurion.turn@1` over `turn.call` with `response_schema` and `max_budget_usd`; `workflow.children` with narrowed `grants`; `wf.gate`, whose answer has the reason | the model turns and approvals |
 | A run starts at most 64 child runs | putting a large build's units in fewer of them |
 | `centurion --daemon never --database D delivery start <name> --input J --key K --local --wait --json` runs in its own process up to a gate or the end; `gate approve <run> --local`; `workflow install` | a build's rehearsal |
-| `workflow.children` of `legatus/build-draft@1`, `legatus/build-unit@3` and `legatus/review@3`; a bundle's version rises with every change to its files: `legatus/build` is at 5, `legatus/build-draft` at 1, `legatus/build-unit` at 3, `legatus/review` at 3 | the drafts that follow from answers, the units, the patches and the reviews of a build |
+| `workflow.children` of `legatus/build-draft@1`, `legatus/build-unit@5`, `legatus/review@3` and `legatus/assess-draft@2`; a bundle's version rises with every change to its files: `legatus/build` is at 8, `legatus/assess` at 2, `legatus/assess-draft` at 2, `legatus/build-draft` at 1, `legatus/build-unit` at 5, `legatus/review` at 3 | the drafts that follow from answers, the units, the patches and the reviews of a build, and the drafts of a profile |
+| `centurion pool list --help` prints `Usage: centurion pool list `, and `delivery start --help` `Usage: centurion delivery start ` (a command Centurion does not know gets its own help, with status 0); a manifest's `pools` and `engine_version` `lua-5.5-v12`; `uses` of an activity, whose wait counts against no time limit of its attempt or its run | heavy commands waiting their turn |
+| `pool.list` on the socket answers `pools`, each with `name`, `holders` and `waiters` (`run_id`, `label`, `waits_for_slot`); asked only when `welcome.ops` lists it | saying what a run waits for |
+| `CENTURION_POOL_LEASE` and `CENTURION_POOL_DATABASE` in a step's environment, which the commands of its evals keep | a command that runs `centurion pool run` not waiting for its own step |
 | `centurion eval` replays `testdata/<entry>_eval/recordings.jsonl` beside a bundle; a function of an eval's `checks` returns true or false | the evals of the model steps |
 | An agent host is the program `CENTURION_CLAUDE` or `CENTURION_CODEX` names, else `claude` or `codex` on the daemon's `PATH` | checking before a start |
 

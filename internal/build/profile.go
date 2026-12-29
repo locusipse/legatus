@@ -1,0 +1,172 @@
+package build
+
+// What a build takes from the profile of its repositories: how long a command
+// of an eval may take. `lgs build` finds the profiles before it starts the run
+// and puts them in the run's input, from which each step is given them: the run
+// keeps what was approved when it began, whatever another lgs does meanwhile.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/locusipse/legatus/internal/profile"
+	"github.com/locusipse/legatus/internal/tool"
+)
+
+// Commands are those the evals name, by the repository of their unit: of every
+// unit, or with running those of the units a build of the selection may run,
+// which are the selected ones and every one that is built.
+func (a Answer) Commands(running bool) map[string][][]string {
+	out := map[string][][]string{}
+	for _, u := range a.Units {
+		if running && !u.Built.holds() && !slices.Contains(a.Selected, u.Unit) {
+			continue
+		}
+		for _, e := range slices.Concat(u.Evals, u.Shared) {
+			if e.Method != ByCommand {
+				continue
+			}
+			for _, argv := range e.Commands {
+				if !slices.ContainsFunc(out[u.Repository], func(o []string) bool { return slices.Equal(o, argv) }) {
+					out[u.Repository] = append(out[u.Repository], argv)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// profiles are those the run was started with, by repository.
+func (x *step) profiles() (map[string]profile.Entry, error) {
+	out := map[string]profile.Entry{}
+	if x.in.Profiles == "" {
+		return out, nil
+	}
+	if err := json.Unmarshal([]byte(x.in.Profiles), &out); err != nil {
+		return nil, fmt.Errorf("the profiles of the run cannot be read: %w", err)
+	}
+	return out, nil
+}
+
+// errNeedsSlot ends a step that holds no slot of the pool of heavy work before
+// it runs a command the profile marks heavy: the workflow asks for the step
+// again, holding one. So only the steps that run such a command wait, and the
+// steps that decide it are those that know what they are about to run.
+var errNeedsSlot = errors.New("the step needs a slot for a heavy command")
+
+// slot refuses to run evals of a repository with a heavy command among them in
+// a step that holds no slot.
+func (x *step) slot(repository string, evals []Eval) error {
+	if x.in.Held {
+		return nil
+	}
+	all, err := x.profiles()
+	if err != nil {
+		return err
+	}
+	for _, e := range evals {
+		for _, argv := range e.Commands {
+			if profile.Heavy(all[repository].Commands, argv) {
+				return errNeedsSlot
+			}
+		}
+	}
+	return nil
+}
+
+// limits is how long each command of a repository may take.
+func (x *step) limits(repository string) (func([]string) time.Duration, error) {
+	all, err := x.profiles()
+	if err != nil {
+		return nil, err
+	}
+	commands := all[repository].Commands
+	return func(argv []string) time.Duration { return profile.Limit(commands, argv, commandLimit) }, nil
+}
+
+// stale says why the plan cannot run by the profiles the run was started with:
+// a file one was drawn from has another hash at what would be built, as after a
+// commit made while a question waited. "" when none has.
+func (x *step) stale() (string, error) {
+	all, err := x.profiles()
+	if err != nil {
+		return "", err
+	}
+	bases := x.bases()
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		repo, refused := x.repo(name)
+		if refused != nil || bases[name] == "" {
+			continue
+		}
+		changed, err := profile.Changed(x.ctx, repo.Dir, bases[name], all[name].Files)
+		if err != nil {
+			return "", err
+		}
+		if len(changed) > 0 {
+			return fmt.Sprintf("the profile of %s went out of date: %s is not what it was drawn from. Run lgs build again to have it drafted; "+
+				"nothing was built", name, tool.Line(strings.Join(changed, ", "), maxText)), nil
+		}
+	}
+	return "", nil
+}
+
+// unprofiled says which repositories a build would run commands of with no
+// profile, as after a change of the design that gave one its first command: no
+// build runs a command without one. "" when there is none.
+func (x *step) unprofiled() (string, error) {
+	all, err := x.profiles()
+	if err != nil {
+		return "", err
+	}
+	bases := x.bases()
+	var none []string
+	for _, name := range slices.Sorted(maps.Keys(x.u.Commands(true))) {
+		// One that cannot be built from runs nothing.
+		if _, refused := x.repo(name); refused != nil || bases[name] == "" {
+			continue
+		}
+		if _, ok := all[name]; !ok {
+			none = append(none, name)
+		}
+	}
+	if len(none) == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("there is no profile of %s yet, and a build runs no command without one: the next lgs build drafts it",
+		strings.Join(none, ", ")), nil
+}
+
+// outdated says of each repository whose build changed a file its profile was
+// drawn from that it did: the build went on with the profile it began with.
+func (x *step) outdated(ctx context.Context) ([]string, error) {
+	all, err := x.profiles()
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		repo, refused := x.repo(name)
+		if refused != nil {
+			continue
+		}
+		tip, err := x.tip(name)
+		if err != nil || tip == "" {
+			return out, err
+		}
+		changed, err := profile.Changed(ctx, repo.Dir, tip, all[name].Files)
+		if err != nil {
+			return nil, err
+		}
+		if len(changed) > 0 {
+			out = append(out, fmt.Sprintf("%s of %s changed, which its profile was drawn from. The build went on with the profile it began with; "+
+				"an lgs build that starts from this code has it assessed again", tool.Line(strings.Join(changed, ", "), maxText), name))
+		}
+	}
+	return out, nil
+}

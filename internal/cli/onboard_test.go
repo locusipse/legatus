@@ -161,7 +161,7 @@ func TestHereStartsARunAndThenExtracts(t *testing.T) {
 	if err := json.Unmarshal([]byte(l.d.Input("run-1")), &in); err != nil {
 		t.Fatal(err)
 	}
-	if in.Folder != l.root+"/w" || in.MaxCost != 7 || in.Env["LEGATUS_HOME"] != l.root+"/l" {
+	if in.Folder != l.root+"/w" || in.MaxCost != 7 || in.Env["LEGATUS_HOME"] != l.root+"/l" || in.Env["PATH"] == "" {
 		t.Errorf("%+v", in)
 	}
 }

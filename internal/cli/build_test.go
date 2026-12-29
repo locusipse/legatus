@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +17,8 @@ import (
 	"github.com/locusipse/legatus/internal/fakedaemon"
 	"github.com/locusipse/legatus/internal/fakeforma"
 	"github.com/locusipse/legatus/internal/faketerm"
+	"github.com/locusipse/legatus/internal/profile"
+	"github.com/locusipse/legatus/internal/run"
 )
 
 // A builds is the stand-ins of newLinked with a forma that answers from a
@@ -41,18 +44,37 @@ func newBuilds(t *testing.T) *builds {
 		Nodes:        map[string][]string{"model": {"model"}},
 	}
 	b.d.Save(t, b.design)
+	b.profiled(b.d.Folder)
 	if err := os.Remove(l.root + "/bin/forma"); err != nil {
 		t.Fatal(err)
 	}
 	fakeforma.Script(t, l.root+"/bin", b.design)
 	l.write("bin/centurion", `#!/bin/sh
 case "$1 $2" in
-"workflow list") echo '{"format":"centurion.workflows.v1","folders":[],"workflows":[{"name":"legatus/build","entry":"lgs-legatus","problems":[]},{"name":"legatus/build-unit","entry":"lgs-legatus","problems":[]},{"name":"legatus/review","entry":"lgs-legatus","problems":[]}]}' ;;
-"workflow install"|"delivery start") ;;
+"workflow list") echo '{"format":"centurion.workflows.v1","folders":[],"workflows":[{"name":"legatus/build","entry":"lgs-legatus","problems":[]},{"name":"legatus/build-unit","entry":"lgs-legatus","problems":[]},{"name":"legatus/review","entry":"lgs-legatus","problems":[]},{"name":"legatus/assess","entry":"lgs-legatus","problems":[]}]}' ;;
+"workflow install") ;;
+"delivery start") echo 'Usage: centurion delivery start [OPTIONS] <bundle>' ;;
+"pool list") echo 'Usage: centurion pool list [OPTIONS]' ;;
 *) exit 2 ;;
 esac
 `, 0o755)
 	return b
+}
+
+// profiled gives the project an approved profile that is never out of date.
+func (b *builds) profiled(folder string) {
+	b.t.Helper()
+	git := func(args ...string) string {
+		out, err := exec.Command("git", append([]string{"-C", b.code}, args...)...).Output()
+		if err != nil {
+			b.t.Fatal(args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if err := profile.Keep(folder, profile.Entry{Repository: "desk", Branch: git("symbolic-ref", "--short", "HEAD"), Commit: git("rev-parse", "HEAD"),
+		Commands: []profile.Command{}}); err != nil {
+		b.t.Fatal(err)
+	}
 }
 
 // run runs lgs in a folder, outside a terminal.
@@ -391,4 +413,389 @@ func TestABuildOnATerminal(t *testing.T) {
 	term.Wait("Approve to start")
 	decide(term, true, "")
 	finished(t, term, "Nothing is merged or pushed.")
+}
+
+// steps runs a step of a run as Centurion does: the command is given HOME,
+// GIT_CONFIG_NOSYSTEM, what its grant passes on from the daemon's environment
+// and what the run's input holds and the grant allows, and nothing else.
+func (b *builds) steps(bundle string, daemon []string, input map[string]string) func(step string, in map[string]any) map[string]any {
+	b.t.Helper()
+	data, err := os.ReadFile(filepath.Join("../../workflows", bundle, "bundle.json"))
+	if err != nil {
+		b.t.Error(err)
+	}
+	var manifest struct {
+		Grants []struct {
+			Capability string
+			Limits     struct {
+				Env struct{ Pass, Allow []string }
+			}
+		}
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		b.t.Error(err)
+	}
+	// The test program is lgs when this says so.
+	env := []string{commandEnv + "=1", "HOME=" + b.root + "/run-home", "GIT_CONFIG_NOSYSTEM=1"}
+	for _, g := range manifest.Grants {
+		if g.Capability != "process.exec" {
+			continue
+		}
+		for _, v := range daemon {
+			if name, _, _ := strings.Cut(v, "="); slices.Contains(g.Limits.Env.Pass, name) {
+				env = append(env, v)
+			}
+		}
+		for name, value := range input {
+			if !slices.Contains(g.Limits.Env.Allow, name) {
+				b.t.Errorf("%s: the grant does not allow %s, which the input holds", bundle, name)
+			}
+			env = append(env, name+"="+value)
+		}
+	}
+	return func(step string, in map[string]any) map[string]any {
+		said, err := json.Marshal(in)
+		if err != nil {
+			b.t.Error(err)
+		}
+		cmd := b.command("step", step)
+		cmd.Env, cmd.Stdin = env, strings.NewReader(string(said))
+		var out, stderr strings.Builder
+		cmd.Stdout, cmd.Stderr = &out, &stderr
+		answer := map[string]any{}
+		if err := cmd.Run(); err != nil {
+			b.t.Errorf("%s: %v: %s", step, err, stderr.String())
+		} else if err := json.Unmarshal([]byte(out.String()), &answer); err != nil {
+			b.t.Errorf("%s: %v: %s", step, err, out.String())
+		}
+		return answer
+	}
+}
+
+// A build whose repository has no profile, or one that is out of date, says so
+// and has it drafted before it starts. Only an approved one starts the build.
+func TestABuildNeedsACurrentProfile(t *testing.T) {
+	b := newBuilds(t)
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", b.code, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatal(string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	commit := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(b.code, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		git("add", name)
+		git("commit", "-q", "-m", name)
+	}
+	if err := os.Remove(profile.Path(b.d.Folder)); err != nil {
+		t.Fatal(err)
+	}
+	commit("Makefile", "test:\n\ttrue\n")
+	// The script runs in the daemon's goroutine.
+	var approve atomic.Bool
+	var asked atomic.Int32
+	b.linked.d.Script(func(id string) {
+		var in struct {
+			Project      string            `json:"project"`
+			Env          map[string]string `json:"env"`
+			Repositories []unprofiled      `json:"repositories"`
+		}
+		if json.Unmarshal([]byte(b.linked.d.Input(id)), &in) == nil && len(in.Repositories) > 0 {
+			asked.Add(1)
+			if approve.Load() {
+				r := in.Repositories[0]
+				// The steps of the run write it, with the environment Centurion
+				// would give them.
+				step := b.steps("assess", b.command().Env, in.Env)
+				of := map[string]any{"project": in.Project, "repository": r.Name, "branch": r.Branch, "commit": r.Commit}
+				step("assess-read", of)
+				of["commands"] = []profile.Command{{Argv: []string{"true"}, Heavy: true}}
+				step("assess-check", of)
+				step("assess-write", of)
+			}
+		}
+		b.linked.d.End(id, "completed", `{"summary":"Done."}`)
+	}, nil)
+	code, out := b.run(b.code, "build", "app")
+	if code != ExitFailed || !strings.Contains(out, "there is no profile of desk yet") || !strings.Contains(out, "no build was started") || len(b.linked.d.Runs()) != 1 {
+		t.Fatal(code, out, b.linked.d.Runs())
+	}
+	approve.Store(true)
+	if code, out := b.run(b.code, "build", "app"); code != ExitOK || len(b.linked.d.Runs()) != 3 {
+		t.Fatal(code, out, b.linked.d.Runs())
+	}
+	// The run's input holds what was approved.
+	runs := b.linked.d.Runs()
+	var given struct {
+		Profiles string `json:"profiles"`
+	}
+	var held map[string]profile.Entry
+	for _, id := range runs {
+		if err := json.Unmarshal([]byte(b.linked.d.Input(id)), &given); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := json.Unmarshal([]byte(given.Profiles), &held); err != nil || len(held["desk"].Commands) != 1 || !held["desk"].Commands[0].Heavy {
+		t.Fatal(given.Profiles, err)
+	}
+	// A change to another file leaves it good, also on a new branch, which is
+	// told whose it uses.
+	main := git("symbolic-ref", "--short", "HEAD")
+	git("checkout", "-q", "-b", "topic")
+	commit("README.md", "read me")
+	if code, out := b.run(b.code, "build", "app"); code != ExitOK || asked.Load() != 2 ||
+		!strings.Contains(out, "the profile of desk is that of branch "+main+": branch topic has none of its own") {
+		t.Fatal(code, out, asked.Load())
+	}
+	// A build file that is added is said, and the profile stays.
+	commit("CMakeLists.txt", "project(x)\n")
+	if code, out := b.run(b.code, "build", "app"); code != ExitOK || asked.Load() != 2 ||
+		!strings.Contains(out, "CMakeLists.txt of desk: a build file that the profile was not drawn from") || !strings.Contains(out, `"CMakeLists.txt": "" to "files"`) {
+		t.Fatal(code, out, asked.Load())
+	}
+	commit("Makefile", "test:\n\tfalse\n")
+	if code, out := b.run(b.code, "build", "app"); code != ExitOK || !strings.Contains(out, "out of date: Makefile changed") || asked.Load() != 3 {
+		t.Fatal(code, out, asked.Load())
+	}
+}
+
+// A build that goes on from a build branch keeps its profile under that
+// branch: the one of the branch that is checked out stays as it was.
+func TestAProfileOfABuildBranchIsKeptUnderIt(t *testing.T) {
+	b := newBuilds(t)
+	b.committed("model", "forma/build-1")
+	entries, _, _, _, err := profiles(t.Context(), build.Answer{Repositories: []build.Repository{{Name: "desk", Path: b.code, Base: "forma/build-1", From: "forma/build-1"}}})
+	if err != nil || entries != nil {
+		t.Fatal(entries, err) // no unit, no command, no profile
+	}
+	answer := build.Answer{Repositories: []build.Repository{{Name: "desk", Path: b.code, Base: "forma/build-1", From: "forma/build-1"}},
+		Units: []*build.Unit{{Unit: "model", Repository: "desk",
+			Evals: []build.Eval{{Method: build.ByCommand, Commands: [][]string{{"true"}}}}}},
+		Selected: []string{"model"}}
+	answer.Project.Folder = b.d.Folder
+	if err := os.Remove(profile.Path(b.d.Folder)); err != nil {
+		t.Fatal(err)
+	}
+	_, need, _, _, err := profiles(t.Context(), answer)
+	if err != nil || len(need) != 1 || need[0].Branch != "forma/build-1" {
+		t.Fatal(need, err)
+	}
+}
+
+func TestTheHelpOfBuildSaysWhatIsAskedOfAModelFirst(t *testing.T) {
+	b := newBuilds(t)
+	code, out := b.run(b.code, "build", "-h")
+	if code != ExitOK || strings.Contains(out, "no model is called") || !strings.Contains(out, "only to draft a profile") {
+		t.Fatal(code, out)
+	}
+}
+
+// A commit made while a profile waited for approval: no build starts on it, and
+// nothing is drafted again without the person.
+func TestAProfileThatWentOutOfDateWhileItWaitedStartsNoBuild(t *testing.T) {
+	b := newBuilds(t)
+	if err := os.Remove(profile.Path(b.d.Folder)); err != nil {
+		t.Fatal(err)
+	}
+	commit := func(content string) {
+		if err := os.WriteFile(filepath.Join(b.code, "Makefile"), []byte(content), 0o600); err != nil {
+			t.Error(err)
+		}
+		for _, args := range [][]string{{"add", "Makefile"}, {"commit", "-q", "-m", "Makefile"}} {
+			cmd := exec.Command("git", append([]string{"-C", b.code, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Error(string(out))
+			}
+		}
+	}
+	commit("a:\n")
+	b.linked.d.Script(func(id string) {
+		var in struct {
+			Project      string            `json:"project"`
+			Env          map[string]string `json:"env"`
+			Repositories []unprofiled      `json:"repositories"`
+		}
+		if json.Unmarshal([]byte(b.linked.d.Input(id)), &in) == nil && len(in.Repositories) > 0 {
+			r := in.Repositories[0]
+			step := b.steps("assess", b.command().Env, in.Env)
+			commit("b:\n")
+			step("assess-write", map[string]any{"project": in.Project, "repository": r.Name, "branch": r.Branch, "commit": r.Commit})
+		}
+		b.linked.d.End(id, "completed", `{"summary":"Done."}`)
+	}, nil)
+	code, out := b.run(b.code, "build", "app")
+	if code != ExitFailed || !strings.Contains(out, "out of date: Makefile changed") || !strings.Contains(out, "no build was started") || len(b.linked.d.Runs()) != 1 {
+		t.Fatal(code, out, b.linked.d.Runs())
+	}
+}
+
+// An amend while a profile waited, with no file changed: the approved profile
+// is the branch's, and the build starts.
+func TestAnAmendWhileAProfileWaitedStartsTheBuild(t *testing.T) {
+	b := newBuilds(t)
+	if err := os.Remove(profile.Path(b.d.Folder)); err != nil {
+		t.Fatal(err)
+	}
+	commit := func(content string) {
+		if err := os.WriteFile(filepath.Join(b.code, "Makefile"), []byte(content), 0o600); err != nil {
+			t.Error(err)
+		}
+		for _, args := range [][]string{{"add", "Makefile"}, {"commit", "-q", "-m", "Makefile"}} {
+			cmd := exec.Command("git", append([]string{"-C", b.code, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Error(string(out))
+			}
+		}
+	}
+	commit("a:\n")
+	b.linked.d.Script(func(id string) {
+		var in struct {
+			Project      string            `json:"project"`
+			Env          map[string]string `json:"env"`
+			Repositories []unprofiled      `json:"repositories"`
+		}
+		if json.Unmarshal([]byte(b.linked.d.Input(id)), &in) == nil && len(in.Repositories) > 0 {
+			r := in.Repositories[0]
+			step := b.steps("assess", b.command().Env, in.Env)
+			if out, err := exec.Command("git", "-C", b.code, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+				"commit", "-q", "--amend", "-m", "another message").CombinedOutput(); err != nil {
+				t.Error(string(out))
+			}
+			step("assess-write", map[string]any{"project": in.Project, "repository": r.Name, "branch": r.Branch, "commit": r.Commit})
+		}
+		b.linked.d.End(id, "completed", `{"summary":"Done."}`)
+	}, nil)
+	code, out := b.run(b.code, "build", "app")
+	if code != ExitOK || strings.Contains(out, "no build was started") || len(b.linked.d.Runs()) != 2 {
+		t.Fatal(code, out, b.linked.d.Runs())
+	}
+}
+
+// A build that goes on from a build branch whose number was used before is not
+// given the profile of the earlier one, and is told whose it has.
+func TestAReusedBuildBranchGetsNoDeadProfile(t *testing.T) {
+	b := newBuilds(t)
+	git := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", b.code, "-c", "user.name=t", "-c", "user.email=t@example.invalid"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatal(string(out))
+		}
+		return strings.TrimSpace(string(out))
+	}
+	main, head := git("symbolic-ref", "--short", "HEAD"), git("rev-parse", "HEAD")
+	b.committed("model", "forma/build-1")
+	if err := os.Remove(profile.Path(b.d.Folder)); err != nil {
+		t.Fatal(err)
+	}
+	for _, branch := range []string{"forma/build-1", main} {
+		if err := profile.Keep(b.d.Folder, profile.Entry{Repository: "desk", Branch: branch, Commit: head, Commands: []profile.Command{}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answer := build.Answer{Repositories: []build.Repository{{Name: "desk", Path: b.code, Head: head, Base: git("rev-parse", "forma/build-1"), From: "forma/build-1"}},
+		Units:    []*build.Unit{{Unit: "model", Repository: "desk", Evals: []build.Eval{{Method: build.ByCommand, Commands: [][]string{{"true"}}}}}},
+		Selected: []string{"model"}}
+	answer.Project.Folder = b.d.Folder
+	found, _, _, notes, err := profiles(t.Context(), answer)
+	if err != nil || found["desk"].Branch != main || !strings.Contains(strings.Join(notes, "\n"), "is that of branch "+main) {
+		t.Fatal(found, notes, err)
+	}
+}
+
+// drafting scripts the stand-in daemon: an assessment writes the profile and
+// stays open, and a build ends at once. written says that it has.
+func (b *builds) drafting(written chan<- struct{}) {
+	b.t.Helper()
+	b.linked.d.Script(func(id string) {
+		var in struct {
+			Project      string            `json:"project"`
+			Env          map[string]string `json:"env"`
+			Repositories []unprofiled      `json:"repositories"`
+		}
+		if json.Unmarshal([]byte(b.linked.d.Input(id)), &in) != nil || len(in.Repositories) == 0 {
+			b.linked.d.End(id, "completed", `{"summary":"Built."}`)
+			return
+		}
+		r := in.Repositories[0]
+		step := b.steps("assess", b.command().Env, in.Env)
+		of := map[string]any{"project": in.Project, "repository": r.Name, "branch": r.Branch, "commit": r.Commit}
+		step("assess-read", of)
+		of["commands"] = []profile.Command{{Argv: []string{"true"}}}
+		step("assess-check", of)
+		step("assess-write", of)
+		written <- struct{}{}
+	}, nil)
+}
+
+// What drafting costs is known when its run has ended: until then no build
+// starts, and the start that finds it ended takes it off its limit, once.
+func TestAProfileLeftBeforeItsRunEndedIsPaidByTheNextStart(t *testing.T) {
+	b := newBuilds(t)
+	if err := os.Remove(profile.Path(b.d.Folder)); err != nil {
+		t.Fatal(err)
+	}
+	written := make(chan struct{}, 1)
+	b.drafting(written)
+	term := faketerm.Start(t, b.command("build", "app", "--max-cost", "4"))
+	<-written
+	term.Send("q")
+	term.Wait("no build was started")
+	term.Wait("lgs follow run-1 --stop")
+	term.Exit()
+	if n := len(b.linked.d.Runs()); n != 1 {
+		t.Fatal(n, "runs", term.Text())
+	}
+	// Asked again while it has not ended: it is joined, and left again.
+	term = faketerm.Start(t, b.command("build", "app", "--max-cost", "4"))
+	term.Wait("joining it")
+	term.Wait("q leave")
+	term.Send("q")
+	term.Wait("no build was started")
+	term.Exit()
+	if n := len(b.linked.d.Runs()); n != 1 {
+		t.Fatal(n, "runs", term.Text())
+	}
+	b.linked.d.End("run-1", "completed", `{"summary":"Done.","cost_usd":2.5}`)
+	// A limit that what is left of cannot build with starts nothing, and the
+	// draft is still owed when it is asked again.
+	for range 2 {
+		if code, out := b.run(b.code, "build", "app", "--max-cost", "2"); code != ExitFailed || !strings.Contains(out, "drafting the profile cost 2.50 USD of the limit of 2.00") || len(b.linked.d.Runs()) != 1 {
+			t.Fatal(code, out, b.linked.d.Runs())
+		}
+	}
+	code, out := b.run(b.code, "build", "app", "--max-cost", "4")
+	if code != ExitOK || len(b.linked.d.Runs()) != 2 || b.built("run-2").MaxUSD != 1.5 || !strings.Contains(out, "drafting cost $2.50 of the limit of $4.00: $1.50 is left") {
+		t.Fatal(code, out, b.linked.d.Runs())
+	}
+	// It is paid once.
+	if code, out := b.run(b.code, "build", "app", "--max-cost", "4"); code != ExitOK || b.built("run-3").MaxUSD != 4 {
+		t.Fatal(code, out, b.built("run-3").MaxUSD)
+	}
+}
+
+// A Centurion with no pools, which answers --help of a command it does not
+// know with its own help and status 0, is refused before anything starts.
+func TestACenturionWithoutPoolsIsRefused(t *testing.T) {
+	b := newBuilds(t)
+	b.write("bin/centurion", `#!/bin/sh
+for a; do [ "$a" = --help ] && help=1; done
+if [ "$help" ]; then
+	case "$1 $2" in
+	"delivery start") echo 'Usage: centurion delivery start [OPTIONS] <bundle>' ;;
+	*) echo 'Usage: centurion [OPTIONS] <command>' ;;
+	esac
+	exit 0
+fi
+exit 2
+`, 0o755)
+	code, out := b.run(b.code, "build", "app")
+	if code != run.ExitOld || !strings.Contains(out, "centurion is too old for this ('centurion pool list --help'") || len(b.linked.d.Runs()) != 0 {
+		t.Fatal(code, out, b.linked.d.Runs())
+	}
 }

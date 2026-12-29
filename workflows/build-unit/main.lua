@@ -5,7 +5,8 @@
 --
 -- Input: {"project", "graph": the graph hash of the plan, "branch": the build's
 --         branch, "units": [{"unit", "base": the commit it starts from,
---         "waits"}], "budget_usd": the most the turns may cost, "env"}
+--         "waits"}], "budget_usd": the most the turns may cost, "env",
+--         "profiles": as the build was given them, or nothing}
 -- Result: {"units": [{"unit", "state": "built" | "failed" | "cost" | "stop" |
 --          "blocked", "why", "on", "commit", "results": what did
 --          not pass}], "cost_usd", "notes"}. "stop" ends the whole build: the
@@ -212,7 +213,7 @@ local ATTEMPTS, BUILD_TURNS, JUDGE_TURNS = 3, 6, 4
 local TURN_BUDGET, LEAST_BUDGET = 1, 0.05
 -- The commands of a unit's evals run one after another, each with a limit of
 -- its own.
-local CHECK_MS = 3600000
+local CHECK_MS = 14400000
 
 local spent, notes = 0, {}
 -- Of the unit being built.
@@ -223,16 +224,22 @@ local was, findings
 -- Runs one step of lgs for the unit. A step gives the same end when it is run
 -- again, so one whose daemon died is. A step that fails ends its unit, as a
 -- refusal does: the other units of this run go on.
-local function step(name, value, deadline_ms)
+-- A step that finds it has a heavy command to run answers that it needs a slot
+-- of the machine's pool "heavy", and is asked again holding one. It waits for
+-- the slot as long as that takes: the time limit of its attempt starts when it
+-- has it.
+local function step(name, value, deadline_ms, held)
   value = value or {}
+  value.held = held
   value.project, value.unit, value.graph, value.branch = input.project, unit, input.graph, input.branch
+  value.profiles = input.profiles
   steps = steps + 1
   local key = name .. "-" .. steps
   deadline_ms = deadline_ms or 900000
   local answered, lost = workflow.try_activity(key, "centurion.check@1", json.encode({
     name = name, argv = json.array({ "lgs", "step", "build-" .. name }), stdin = json.encode(value), env = input.env,
     deadline_ms = deadline_ms,
-  }), { attempt_timeout_ms = deadline_ms + 60000, retry = { max_attempts = 5 } })
+  }), { attempt_timeout_ms = deadline_ms + 60000, retry = { max_attempts = 5 }, uses = held and { heavy = 1 } or nil })
   if answered == nil then
     local code = type(lost) == "table" and lost.code or lost
     return { refused = "step", why = "the step " .. name .. " did not finish (" .. tostring(code) .. ")" }
@@ -242,7 +249,11 @@ local function step(name, value, deadline_ms)
     local said = ran.stderr.text ~= "" and ran.stderr.text or "no message"
     return { refused = "step", why = "the step " .. name .. " failed: " .. said }
   end
-  return json.decode(ran.stdout.text)
+  local out = json.decode(ran.stdout.text)
+  if out.needs_slot and not held then
+    return step(name, value, deadline_ms, true)
+  end
+  return out
 end
 
 -- How a unit's build ends.

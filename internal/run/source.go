@@ -14,6 +14,7 @@ import (
 	"time"
 
 	etui "github.com/locusipse/etui-go"
+	"github.com/locusipse/legatus/internal/tool"
 )
 
 // How often a followed run is read again with no event, which is how model
@@ -96,6 +97,7 @@ type source struct {
 	turns  string
 	names  map[turnID]string // what each turn asked about works on
 	over   bool              // the final event is made
+	waits  string            // what was last said of the slots steps wait for
 }
 
 func newSource(d *daemon, runID string, view View) *source {
@@ -280,6 +282,17 @@ func (st *stream) refresh(ctx context.Context) error {
 		}
 	}
 
+	of := map[string]bool{s.run: true}
+	for _, r := range now.Runs {
+		of[r.ID] = true
+	}
+	var waits string
+	if !now.Ended {
+		if waits, err = st.waiting(ctx, of); err != nil {
+			return err
+		}
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.over {
@@ -302,6 +315,16 @@ func (st *stream) refresh(ctx context.Context) error {
 		s.turns = list
 		if list != "" {
 			s.emit(etui.Event{Progress: "a model is working: " + list})
+		}
+	}
+	// Said after the models at work, so that the line that stays is the one
+	// that explains why nothing else happens.
+	if waits != s.waits {
+		s.waits = waits
+		if waits != "" {
+			s.emit(etui.Event{Progress: waits})
+		} else if !now.Ended {
+			s.emit(etui.Event{Progress: "no step waits for a slot any more"})
 		}
 	}
 	open := map[string]bool{}
@@ -352,6 +375,61 @@ func (st *stream) refresh(ctx context.Context) error {
 		s.emit(etui.Event{Prompt: &etui.Prompt{ID: g.ID, Kind: kind, Text: g.Prompt, Choices: g.Choices}})
 	}
 	return nil
+}
+
+// waiting says which pool of slots steps of the runs in of wait for, and who
+// holds it, or "" when none waits or the daemon has no pools.
+func (st *stream) waiting(ctx context.Context, of map[string]bool) (string, error) {
+	if !slices.Contains(st.c.ops, "pool.list") {
+		return "", nil
+	}
+	raw, err := st.c.call(ctx, "pool.list", map[string]string{}, st.take)
+	var refused *apiError
+	switch {
+	case errors.As(err, &refused):
+		return "", nil
+	case err != nil:
+		return "", err
+	}
+	type slot struct {
+		Run    string `json:"run_id"`
+		Label  string `json:"label"`
+		ForOne bool   `json:"waits_for_slot"`
+	}
+	var list struct {
+		Pools []struct {
+			Name    string `json:"name"`
+			Holders []slot `json:"holders"`
+			Waiters []slot `json:"waiters"`
+		} `json:"pools"`
+	}
+	if json.Unmarshal(raw, &list) != nil {
+		return "", nil
+	}
+	var said []string
+	for _, p := range list.Pools {
+		if !slices.ContainsFunc(p.Waiters, func(w slot) bool { return w.ForOne && of[w.Run] }) {
+			continue
+		}
+		var by []string
+		for _, h := range p.Holders {
+			switch {
+			case h.Label != "":
+				by = append(by, "the command "+tool.Quoted(h.Label))
+			case of[h.Run]:
+				by = append(by, "another step of this run")
+			default:
+				by = append(by, "a step of run "+tool.Line(h.Run, tool.MaxName))
+			}
+		}
+		line := "waiting for a slot of the pool " + tool.Line(p.Name, tool.MaxName)
+		if len(by) > 0 {
+			slices.Sort(by)
+			line += ", held by " + strings.Join(slices.Compact(by), " and ")
+		}
+		said = append(said, line)
+	}
+	return strings.Join(said, "; "), nil
 }
 
 // working names what a turn works on, "" when that cannot be told, and says

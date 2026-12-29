@@ -107,3 +107,40 @@ func TestAViewThatNamesNothingAsksNothingMore(t *testing.T) {
 		t.Fatal(f.d.Gets("child"))
 	}
 }
+
+func TestALineSaysWhatAStepWaitsFor(t *testing.T) {
+	f, id, join := follower(t, naming)
+	f.d.Add("unit", id)
+	held := func(run string) map[string]any { return map[string]any{"run_id": run, "waits_for_slot": false} }
+	wait := func(run string, forOne bool) map[string]any {
+		return map[string]any{"run_id": run, "waits_for_slot": forOne}
+	}
+	heavy := func(holders, waiters []any) map[string]any {
+		return map[string]any{"name": "heavy", "capacity": 1, "holders": holders, "waiters": waiters}
+	}
+	// Another run holds the slot a step of this one waits for.
+	f.d.Pools(heavy([]any{held("other")}, []any{wait("unit", true), wait("stranger", true)}))
+	r := join()
+	said := func(line string) { r.until(func(e etui.Event) bool { return e.Progress == line }) }
+	said("waiting for a slot of the pool heavy, held by a step of run other")
+	f.d.Pools(heavy([]any{map[string]any{"label": "make test"}}, []any{wait("unit", true)}))
+	said("waiting for a slot of the pool heavy, held by the command \"make test\"")
+	// What waits for something else waits for no slot.
+	f.d.Pools(heavy([]any{held("other")}, []any{wait("unit", false), wait("stranger", true)}))
+	said("no step waits for a slot any more")
+}
+
+func TestADaemonWithNoPoolsIsNotAskedForThem(t *testing.T) {
+	f := newFixture(t)
+	f.d.Without("pool.list")
+	id := f.begin(work)
+	d, err := f.c.daemon()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &reader{t: t, src: newSource(d, id, naming)}
+	r.until(func(e etui.Event) bool { return e.State == etui.Working })
+	if got := f.d.Calls("pool.list"); got != 0 {
+		t.Error("asked", got, "times")
+	}
+}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/locusipse/legatus/internal/fakehost"
 	"github.com/locusipse/legatus/internal/faketerm"
+	"github.com/locusipse/legatus/internal/profile"
 )
 
 const (
@@ -55,6 +56,7 @@ func (w *world) desk() (folder, repo string) {
 		"invariants": []string{"A loan names one book."}})
 	w.forma(folder, "fmt", folder)
 	w.forma(folder, "spec", folder)
+	w.profiled(folder, "desk")
 	w.run(folder, "git", "add", "--all")
 	w.run(folder, "git", "commit", "-q", "-m", "the graph")
 	return folder, repo
@@ -150,4 +152,67 @@ func TestAFailingBuildWithTheRealPrograms(t *testing.T) {
 	if code := term.Exit(); code != ExitFailed || !strings.Contains(flat(term.Text()), "forma/build-2") || strings.Contains(log(), "Build:") {
 		t.Fatalf("exit %d\n%s", code, term.Text())
 	}
+}
+
+// profiled gives a project an approved profile of its repositories, which names
+// no command and is never out of date, so that a build asks only its own
+// questions.
+func (w *world) profiled(folder string, repositories ...string) {
+	w.t.Helper()
+	for _, name := range repositories {
+		// One that is made later is profiled then.
+		repo := filepath.Join(w.root, name)
+		if _, err := os.Stat(filepath.Join(repo, ".git")); err != nil {
+			continue
+		}
+		if err := profile.Keep(folder, profile.Entry{Repository: name, Branch: strings.TrimSpace(w.run(repo, "git", "symbolic-ref", "--short", "HEAD")),
+			Commit: w.head(repo), Commands: []profile.Command{}}); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+}
+
+// With no profile, a build first has one drafted, which the person approves,
+// and then asks its own question.
+func TestABuildDraftsAMissingProfile(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{Assess: map[string][]fakehost.Assess{"desk": {{
+		Commands: []map[string]any{{"argv": []string{"test"}, "heavy": true, "timeout_seconds": 60}}, Why: "A stand-in."}}}})
+	folder, repo := w.desk()
+	if err := os.Remove(profile.Path(folder)); err != nil {
+		t.Fatal(err)
+	}
+	term := faketerm.Start(t, w.lgsIn(repo, "build"))
+	term.Wait("there is no profile of desk yet")
+	term.Wait("test: heavy, at most 1m0s")
+	approve(term)
+	term.Wait("Approve to start")
+	term.Send("q")
+	term.Exit()
+	doc, err := profile.Load(folder)
+	if err != nil || len(doc.Profiles) != 1 || !doc.Profiles[0].Commands[0].Heavy {
+		t.Fatal(doc, err)
+	}
+}
+
+// The time the profile gives a command reaches the steps that run it, through
+// the run's input and the workflows: model's eval passes with five minutes and
+// cannot with one second, so nothing is built.
+func TestABuildEndsACommandAtTheProfilesLimit(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	folder, repo := w.desk()
+	w.node(folder, deskModel, "data-model", "model", deskSystem, map[string]any{"intent": "It is model.",
+		"pattern": map[string]any{"name": "plain", "version": "1"}, "exposes": []any{map[string]any{"names": []string{"Book"}}},
+		"invariants": []string{"`sleep 3` succeeds"}})
+	w.forma(folder, "fmt", folder)
+	w.forma(folder, "spec", folder)
+	w.commit(folder, "a slow eval")
+	if err := profile.Keep(folder, profile.Entry{Repository: "desk", Branch: strings.TrimSpace(w.run(repo, "git", "symbolic-ref", "--short", "HEAD")),
+		Commit: w.head(repo), Commands: []profile.Command{{Argv: []string{"sleep"}, TimeoutSeconds: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	term := faketerm.Start(t, w.lgsIn(repo, "build"))
+	term.Wait("Approve to start")
+	approve(term)
+	term.Wait("no unit passed")
+	term.Exit()
 }

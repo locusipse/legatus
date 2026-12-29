@@ -30,13 +30,17 @@ type Replies struct {
 	CatchUp []CatchUp `json:"catch_up"`
 	// Onboard is the groupings, by the first repository of the facts.
 	Onboard map[string][]Onboard `json:"onboard"`
+	// Assess is the profiles drafted, by repository: the draft after each that
+	// was not taken. One with none gives no command.
+	Assess map[string][]Assess `json:"assess"`
 	// Build is what the builder of a unit writes, by unit: content by path. A
 	// unit with none writes a file of its name. The judge passes every eval,
 	// and fails each when a file it was given holds BROKEN.
 	Build map[string]map[string]string `json:"build"`
 	// Reads is what the builder of a unit asks to open before it writes.
 	Reads map[string][]string `json:"reads"`
-	// BuildUSD is what each turn of a build costs, when it is set.
+	// BuildUSD is what each turn of a build and each draft of a profile costs,
+	// when it is set.
 	BuildUSD float64 `json:"build_usd"`
 	// BuildMS is how long each turn of a build takes, when it is set.
 	BuildMS int `json:"build_ms"`
@@ -129,6 +133,12 @@ type Onboard struct {
 	USD   float64         `json:"usd,omitempty"`
 }
 
+// Assess is one draft of a profile, as the model's object.
+type Assess struct {
+	Commands []map[string]any `json:"commands"`
+	Why      string           `json:"why"`
+}
+
 // Budgets are the cost limits of the turns the script in dir was called for,
 // as given.
 func Budgets(dir string) ([]string, error) {
@@ -198,6 +208,7 @@ type task struct {
 	Last     bool
 	Facts    struct {
 		Repositories []struct{ Repository string }
+		Repository   string // of an assessment
 	}
 }
 
@@ -283,6 +294,12 @@ func answer(file string, in io.Reader, out io.Writer) error {
 		case FailsShape:
 			said, cost = map[string]any{"projects": "none"}, reply.USD
 		}
+	case "assess":
+		reply, _ := pick(r.Assess[x.Facts.Repository], len(x.Feedback))
+		if reply.Commands == nil {
+			reply.Commands = []map[string]any{}
+		}
+		said = map[string]any{"commands": reply.Commands, "why": reply.Why}
 	case "catch-up":
 		reply, ok := pick(r.CatchUp, len(x.Feedback))
 		if !ok {
@@ -442,7 +459,7 @@ func answer(file string, in io.Reader, out io.Writer) error {
 	default:
 		return fmt.Errorf("unknown task %q", x.Task)
 	}
-	if r.BuildUSD > 0 && slices.Contains([]string{"build", "judge", "review", "patch", "gives", "check", "question"}, x.Task) {
+	if r.BuildUSD > 0 && slices.Contains([]string{"assess", "build", "judge", "review", "patch", "gives", "check", "question"}, x.Task) {
 		cost = r.BuildUSD
 	}
 	return standin.Result(out, said, cost)

@@ -19,17 +19,19 @@
 --         "prior": what the latest completed review of this work kept, which
 --         every review of the run goes on from, "did": what recorded runs of the
 --         unit workflow did to units,
+--         "profiles": the profiles of the repositories, as a JSON text, when there
+--         are any: every step and unit run is given it as it is,
 --         "drafts": whether answered questions wait for their change}
 -- What a branch still owes is decided by `lgs step` alone, from the commits, what
 -- the runs did and what Forma holds: this one passes on what its own did.
 -- Every read, check and write is done by `lgs step`.
 local wf = require("centurion.workflow")
 
-local UNIT = "legatus/build-unit@3"
+local UNIT = "legatus/build-unit@5"
 local REVIEW = "legatus/review@3"
 local DRAFT = "legatus/build-draft@1"
 local LEAST_COST, MOST_COST = 0.05, 50
-local CHECK_MS = 3600000
+local CHECK_MS = 14400000
 local AT_ONCE = 4
 -- A run has at most CHILDREN child runs; FIX_ROUNDS rounds of fixing are each
 -- followed by a review.
@@ -72,19 +74,25 @@ end
 -- set, a step that fails is a refusal, so that what is known by then is said.
 -- A step that is run again after a round of fixing has a key of its own.
 local ran_before = {}
-local function step(name, value, deadline_ms, soft)
-  value.project = input.project
+-- A step that finds it has a heavy command to run answers that it needs a slot
+-- of the machine's pool "heavy", and is asked again holding one.
+local function step(name, value, deadline_ms, soft, held)
+  value.project, value.profiles, value.held = input.project, input.profiles, held
   ran_before[name] = (ran_before[name] or 0) + 1
   local key = ran_before[name] > 1 and name .. "-" .. ran_before[name] or name
   local answered, lost = workflow.try_activity(key, "centurion.check@1", json.encode({
     name = name, argv = json.array({ "lgs", "step", "build-" .. name }), stdin = json.encode(value), env = input.env,
     deadline_ms = deadline_ms,
-  }), { attempt_timeout_ms = deadline_ms + 60000, retry = { max_attempts = 5 } })
+  }), { attempt_timeout_ms = deadline_ms + 60000, retry = { max_attempts = 5 }, uses = held and { heavy = 1 } or nil })
   local why = "the step " .. name .. " did not finish"
   if answered ~= nil then
     local ran = json.decode(answered)
     if ran.passed and not ran.stdout.truncated then
-      return json.decode(ran.stdout.text), ran.stdout.text
+      local out = json.decode(ran.stdout.text)
+      if out.needs_slot and not held then
+        return step(name, value, deadline_ms, soft, true)
+      end
+      return out, ran.stdout.text
     end
     why = ran.stderr.text ~= "" and ran.stderr.text or why
   elseif type(lost) == "table" then
@@ -102,6 +110,9 @@ local children = 0
 local function called(before)
   return before > 0 and string.format(" %.2f USD spent.", before) or " No model was called."
 end
+
+-- Whether a drafted change of the design was made and committed.
+local changed = false
 
 -- The changes of the design that follow from answered questions. Answers why
 -- there is nothing to plan, or nil when every answer is followed. by_hand says
@@ -163,7 +174,7 @@ local function follow_answers()
         elseif not applied.applied then
           return applied.why
         end
-        outcome = nil
+        outcome, changed = nil, true
       else
         outcome = "you did not accept the change"
         if answer.reason == nil or answer.reason == "" then
@@ -198,6 +209,15 @@ end
 local prior = kept_of(input.prior)
 local plan, planned = step("plan", { node = input.node, max_cost_usd = math.floor((max_cost - cost) * 100 + 1e-6) / 100,
   recorded = kept_of(input.recorded), did = json.array(input.did or {}), prior = prior }, 900000)
+-- A change of the design gave a repository its first command: the change
+-- stands, and the profile is drafted before the next build, by lgs.
+if plan.refused == "unprofiled" then
+  return wf.finish({
+    project = input.project, state = "not_started", cost_usd = cost,
+    summary = "Nothing was built: " .. plan.why .. "." .. (changed and
+      " The change of the design that follows from what you decided is made and committed." or "") .. called(cost),
+  })
+end
 if plan.refused then
   -- The limit is then what the drafts left of the person's.
   return wf.fail(plan.refused, plan.why .. (cost > 0 and string.format(
@@ -327,7 +347,7 @@ for number, stage in ipairs(plan.stages or {}) do
       budgets[at] = math.floor(spendable * #units / ready * 100) / 100
       items[at] = { key = "b" .. at, input = json.encode({
         project = input.project, graph = plan.graph, branch = plan.branch, units = json.array(list),
-        budget_usd = budgets[at], env = input.env,
+        budget_usd = budgets[at], env = input.env, profiles = input.profiles,
       }) }
     end
     local group = "stage-" .. number
@@ -385,6 +405,8 @@ end
 local branch = plan.branch or ""
 -- What the judges found of units that were checked after a patch.
 local rejudged = {}
+-- The lines of files a profile was drawn from that were said.
+local told = {}
 -- Records what was built as it is now, and removes the worktrees. Also before a
 -- review alone: it reads what the evals give on the code as it is.
 local function record()
@@ -396,6 +418,13 @@ local function record()
     notes[#notes + 1] = "The results were not recorded: " .. recorded.why
     if #failed > 0 then
       notes[#notes + 1] = "A unit listed as failed may be committed: run lgs build again to see."
+    end
+  end
+  -- A build may change a file a profile was drawn from: it is said once.
+  for _, line in ipairs(recorded.outdated or {}) do
+    if not told[line] then
+      told[line] = true
+      notes[#notes + 1] = line
     end
   end
   local cleaned = step("clean", { graph = plan.graph, branch = branch }, 900000, true)
@@ -585,7 +614,7 @@ local function round(number, waves, reserve, allowance, known)
         budgets[at] = math.floor(room * #list / #units * 100) / 100
         items[at] = { key = "b" .. at, input = json.encode({
           project = input.project, graph = plan.graph, branch = branch, fix = true, units = json.array(sent),
-          changed = json.array(names), budget_usd = budgets[at], env = input.env,
+          changed = json.array(names), budget_usd = budgets[at], env = input.env, profiles = input.profiles,
         }) }
       end
       local key = "fix-" .. number .. "-" .. g

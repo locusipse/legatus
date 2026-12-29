@@ -57,6 +57,9 @@ func (w *world) shelf(parts ...part) (folder, repo string) {
 		}
 		w.node(folder, ids[p.name], "library", p.name, deskSystem, more)
 	}
+	// Committed with the design, so that the folder is clean for a test that
+	// looks: lgs itself leaves a profile uncommitted.
+	w.profiled(folder, "desk", "two")
 	w.commitDesign(folder)
 	return folder, repo
 }
@@ -420,6 +423,7 @@ func (w *world) twoRepositories() (repo, two string) {
 	w.run(two, "git", "init", "-q")
 	w.run(two, "git", "commit", "-q", "--allow-empty", "-m", "start")
 	w.forma(two, "project", "add", "--as", "two", "desk")
+	w.profiled(folder, "two")
 	places, err := json.Marshal(map[string]any{"forma": "placement", "version": 1, "places": []map[string]string{
 		{"node": partID(0), "repository": "desk", "path": "model", "language": "go"},
 		{"node": partID(1), "repository": "two", "path": "search", "language": "go"},

@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- The commands a profile marks heavy wait for a slot of Centurion's pool
+  `heavy`, so builds that run at once do not run them side by side, and the run
+  screen says what waits and for whom. `lgs build` now needs a Centurion with
+  pools.
+- What drafting a profile costs is taken from `lgs build --max-cost`.
+- A command of a profile may take up to 14100 seconds, and a step of a build
+  that runs commands four hours, instead of an hour.
+- `lgs build` runs the evals' commands by a profile of each repository: how long
+  each may take, and which are heavy. It is kept in the project's folder, never
+  in a repository. One that is missing, or out of date because a build file it
+  was drawn from changed, is drafted by a model before the build, and you
+  approve it. A build says when a build file is there that the profile was not
+  drawn from, and when it uses the profile of another branch.
+  No command runs without an approved profile: a change of the design that gives
+  a repository its first command is committed, and the next build drafts the
+  profile first.
 - `lgs config` no longer calls Centurion too old, as no version of it has
   `config` yet: it names the `config.toml` to edit. `lgs config check` says
   "1 value is refused" for one.
@@ -10,7 +26,7 @@
   `lgs-<platform>`. A component's archive holds its licence notices when the
   component has them.
 - `lgs config list`, `set`, `unset` and `check` show, set, unset and check the settings of
-  `lgs` and of every tool, through the tool's own `config` command. `config set`
+  `lgs`, Forma and Planar, through the tool's own `config` command. `config set`
   and `unset` change a setting that widens what a run may do only when a person
   at a terminal agrees. The launchers name the install's Centurion and Planar
   Explorer as installed defaults, so your `forma centurion` and `planar

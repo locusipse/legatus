@@ -66,7 +66,7 @@ func (x *step) record() (any, error) {
 				}
 			}
 		}
-		results, err := x.runEvals(ctx, repo, tip, again)
+		results, err := x.runEvals(ctx, r.Name, repo, tip, again)
 		if err != nil {
 			return nil, err
 		}
@@ -92,6 +92,9 @@ func (x *step) record() (any, error) {
 		if err := os.WriteFile(filepath.Join(folder, recordedMark), nil, 0o600); err != nil {
 			return nil, err
 		}
+	}
+	if answer["outdated"], err = x.outdated(ctx); err != nil {
+		return nil, err
 	}
 	return answer, nil
 }

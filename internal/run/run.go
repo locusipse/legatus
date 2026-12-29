@@ -73,6 +73,9 @@ const workDir = "work"
 type Need struct {
 	Tool string
 	Args []string
+	// Says is what the output has to hold, or "": Centurion answers --help of
+	// a command it does not know with its own help and status 0.
+	Says string
 }
 
 // Request is one piece of work.
@@ -248,6 +251,48 @@ type record struct {
 	Limit    string `json:"limit,omitempty"`
 	// Covers are the request's, to find runs that overlap.
 	Covers []string `json:"covers,omitempty"`
+	// Paid says that what the run cost has been counted, and Owed is what runs
+	// before it cost that has not.
+	Paid bool    `json:"paid,omitempty"`
+	Owed float64 `json:"owed_usd,omitempty"`
+}
+
+// Unpaid is the run that last did the work of req, while what it cost has not
+// been counted, or "", with what is owed from runs before it.
+func (c *Client) Unpaid(req Request) (string, float64, error) {
+	_, r, unlock, err := c.claim(req)
+	if err != nil {
+		return "", 0, err
+	}
+	unlock()
+	if r.Run == "" || r.Paid {
+		return "", 0, nil
+	}
+	return r.Run, r.Owed, nil
+}
+
+// Owe keeps with the run id what runs before it cost that is not counted.
+func (c *Client) Owe(req Request, id string, usd float64) error {
+	return c.mark(req, id, func(r *record) { r.Owed = usd })
+}
+
+// Paid keeps that what the run id cost has been counted.
+func (c *Client) Paid(req Request, id string) error {
+	return c.mark(req, id, func(r *record) { r.Paid = true })
+}
+
+// mark changes the record of the work of req while it is that of the run id.
+func (c *Client) mark(req Request, id string, set func(*record)) error {
+	path, r, unlock, err := c.claim(req)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if r.Run != id {
+		return nil
+	}
+	set(&r)
+	return save(path, r)
 }
 
 func newKey() string {
@@ -302,7 +347,8 @@ func (c *Client) Check(ctx context.Context, needs []Need) error {
 		if err != nil {
 			return err
 		}
-		if _, err := c.command(ctx, program, n.Args...); err != nil {
+		out, err := c.command(ctx, program, n.Args...)
+		if err != nil || !strings.Contains(string(out), n.Says) {
 			return fail(ExitOld, "%s is too old for this ('%s %s' failed); run 'lgs update'", n.Tool, n.Tool, strings.Join(n.Args, " "))
 		}
 	}
@@ -312,36 +358,43 @@ func (c *Client) Check(ctx context.Context, needs []Need) error {
 // Start does the work of req and follows it. What can be known early is
 // checked first, and nothing is changed when a check fails.
 func (c *Client) Start(ctx context.Context, req Request) error {
+	_, err := c.StartRun(ctx, req)
+	return err
+}
+
+// StartRun is Start, and says which run did the work, also one that ended
+// badly: "" when there was none.
+func (c *Client) StartRun(ctx context.Context, req Request) (string, error) {
 	if err := c.Check(ctx, req.Needs); err != nil {
-		return err
+		return "", err
 	}
 	for _, h := range req.Hosts {
 		if err := host(h); err != nil {
-			return err
+			return "", err
 		}
 	}
 	centurion, err := c.find("centurion")
 	if err != nil {
-		return err
+		return "", err
 	}
 	d, err := c.daemon()
 	if err != nil {
-		return err
+		return "", err
 	}
 	names, err := c.listed(ctx, centurion, req.Workflow)
 	if err != nil {
-		return err
+		return "", err
 	}
 	dc, err := d.connect(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer dc.Close()
 	id, err := c.begin(ctx, d, dc, centurion, names, req)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return c.follow(ctx, d, id, c.Views[req.Workflow])
+	return id, c.follow(ctx, d, id, c.Views[req.Workflow])
 }
 
 // running reports whether there is a run id that has not ended.
@@ -384,6 +437,31 @@ func (c *Client) active(ctx context.Context, req Request) (*daemon, bool, record
 		return nil, false, record{}, err
 	}
 	return d, true, r, nil
+}
+
+// Result is what the run id finished with, or nil while it has not ended and
+// when it ended with no result.
+func (c *Client) Result(ctx context.Context, id string) (json.RawMessage, error) {
+	d, err := c.daemon()
+	if err != nil {
+		return nil, err
+	}
+	dc, err := d.connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer dc.Close()
+	now, err := get(ctx, dc, id)
+	if err != nil || !now.Ended || len(now.Result) == 0 {
+		return nil, err
+	}
+	var of struct {
+		Result json.RawMessage `json:"result"`
+	}
+	if err := json.Unmarshal(now.Result, &of); err != nil {
+		return nil, err
+	}
+	return of.Result, nil
 }
 
 // Join follows the run that is doing the work of req, and reports whether

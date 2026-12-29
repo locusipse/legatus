@@ -39,7 +39,9 @@ var needBuild = []run.Need{
 	{Tool: "forma", Args: []string{"green", "-h"}},
 	{Tool: "forma", Args: []string{"results", "-h"}},
 	{Tool: "forma", Args: []string{"ask", "-h"}},
-	{Tool: "centurion", Args: []string{"delivery", "start", "--help"}},
+	{Tool: "centurion", Args: []string{"delivery", "start", "--help"}, Says: "Usage: centurion delivery start "},
+	// The pools of slots heavy commands wait in.
+	{Tool: "centurion", Args: []string{"pool", "list", "--help"}, Says: "Usage: centurion pool list "},
 }
 
 // buildBudget is what a build's run keeps more of than other work: every turn
@@ -138,10 +140,14 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 			return err
 		}
 	}
+	// The limit of what the models cost, as it is said before the run starts.
+	limit := func(usd float64) string {
+		return fmt.Sprintf("the models cost at most %.2f USD; planning and the rehearsal call none, and nothing is built before you approve", usd)
+	}
 	// One build of a project at a time.
 	req := run.Request{
 		Workflow: build.Workflow, Work: "build:" + p.ID, Needs: needBuild, Hosts: []string{"claude"}, Budget: buildBudget,
-		Limit: fmt.Sprintf("the models cost at most %.2f USD; planning and the rehearsal call none, and nothing is built before you approve", max),
+		Limit: limit(max),
 	}
 	if args.Stop {
 		return a.stopBuild(ctx, c, t, req, p)
@@ -194,8 +200,11 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		}
 	}
 	if drafts > 0 {
-		req.Limit = fmt.Sprintf("the models cost at most %.2f USD in all; %s; planning and the rehearsal call none, and nothing is built before you approve",
-			max, build.DraftCost(drafts, max))
+		limit = func(usd float64) string {
+			return fmt.Sprintf("the models cost at most %.2f USD in all; %s; planning and the rehearsal call none, and nothing is built before you approve",
+				usd, build.DraftCost(drafts, usd))
+		}
+		req.Limit = limit(max)
 	}
 	var recorded, prior *review
 	var did []build.Did
@@ -289,6 +298,23 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	if err != nil {
 		return err
 	}
+	// Before the one question of the build: the profiles its commands are run by.
+	found, ready, spent, settle, err := a.profiled(ctx, c, p.ID, answer, func() (build.Answer, error) { return t.Units(ctx, p.ID, node, nil) }, env, max)
+	if err != nil || !ready {
+		return err
+	}
+	if spent > 0 {
+		left := cents(math.Max(max-spent, 0))
+		switch kind, why, _, err := answer.Ready(ctx, left); {
+		case err != nil:
+			return err
+		case kind != "":
+			return fmt.Errorf("drafting the profile cost %.2f USD of the limit of %.2f, and of the %.2f left: %s", spent, max, left,
+				strings.TrimSuffix(why, ", and nothing was started"))
+		}
+		req.Limit = fmt.Sprintf("%s. Drafting the profile cost %.2f USD of the limit of %.2f", limit(left), spent, max)
+		max = left
+	}
 	for name, value := range toolCaches(ctx) {
 		env[name] = value
 	}
@@ -298,6 +324,14 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		}
 	}
 	input := map[string]any{"project": p.ID, "node": node, "max_cost_usd": max, "env": env, "did": did, "drafts": drafts > 0}
+	// As a text, which the workflows pass on as it is: an empty list stays one.
+	if len(found) > 0 {
+		data, err := json.Marshal(found)
+		if err != nil {
+			return err
+		}
+		input["profiles"] = string(data)
+	}
 	if prior != nil {
 		prior.Lines = nil
 		input["prior"] = prior
@@ -307,6 +341,10 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		input["recorded"] = recorded
 	}
 	req.Input = input
+	// What a draft that was left cost is in this build's limit: it is paid.
+	if err := settle(); err != nil {
+		return err
+	}
 	err = c.Start(ctx, req)
 	a.tidy(ctx, c, t, req, p.ID)
 	return err
