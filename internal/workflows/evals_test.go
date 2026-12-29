@@ -2,10 +2,10 @@ package workflows_test
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -121,26 +121,24 @@ func TestEvals(t *testing.T) {
 	}
 }
 
-// evalList is what the evals' grants name of the machine, listed in the test's
-// own Centurion home: a test has no person to be asked.
-const evalList = "[grant_folder.\"evals\"]\npath = %q\n\n[grant_program.\"evals\"]\npath = %q\n"
-
-// command is centurion in a home of its own, with host as the model's.
+// command is centurion in a home of its own, with host as the model's. An eval
+// is given the folder and program its grants name on the command line: they
+// hold for that run alone, and nothing is stored.
 func command(t *testing.T, centurion, home, host string, args []string) *exec.Cmd {
 	t.Helper()
-	var paths []any
-	for _, p := range []string{"/var/empty", "/usr/bin/false"} {
-		to, err := filepath.EvalSymlinks(p)
+	var allow []string
+	for _, p := range [][2]string{{"--allow-folder", "/var/empty"}, {"--allow-program", "/usr/bin/false"}} {
+		to, err := filepath.EvalSymlinks(p[1])
 		if err != nil {
 			t.Fatal(err)
 		}
-		paths = append(paths, to)
+		allow = append(allow, p[0], to)
 	}
 	if err := os.MkdirAll(filepath.Join(home, "centurion"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, "centurion", "config.toml"), fmt.Appendf(nil, evalList, paths...), 0o600); err != nil {
-		t.Fatal(err)
+	if i := slices.Index(args, "eval"); i >= 0 {
+		args = slices.Insert(slices.Clone(args), i+1, allow...)
 	}
 	cmd := exec.Command(centurion, args...)
 	cmd.Dir = root
