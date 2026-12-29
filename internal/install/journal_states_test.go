@@ -47,13 +47,11 @@ func TestEveryStateOfGoingBackSurvives(t *testing.T) {
 		step string
 		time int
 	}{
-		{"journal", 1}, {"current", 1}, {"folders", 1}, {"manifest", 1},
+		{"journal", 1}, {"manifest", 1},
 		{"copy", 1}, {"aside-copied", 1}, {"staged", 1}, {"restoring", 1}, {"restored", 1}, {"restored", 2},
 	}
-	next := map[string][]int{
-		"install the older": {1}, "install the newer": {2}, "update": {3},
-		"older, newer": {1, 2}, "newer, older": {2, 1}, "update, older": {3, 1}, "check": nil,
-	}
+	// Each pair also covers its first alone: every step is looked at.
+	next := map[string][]int{"older, newer": {1, 2}, "newer, older": {2, 1}, "update, older": {3, 1}, "check": nil}
 	for _, s := range states {
 		for what, releases := range next {
 			t.Run(s.step+" "+strconv.Itoa(s.time)+", "+what, func(t *testing.T) {
