@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "legatus",
+  "version": "0.1.0",
+  "description": "Read the machine, propose settings of Legatus and its tools, and set them only through lgs config.",
+  "author": {
+    "name": "locusipse"
+  },
+  "repository": "https://github.com/locusipse/legatus",
+  "license": "MIT"
+}

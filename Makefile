@@ -18,14 +18,15 @@ PLANAR_EXPLORER_SRC = build/src/planar-explorer-$(PLANAR_EXPLORER_TAG)
 LINUX_PLATFORMS := $(filter linux-%,$(PLATFORMS))
 DARWIN_PLATFORMS := $(filter darwin-%,$(PLATFORMS))
 
-.PHONY: help check go-check lint release-doctor toolchain-image dist-lgs \
+.PHONY: help check go-check lint plugin-test plugin-test release-doctor toolchain-image dist-lgs \
 	dist-centurion dist-explorer dist-forma dist-planar release-manifest release \
 	release-publish dist-workflows need-release need-centurion-tag need-explorer-tag \
 	need-forma-tags need-planar-tag dist-planar-explorer need-planar-explorer-tag
 
 help:
 	@printf '%s\n' \
-	  'make check            The Go gate and shellcheck' \
+	  'make check            The Go gate, shellcheck and the plugin tests' \
+	  'make plugin-test      Build lgs, then run the model-free tests of the plugin' \
 	  'make go-check         gofmt, go vet, go mod verify, staticcheck and go test -race' \
 	  'make lint             Run shellcheck on every script' \
 	  '' \
@@ -45,7 +46,12 @@ help:
 	  '' \
 	  'PLATFORMS="$(PLATFORMS)" JOBS=$(JOBS)'
 
-check: go-check lint
+check: go-check lint plugin-test
+
+# The plugin's model-free tests. The live ones call models: evals/settings/live.py.
+plugin-test:
+	go build -o build/plugin-test/lgs ./cmd/lgs
+	LGS_BIN="$(CURDIR)/build/plugin-test/lgs" PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s evals/settings -t .
 
 go-check:
 	test -z "$$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }

@@ -32,6 +32,13 @@ commands are gated: an environment variable, a
 flag and an edit of the file are not. `lgs` takes no name or value that starts
 with `-`.
 
+## A skill that proposes values
+
+Legatus's [plugin](../plugins/legatus/README.md) for Claude Code and Codex has
+the skill `/legatus:settings`. It reads the machine and `lgs config list`,
+proposes values, sets what you say yes to that does not widen, and hands you the
+command for each change that does.
+
 ## Settings of lgs
 
 In `config.toml` of the Legatus home. It takes a part of TOML, one line at a time:

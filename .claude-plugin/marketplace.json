@@ -1,0 +1,14 @@
+{
+  "name": "legatus",
+  "owner": {
+    "name": "locusipse"
+  },
+  "description": "The Legatus plugin for Claude Code and Codex.",
+  "plugins": [
+    {
+      "name": "legatus",
+      "source": "./plugins/legatus",
+      "description": "Read the machine, propose settings of Legatus and its tools, and set them only through lgs config."
+    }
+  ]
+}
