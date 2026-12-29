@@ -34,6 +34,9 @@ the plugin from a host with that host's own command.
 
 ## Workflow folders
 
+`install` writes tables of its own into Centurion's `config.toml`: the folders
+of workflows, and [what Legatus's workflows may be granted](#what-an-install-lists-as-allowed).
+
 Centurion reads workflows from the folders its `config.toml` lists
 ([workflow folders](https://github.com/locusipse/centurion/blob/main/docs/guides/workflow-folders.md)).
 `install` and `update` keep one table for each of Forma, Planar and Legatus
@@ -62,11 +65,43 @@ path = "/home/me/.legatus/share/legatus/workflows"
   or a backslash.
 
 Legatus's folder is [workflows/](../workflows) of this repository, released as
-the `legatus` archive without the evals and the rehearsals. Centurion grants a program and a
-folder by absolute path, so the bundles name them `@LGS@` and `@WORK@`, and
-the install writes `bin/lgs` and `work/` of its home there as it unpacks the
-release. Every run of an install writes the same files, so nothing is
-generated when a command runs.
+the `legatus` archive without the evals and the rehearsals. Its bundles name no
+path: each start says which program is `lgs` and which folder it runs in, and
+Centurion fills the grants from that.
+
+## What an install lists as allowed
+
+Centurion lets a run work in a folder, or run a program, only when its
+`config.toml` lists it; a start that needs another waits until you approve it
+at a terminal. An install whose release has Legatus's workflows lists the two
+they name, so that no work of `lgs` asks for them:
+
+```toml
+# Written by lgs: the folder its workflows run in. lgs keeps this table.
+[grant_folder."lgs-work"]
+path = "/home/me/.legatus/work"
+
+# Written by lgs: the program its workflows run. lgs keeps this table.
+[grant_program."lgs-program"]
+path = "/home/me/.legatus/bin/lgs"
+```
+
+- `work/` is where the steps of a run are started. It holds the records of
+  which run does which work.
+- `bin/lgs` is the only program those workflows run. An update keeps the path,
+  so it is not asked about again.
+- Each path is written as it resolves, without links. When the home is moved
+  behind another link, `lgs check` says so and `lgs install` writes it anew.
+- Nothing else is listed. What another workflow needs, Forma's among them,
+  Centurion asks you about.
+- The two are removed with the workflow tables: by `uninstall`, and by going
+  back to a release without them.
+- A listed program may run for any workflow that needs it, and a listed folder
+  holds for all below it. `centurion grant list` shows the list, and
+  `centurion grant remove <label>` takes an entry back; `install` writes these
+  two again.
+
+## The bundles' versions
 
 Centurion freezes what it installed under a name and version, so a changed
 workflow has a new `version` in its `bundle.json`

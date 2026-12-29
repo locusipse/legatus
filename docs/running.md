@@ -57,6 +57,16 @@ A repair, a catch-up and `lgs .` also commit. With no identity for git to
 commit with, they exit 1 before the run starts and before any model is paid
 for. So does `lgs build`.
 
+## What you are asked to allow
+
+A run works only in folders, and runs only programs, that Centurion's
+`config.toml` lists. The install lists
+[those of Legatus's workflows](install.md#what-an-install-lists-as-allowed).
+A workflow of another tool, or one of your own, waits at its start until you
+approve what it names, once: `lgs follow <run>`, or `centurion gate approve
+<run>`, at a terminal. After an update of an install made before the list, each
+such workflow asks once.
+
 ## What a step is given
 
 Centurion gives each run an empty home, so a step reads nothing of yours by

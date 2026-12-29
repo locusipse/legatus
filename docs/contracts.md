@@ -210,6 +210,9 @@ already set wins.
 | The daemon holds `flock` on `<database>.serve.lock` (its process ID inside) and `<database>.centuriond.lock` (`pid N (what)`); a run without a daemon holds the second | ps, stop, migration |
 | `centurion --daemon join --json serve status` prints `{"served":false}` or `{"served":true,"daemon":{"pid","mode","reason","retires_in_ms","holds":[]}}`; `mode` is `on_demand` or `long_running`; `reason` is `within_cooldown` or `none` when idle | ps, stop, migration |
 | `... run list` prints an array of the unfinished runs, each with `id` and `status` | stop, migration |
+| Beside a daemon of another version `run list` is refused; the daemon answers `run.list` with `status` `live` on its socket, as `list` above reads it | stop |
+| `config.toml` lists what a run may be granted as `[grant_folder."<label>"]` and `[grant_program."<label>"]` tables with an absolute `path`; a folder covers all below it, a program that file alone, both compared as the path resolves. `centurion grant list` reads it ([grants](https://github.com/locusipse/centurion/blob/main/docs/guides/grants.md)) | install, uninstall, check, starting work |
+| In the `limits` of a bundle's `needs`, `{"from_input": "<field>"}` is filled from the start's input, a required string of its contract; a run started by another is refused when it needs a capability it is not given | starting work |
 | `... serve stop` returns once the lock is free | stop, migration, uninstall |
 | `centurion version` | check |
 | A program that writes `config.toml` takes an exclusive `flock` on the folder that holds it, the folder of the file a link leads to, then reads, writes beside and renames; a link that leads nowhere is not written. `lgs` does so when it makes the file and when it lists or removes its tables, and Forma, Planar and `lgs` do so for their own settings files. A program or an editor that takes no lock can still overwrite a change | install, uninstall |
