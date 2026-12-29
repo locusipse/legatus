@@ -28,6 +28,14 @@
 - `lgs install`, `update` and `uninstall` take the lock of the settings folder
   while they write Centurion's `config.toml`, so a setting written at the same
   time is not lost, and a failed install puts back only the tables it changed.
+
+## v2027.1.1 (2026-12-29)
+
+A fix release. Centurion, Forma, Planar and Planar Explorer are those of
+2027.1.0.
+
+- Centurion Explorer 0.3.3: with Centurion 0.4.0 its pages showed no gate, so a
+  run waiting for an approval could not be answered there.
 - `lgs stop` waits a few seconds for a daemon that has just ended its work,
   instead of refusing at once: right after `centurion pool run`, Centurion's
   daemon says `active_work` for about a second.

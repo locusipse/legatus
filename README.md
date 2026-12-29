@@ -6,11 +6,14 @@ local services. Each tool also installs and runs without it.
 
 ## Status
 
-Status (2026-12-28): the commands below are built and tested against fake
+Status (2026-12-29): the commands below are built and tested against fake
 tools and local release folders; `.`, `repair`, `catch-up`, `build` and
 following have also been tried against built Forma, Planar and Centurion, with a
-stand-in for the model. So has the screen `lgs` opens alone. The first
-release is 2027.1.0. `.` has run against a real model a few times. `build` has too: once
+stand-in for the model. So has the screen `lgs` opens alone. The latest
+release is 2027.1.1, which fixes `stop` and the gates on Centurion's page;
+what `main` holds beyond it is under "Unreleased" in the
+[changelog](CHANGELOG.md) and not released. `.` has run against a real model
+a few times. `build` has too: once
 on a test design of 12 units, before it reviewed its branch, and three times
 on a test project of five units with planted faults, in which it reviewed,
 asked, drafted a change and patched a unit. `repair` and `catch-up` never have.
