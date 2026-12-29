@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/locusipse/legatus/internal/config"
+	"github.com/locusipse/legatus/internal/manifest"
 )
 
 // standIns is a home with no install and a PATH that holds only the stand-in
@@ -106,11 +107,12 @@ func TestConfigListShowsEveryToolAndWhereEachIsSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(doc.Tools) != 4 || doc.Tools[0].Tool != "lgs" || doc.Tools[0].Document.Settings[0].Source != "default" ||
-		doc.Tools[1].Document == nil || doc.Tools[2].Document == nil || !strings.Contains(doc.Tools[3].Unavailable, "too old") {
+		doc.Tools[1].Document == nil || doc.Tools[2].Document == nil || !strings.Contains(doc.Tools[3].Unavailable, "no settings to show") {
 		t.Errorf("%s", out)
 	}
 	code, out, _ = s.run("config", "list")
-	for _, want := range []string{"build.max_cost", "extract.max_cost", "file HOME/config.toml", "env PLANAR_EXPLORER", "centurion: too old"} {
+	for _, want := range []string{"build.max_cost", "extract.max_cost", "file HOME/config.toml", "env PLANAR_EXPLORER",
+		"centurion: this version has no settings to show here; edit " + filepath.Join(filepath.Dir(s.home), ".centurion", "config.toml")} {
 		if code != ExitOK || !strings.Contains(out, want) {
 			t.Errorf("exit %d, no %q in:\n%s", code, want, out)
 		}
@@ -128,8 +130,51 @@ func TestConfigNamesAMissingToolAndTheOthersWork(t *testing.T) {
 	if code, _, errw := s.run("config", "set", "forma", "planar", "off"); code != ExitNoTool {
 		t.Errorf("missing: exit %d %q", code, errw)
 	}
-	if code, _, errw := s.run("config", "set", "centurion", "a", "b"); code != ExitFailed || !strings.Contains(errw, "too old") {
-		t.Errorf("too old: exit %d %q", code, errw)
+	for _, args := range [][]string{{"set", "centurion", "a", "b"}, {"unset", "centurion", "a"}} {
+		code, _, errw := s.run(append([]string{"config"}, args...)...)
+		if code != ExitFailed || !strings.Contains(errw, "no settings to change here; nothing was changed; edit ") ||
+			strings.Contains(errw, "too old") {
+			t.Errorf("%v: exit %d %q", args, code, errw)
+		}
+	}
+}
+
+// Centurion's file is where Centurion reads it: the home the person set, else
+// the install's, else Centurion's own.
+func TestConfigNamesCenturionsFile(t *testing.T) {
+	s := newStandIns(t, map[string]string{"centurion": tooOld})
+	named := func(want string) {
+		t.Helper()
+		code, out, errw := s.run("config", "check", "centurion")
+		if line := "centurion: this version has no settings to show here; edit " + want + "\n"; code != ExitOK || out != line {
+			t.Errorf("exit %d %q %q, want %q", code, out, errw, line)
+		}
+	}
+	named(filepath.Join(filepath.Dir(s.home), ".centurion", "config.toml"))
+	if err := os.MkdirAll(filepath.Join(s.home, "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.home, "bin", "centurion"), []byte("#!/bin/sh\n"+tooOld), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := manifest.Write(s.home, manifest.Manifest{Home: s.home}); err != nil {
+		t.Fatal(err)
+	}
+	named(filepath.Join(s.home, "centurion", "config.toml"))
+	theirs := filepath.Join(filepath.Dir(s.home), "theirs")
+	t.Setenv("CENTURION_HOME", theirs)
+	named(filepath.Join(theirs, "config.toml"))
+}
+
+func TestConfigCheckCountsRefusedValues(t *testing.T) {
+	for _, c := range []struct{ problems, want string }{
+		{`{"name":"a"}`, "1 value is refused"},
+		{`{"name":"a"},{"name":"b"}`, "2 values are refused"},
+	} {
+		s := newStandIns(t, map[string]string{"forma": `echo '{"format":"config.v1","problems":[` + c.problems + `]}'; exit 1` + "\n"})
+		if code, _, errw := s.run("config", "check", "forma"); code != ExitFailed || !strings.Contains(errw, c.want) {
+			t.Errorf("exit %d %q, want %q", code, errw, c.want)
+		}
 	}
 }
 
