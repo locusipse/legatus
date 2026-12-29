@@ -226,7 +226,16 @@ func (j job) run(ctx context.Context, units int) error {
 		return fmt.Errorf("%s: %w", writing, err)
 	}
 	const loading = "loading the build in Centurion"
-	config := fmt.Sprintf("[workflow_folder.\"lgs-legatus\"]\npath = %q\n", d.path("workflows"))
+	// The list is the rehearsal's own: its workflows, and the stand-in and
+	// folder that they may be granted, and nothing of the person's.
+	config := ""
+	for _, t := range [][3]string{{folders.WorkflowFolder, folders.Label("legatus"), d.path("workflows")},
+		{folders.GrantFolder, folders.WorkLabel, d.path("w")}, {folders.GrantProgram, folders.ProgramLabel, d.path("lgs")}} {
+		var err error
+		if config, err = folders.Set(config, t[0], t[1], t[2]); err != nil {
+			return fmt.Errorf("%s: %w", loading, err)
+		}
+	}
 	if err := os.WriteFile(d.path("c", "config.toml"), []byte(config), 0o600); err != nil {
 		return err
 	}
@@ -235,6 +244,7 @@ func (j job) run(ctx context.Context, units int) error {
 	}
 
 	input, err := json.Marshal(map[string]any{"project": "rehearsal", "node": "", "max_cost_usd": j.MaxUSD, "drafts": true,
+		"lgs": d.path("lgs"), "work": d.path("w"),
 		"env": map[string]string{"LEGATUS_HOME": dir}})
 	if err != nil {
 		return err
@@ -298,8 +308,7 @@ func (j job) run(ctx context.Context, units int) error {
 	return nil
 }
 
-// standIn writes the stand-ins, and a copy of the build's workflows that may
-// run them alone.
+// standIn writes the stand-ins, and a copy of the build's workflows.
 func (j job) standIn(d rehearsal) error {
 	answers, err := json.Marshal(j.Plan)
 	if err != nil {
@@ -321,11 +330,6 @@ func (j job) standIn(d rehearsal) error {
 		if err != nil {
 			return err
 		}
-		if filepath.Base(name) == "bundle.json" {
-			if data, err = granting(data, d.path("lgs"), d.path("w"), name != "build-draft/bundle.json"); err != nil {
-				return fmt.Errorf("%s: %w", name, err)
-			}
-		}
 		if err := os.MkdirAll(filepath.Dir(d.path("workflows", name)), 0o700); err != nil {
 			return err
 		}
@@ -334,34 +338,4 @@ func (j job) standIn(d rehearsal) error {
 		}
 	}
 	return nil
-}
-
-// granting is a bundle whose processes are program alone, in folder. runs says
-// that it is one that runs processes. A bundle whose needs cannot be read is
-// refused: left as it is, it would run the person's program in their folder.
-func granting(bundle []byte, program, folder string, runs bool) ([]byte, error) {
-	var b map[string]any
-	if err := json.Unmarshal(bundle, &b); err != nil {
-		return nil, err
-	}
-	needs, ok := b["needs"].([]any)
-	if _, earlier := b["grants"]; earlier || !ok {
-		return nil, errors.New("it does not list its needs in the form this lgs rehearses; run 'lgs update'")
-	}
-	found := false
-	for _, n := range needs {
-		need, _ := n.(map[string]any)
-		if need["capability"] != "process.exec" {
-			continue
-		}
-		limits, ok := need["limits"].(map[string]any)
-		if !ok {
-			return nil, errors.New("its process.exec need has no limits")
-		}
-		limits["programs"], limits["worktree"], found = []string{program}, folder, true
-	}
-	if runs && !found {
-		return nil, errors.New("it needs no process.exec")
-	}
-	return json.Marshal(b)
 }

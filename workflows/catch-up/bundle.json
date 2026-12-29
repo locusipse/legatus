@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "name": "catch-up",
-  "version": 4,
+  "version": 5,
   "entry": "main.lua",
   "lua_version": "5.5",
   "engine_version": "lua-5.5-v11",
@@ -16,7 +16,9 @@
     "required": {
       "project": "string",
       "max_cost_usd": "number",
-      "env": "object"
+      "env": "object",
+      "lgs": "string",
+      "work": "string"
     }
   },
   "output_contract": {
@@ -40,9 +42,13 @@
     {
       "capability": "process.exec",
       "limits": {
-        "worktree": "@WORK@",
+        "worktree": {
+          "from_input": "work"
+        },
         "programs": [
-          "@LGS@"
+          {
+            "from_input": "lgs"
+          }
         ],
         "env": {
           "allow": [

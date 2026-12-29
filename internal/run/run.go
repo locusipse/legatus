@@ -345,10 +345,11 @@ func save(path string, r record) error {
 	return atomicfile.Write(path, append(data, '\n'), 0o600)
 }
 
-// NeedsManifests is the least Centurion lgs runs its workflows on: the first
-// after 0.4.0, which reads their manifests. It is known by the command that
-// came with them.
-var NeedsManifests = Need{Tool: "centurion", Args: []string{"workflow", "rehearse", "--help"}, Says: "Usage: centurion workflow rehearse ", Help: true}
+// NeedsGrants is the least Centurion lgs runs its workflows on: one that keeps
+// a list of what a run may be granted, and fills a grant from the input of a
+// start. An older one refuses lgs's manifests, or has them granted unasked. It
+// is known by the command that reads the list.
+var NeedsGrants = Need{Tool: "centurion", Args: []string{"grant", "list", "--help"}, Says: "Usage: centurion grant list ", Help: true}
 
 // Check fails when a tool the work needs is missing or too old.
 func (c *Client) Check(ctx context.Context, needs []Need) error {
@@ -371,7 +372,7 @@ func (c *Client) Check(ctx context.Context, needs []Need) error {
 }
 
 // FormaWorkflows fails when the workflows Forma writes are of the form that
-// the Centurion of NeedsManifests does not take: an extraction would be refused
+// the Centurion of NeedsGrants does not take: an extraction would be refused
 // after its turns were paid. Forma writes them into a folder of its own here,
 // and nothing of the person's is touched.
 func (c *Client) FormaWorkflows(ctx context.Context) error {
@@ -578,10 +579,43 @@ func (c *Client) Join(ctx context.Context, req Request) (bool, error) {
 	return true, c.follow(ctx, d, r.Run, c.Views[req.Workflow])
 }
 
+// input is what a run of req is given. Legatus's own workflows are also told
+// which program is lgs and which folder they run it in: their manifests grant
+// those two by these fields. Both are written as they resolve, which is what
+// Centurion compares with what the person has allowed.
+func (c *Client) input(req Request) (json.RawMessage, error) {
+	data, err := json.Marshal(req.Input)
+	if err != nil || !strings.HasPrefix(req.Workflow, "legatus/") {
+		return data, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil || fields == nil {
+		return nil, fmt.Errorf("the input of %s is not an object", req.Workflow)
+	}
+	program := c.Self
+	if _, err := manifest.Read(c.Home); err == nil {
+		program = filepath.Join(c.Home, "bin", "lgs")
+	}
+	work := filepath.Join(c.Home, workDir)
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		return nil, err
+	}
+	for field, path := range map[string]string{"lgs": program, "work": work} {
+		to, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return nil, fmt.Errorf("find %s: %w", path, err)
+		}
+		if fields[field], err = json.Marshal(to); err != nil {
+			return nil, err
+		}
+	}
+	return json.Marshal(fields)
+}
+
 // begin returns the run that does the work: the one already doing it, else a
 // new one.
 func (c *Client) begin(ctx context.Context, d *daemon, dc *conn, centurion string, names []string, req Request) (string, error) {
-	input, err := json.Marshal(req.Input)
+	input, err := c.input(req)
 	if err != nil {
 		return "", err
 	}

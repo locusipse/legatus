@@ -2,6 +2,7 @@ package workflows_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -120,8 +121,27 @@ func TestEvals(t *testing.T) {
 	}
 }
 
+// evalList is what the evals' grants name of the machine, listed in the test's
+// own Centurion home: a test has no person to be asked.
+const evalList = "[grant_folder.\"evals\"]\npath = %q\n\n[grant_program.\"evals\"]\npath = %q\n"
+
 // command is centurion in a home of its own, with host as the model's.
-func command(centurion, home, host string, args []string) *exec.Cmd {
+func command(t *testing.T, centurion, home, host string, args []string) *exec.Cmd {
+	t.Helper()
+	var paths []any
+	for _, p := range []string{"/usr/bin", "/usr/bin/false"} {
+		to, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, to)
+	}
+	if err := os.MkdirAll(filepath.Join(home, "centurion"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "centurion", "config.toml"), fmt.Appendf(nil, evalList, paths...), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command(centurion, args...)
 	cmd.Dir = root
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + home, "TMPDIR=" + home, "CENTURION_HOME=" + filepath.Join(home, "centurion"),
@@ -131,7 +151,7 @@ func command(centurion, home, host string, args []string) *exec.Cmd {
 
 func evaluate(t *testing.T, centurion, home, host string, args []string) {
 	t.Helper()
-	out, err := command(centurion, home, host, args).CombinedOutput()
+	out, err := command(t, centurion, home, host, args).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +173,7 @@ func TestTheChecksOfABuildsTurnsFailAFaultyReply(t *testing.T) {
 	}
 	tmp := t.TempDir()
 	out := filepath.Join(tmp, "out")
-	cmd := command(centurion, tmp, fakehost.Script(t, tmp, faulty), []string{"--daemon", "never", "--database", filepath.Join(tmp, "unused.db"),
+	cmd := command(t, centurion, tmp, fakehost.Script(t, tmp, faulty), []string{"--daemon", "never", "--database", filepath.Join(tmp, "unused.db"),
 		"eval", "--out", out, "--live", "--max-usd", "6", "./build-unit"})
 	said, err := cmd.CombinedOutput()
 	if err == nil {

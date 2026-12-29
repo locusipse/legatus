@@ -31,7 +31,6 @@ import (
 	"github.com/locusipse/legatus/internal/archive"
 	"github.com/locusipse/legatus/internal/atomicfile"
 	"github.com/locusipse/legatus/internal/fetch"
-	"github.com/locusipse/legatus/internal/folders"
 	"github.com/locusipse/legatus/internal/home"
 	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/release"
@@ -496,9 +495,6 @@ func (in *Installer) stage(ctx context.Context, rel string, assets []release.Ass
 		}
 	}
 	if err := atomicfile.Copy(program, filepath.Join(staging, cachedName), 0o755); err != nil {
-		return "", err
-	}
-	if err := in.renderGrants(filepath.Join(staging, release.Workflows, "share", folders.Share(release.Workflows))); err != nil {
 		return "", err
 	}
 	if err := writeFiles(staging); err != nil {

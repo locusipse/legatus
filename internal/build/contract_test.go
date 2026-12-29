@@ -2,11 +2,15 @@ package build
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/locusipse/legatus/internal/folders"
 )
 
 // The files of testdata/contract are the same in forma's repository, where a
@@ -97,5 +101,47 @@ func TestTheAnswerOfGreenOfTheContract(t *testing.T) {
 	}
 	if got := no.Lacking(); !slices.Equal(got, want) {
 		t.Fatalf("got %q\nwant %q", got, want)
+	}
+}
+
+// The rehearsal of a build lists, in its own Centurion home, what the build's
+// workflows name of the machine: its own stand-in for lgs and its own folder,
+// and gives the run those two. So the run is asked for no permission, and what
+// is listed is nothing of the person's.
+func TestTheRehearsalListsItsOwnFolder(t *testing.T) {
+	seen := t.TempDir()
+	j := rehearsalIn(t, "#!/bin/sh\n"+
+		"cp \"$CENTURION_HOME/config.toml\" '"+seen+"/config.toml'\n"+
+		"while [ $# -gt 0 ]; do [ \"$1\" = --input ] && printf %s \"$2\" >'"+seen+"/input'; shift; done\n"+
+		"echo '{\"id\":\"r\",\"status\":\"completed\",\"result\":{\"result\":{\"state\":\"waiting\",\"review\":{\"reviewed\":true}}}}'\n")
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	if tried := worker(t, j, nil); !tried.OK {
+		t.Fatal(tried.Why)
+	}
+	config, err := os.ReadFile(filepath.Join(seen, "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(seen, "input"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input struct{ Lgs, Work string }
+	if err := json.Unmarshal(data, &input); err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(input.Lgs) != "lgs" || filepath.Base(input.Work) != "w" || filepath.Dir(input.Lgs) != filepath.Dir(input.Work) {
+		t.Fatalf("lgs %q, work %q", input.Lgs, input.Work)
+	}
+	for kind, w := range map[string][2]string{
+		folders.GrantFolder: {folders.WorkLabel, input.Work}, folders.GrantProgram: {folders.ProgramLabel, input.Lgs},
+	} {
+		if got, ok := folders.Get(string(config), kind, w[0]); !ok || got != w[1] {
+			t.Errorf("%s: %q %v, not %q:\n%s", kind, got, ok, w[1], config)
+		}
+	}
+	if n := strings.Count(string(config), "[grant_"); n != 2 {
+		t.Errorf("%d grants:\n%s", n, config)
 	}
 }

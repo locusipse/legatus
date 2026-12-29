@@ -38,7 +38,7 @@ var needBuild = append(slices.Clip(needBuildForma), []run.Need{
 	{Tool: "centurion", Args: []string{"delivery", "start", "--help"}, Says: "Usage: centurion delivery start "},
 	// The pools of slots heavy commands wait in.
 	{Tool: "centurion", Args: []string{"pool", "list", "--help"}, Says: "Usage: centurion pool list "},
-	run.NeedsManifests,
+	run.NeedsGrants,
 }...)
 
 // needBuildForma are needed to say which project is built, also to stop its
