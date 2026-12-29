@@ -96,10 +96,23 @@ path = "/home/me/.legatus/bin/lgs"
   Centurion asks you about.
 - The two are removed with the workflow tables: by `uninstall`, and by going
   back to a release without them.
-- A listed program may run for any workflow that needs it, and a listed folder
-  holds for all below it. `centurion grant list` shows the list, and
-  `centurion grant remove <label>` takes an entry back; `install` writes these
-  two again.
+- `centurion grant list` shows the list, and `centurion grant remove <label>`
+  takes an entry back; `install` writes these two again.
+
+### What listing `lgs` allows
+
+A listed folder holds for all below it. A listed program is not held to that
+folder, or to anything: `lgs` runs other commands. So **any installed workflow,
+Legatus's or not, whose manifest needs `work/` and `bin/lgs` starts without a
+question, and can run**:
+
+- any command line, as you, with `lgs centurion pool run -- <program>`, which
+  reads and writes wherever you may, outside `work/` too;
+- the tools' own commands, with `lgs centurion ...`, `lgs forma ...`,
+  `lgs planar ...` and the rest of `lgs`.
+
+Install a workflow with the same care as a program you run yourself. Removing
+the two entries makes Centurion ask again before such a start, Legatus's too.
 
 ## The bundles' versions
 

@@ -129,7 +129,7 @@ const evalList = "[grant_folder.\"evals\"]\npath = %q\n\n[grant_program.\"evals\
 func command(t *testing.T, centurion, home, host string, args []string) *exec.Cmd {
 	t.Helper()
 	var paths []any
-	for _, p := range []string{"/usr/bin", "/usr/bin/false"} {
+	for _, p := range []string{"/var/empty", "/usr/bin/false"} {
 		to, err := filepath.EvalSymlinks(p)
 		if err != nil {
 			t.Fatal(err)
