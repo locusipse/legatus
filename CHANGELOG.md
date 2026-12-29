@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `lgs install`, `update` and `uninstall` take the lock of the settings folder
+  while they write Centurion's `config.toml`, so a setting written at the same
+  time is not lost, and a failed install puts back only the tables it changed.
+
 ## v2027.1.0 (2026-12-28)
 
 - The commands a profile marks heavy wait for a slot of Centurion's pool

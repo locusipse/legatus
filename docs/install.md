@@ -39,8 +39,13 @@ path = "/home/me/.legatus/share/legatus/workflows"
   with a release. A release without a folder for a tool removes its table.
 - Only tables headed `lgs-<tool>` are written or removed. Every other byte of
   the file stays, including the settings brought from `~/.centurion`.
-- A new table goes at the end of the file. A failed install puts the file
-  back. `uninstall` removes the tables.
+- A new table goes at the end of the file. A failed install puts back the
+  tables it changed, and only those: what was written into the file meanwhile
+  stays. `uninstall` removes the tables.
+- `lgs` holds the [lock of the settings folder](contracts.md#centurion) while
+  it writes the file, so it waits for another program that writes it, and says
+  so when the wait lasts more than a second. A table the undo of a failed
+  install cannot put back is named.
 - A table is left alone, and reported, when it holds a key `lgs` did not
   write, when `workflow_folder` is written as anything but
   `[workflow_folder."<name>"]` tables, or when the home's path holds a quote
