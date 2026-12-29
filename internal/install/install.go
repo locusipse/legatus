@@ -153,10 +153,8 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	if old.Release != "" && !in.Restarted && !sameContent(program, in.Self) {
 		// The older lgs may know nothing of the database: what it needs is
 		// done before it takes over.
-		if older(m.Release, old.Release) {
-			if err := in.goBackBefore(ctx, old, m, program, tmp); err != nil {
-				return Result{}, err
-			}
+		if err := in.goBackBefore(ctx, old, m, program, tmp); err != nil {
+			return Result{}, err
 		}
 		if err := in.replaceProgram(program, old); err != nil {
 			return Result{}, err
@@ -215,10 +213,13 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 
 	// The database, before the programs that would open it change.
 	unquiet, undoDatabase := func() {}, func() error { return nil }
-	if old.Release != "" && older(m.Release, old.Release) {
-		undoDatabase, err = in.goBack(ctx, old, m.Release, root)
-	} else {
-		unquiet, err = in.keepDatabase(ctx, old, m)
+	what, d, last, err := in.needs(old, m)
+	switch {
+	case err != nil:
+	case what == takeCopy:
+		undoDatabase, err = in.goBack(ctx, old, m, d, last, root)
+	case what == keepCopy:
+		unquiet, err = in.keepDatabase(ctx, d, last)
 	}
 	if err != nil {
 		p.dropStagedShares()
@@ -259,6 +260,7 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, errors.Join(err, undoDir(), undoDatabase())
 	}
+	in.forgetOpener()
 	unquiet()
 	unquiet = func() {}
 	in.carry(ctx, old, m.Release, formaBefore, tmp)
@@ -441,6 +443,10 @@ func (in *Installer) fetchProgram(ctx context.Context, rel, tmp string) (string,
 // goBackBefore makes the database one that release m opens, with the programs
 // of m unpacked aside to try it with.
 func (in *Installer) goBackBefore(ctx context.Context, old manifest.Manifest, m release.Manifest, program, tmp string) error {
+	what, d, last, err := in.needs(old, m)
+	if err != nil || what != takeCopy {
+		return err
+	}
 	assets, err := m.For(in.Platform)
 	if err != nil {
 		return err
@@ -460,7 +466,7 @@ func (in *Installer) goBackBefore(ctx context.Context, old manifest.Manifest, m 
 		}
 		defer os.RemoveAll(root)
 	}
-	_, err = in.goBack(ctx, old, m.Release, root)
+	_, err = in.goBack(ctx, old, m, d, last, root)
 	return err
 }
 

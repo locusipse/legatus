@@ -12,7 +12,7 @@
   `lgs` needs a Centurion with `centurion grant carry`, and refuses an older one
   before anything starts.
 - **An update keeps a copy of Centurion's database and store**, with the daemon
-  stopped, and going back to a release that cannot read the newer database puts
+  stopped, and going back to a release with another Centurion puts
   that copy in place; the newer files are kept, not deleted ([the database and
   going back](docs/install.md#the-database-and-going-back)).
 - The evals of the workflows name the folder and program they may use on the

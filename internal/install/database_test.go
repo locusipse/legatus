@@ -129,7 +129,7 @@ func TestGoingBackTakesTheCopyAndLosesNothing(t *testing.T) {
 	if got, want := f.kept(t, setAside), []string{"2: a b"}; !slices.Equal(got, want) {
 		t.Errorf("set aside: %q", got)
 	}
-	if said := strings.Join(*f.said, "\n"); !strings.Contains(said, "is now as it was before the update from release 1") || !strings.Contains(said, "open again") {
+	if said := strings.Join(*f.said, "\n"); !strings.Contains(said, "is now as release 1 left it") || !strings.Contains(said, "open again") {
 		t.Error(said)
 	}
 	f.run(t, 1, "c")
@@ -155,16 +155,94 @@ func TestGoingBackTakesTheCopyAndLosesNothing(t *testing.T) {
 	}
 }
 
-// A release that opens the databases as they stand keeps them.
-func TestGoingBackKeepsADatabaseTheOlderReleaseOpens(t *testing.T) {
+// sameCenturion makes release rel of dir one that has the Centurion of version.
+func sameCenturion(t *testing.T, dir, rel, version string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "release.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Replace(string(data), "asset centurion "+rel+" ", "asset centurion "+version+" ", 1)
+	write(t, filepath.Join(dir, "release.txt"), text)
+	sums, err := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(string(sums), "\n")
+	write(t, filepath.Join(dir, "SHA256SUMS"), fake.Sum([]byte(text))+"  release.txt\n"+rest)
+	return dir
+}
+
+// Releases with one Centurion share the databases: no copy is made between
+// them, and going back keeps what stands. A copy made before the update from
+// one of them serves the others.
+func TestReleasesWithOneCenturionShareTheDatabase(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "1", schema("1", 1))
+	f.run(t, 1, "a")
+	two := sameCenturion(t, releaseDir(t, "2", schema("2", 1)), "2", "1")
+	if _, err := f.installer(two).Install(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.run(t, 1, "b")
+	f.install(t, "1", schema("1", 1))
+	f.has(t, "a b")
+	if got := append(f.kept(t, beforeUpdate), f.kept(t, setAside)...); len(got) != 0 {
+		t.Errorf("%q", got)
+	}
+	if _, err := f.installer(two).Install(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.install(t, "3", schema("3", 3))
+	f.run(t, 3, "c")
+	f.install(t, "1", schema("1", 1))
+	f.has(t, "a b")
+}
+
+// What is stored can change with no change of schema: an older release with
+// another Centurion gets the copy also when it would open what stands.
+func TestGoingBackTakesTheCopyAlsoWhenTheSchemaDidNotChange(t *testing.T) {
 	f := newFixture(t)
 	f.install(t, "1", schema("1", 1))
 	f.run(t, 1, "a")
 	f.install(t, "2", schema("2", 1))
 	f.run(t, 1, "b")
 	f.install(t, "1", schema("1", 1))
-	f.has(t, "a b")
-	if got := f.kept(t, setAside); len(got) != 0 {
+	f.has(t, "a")
+	if got, want := f.kept(t, setAside), []string{"2: a b"}; !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+}
+
+// uninstall keeps the data, and which release opened it: an install after it
+// copies the database, or takes the copy, as an update does.
+func TestAnInstallAfterUninstallKeepsAndTakesCopies(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "1", schema("1", 1))
+	f.run(t, 1, "a")
+	uninstall := func() {
+		t.Helper()
+		if err := f.installer("").Uninstall(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	uninstall()
+	f.install(t, "2", schema("2", 2))
+	if got, want := f.kept(t, beforeUpdate), []string{"1: a"}; !slices.Equal(got, want) {
+		t.Fatalf("%q", got)
+	}
+	f.run(t, 2, "b")
+	uninstall()
+	f.install(t, "1", schema("1", 1))
+	f.has(t, "a")
+}
+
+// A database nothing says anything of is copied before a release opens it.
+func TestADatabaseOfNoKnownReleaseIsCopied(t *testing.T) {
+	f := newFixture(t)
+	f.run(t, 1, "a")
+	f.install(t, "2", schema("2", 2))
+	if got, want := f.kept(t, beforeUpdate), []string{": a"}; !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}
 }
@@ -185,8 +263,8 @@ func TestGoingBackWithoutACopyIsRefused(t *testing.T) {
 	f.install(t, "2", schema("2", 2))
 	f.run(t, 2, "a")
 	before := f.files(t)
-	err := f.to(t, "1", schema("1", 1))
-	wantError(t, err, "release 1 cannot open Centurion's database (error: applied migration 2 is missing from the source)")
+	err := f.to(t, "1", schema("1", 2))
+	wantError(t, err, "release 1 has another Centurion than the one that last opened Centurion's database")
 	wantError(t, err, "nothing was changed")
 	if after := f.files(t); after != before {
 		t.Errorf("changed:\n%s\nwas:\n%s", after, before)
@@ -339,6 +417,16 @@ func TestGoingBackToAnOlderLgsTakesTheCopyFirst(t *testing.T) {
 	if got, want := f.kept(t, setAside), []string{"2: a b"}; !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}
+	older := f.installer(releaseDir(t, "1", schema("1", 1)))
+	older.Restarted = true
+	write(t, older.Self, "another lgs")
+	if _, err := older.Install(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.kept(t, setAside); len(got) != 1 {
+		t.Errorf("set aside twice: %q", got)
+	}
+	f.has(t, "a")
 }
 
 // files is the snapshot of the home without SQLite's shared memory, which

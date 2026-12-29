@@ -170,20 +170,22 @@ before anything is paid, in either order:
 
 ## The database and going back
 
-An older Centurion refuses a database that a newer one has opened. So before an
-update to a release with another Centurion, `lgs` stops the daemon and copies
-the engine's database and Centurion's store into `centurion-copies/`, with what
-is still in their write-ahead logs.
+An older Centurion refuses a database that a newer one has opened, and a newer
+one may change what is stored without changing its schema. So before a release
+with another Centurion than the one that last opened the database, `lgs` stops
+the daemon and copies the engine's database and Centurion's store into
+`centurion-copies/`, with what is still in their write-ahead logs. This also
+holds for an install after `uninstall`, which keeps the data.
 
 - The daemon is stopped only when it is not at work. Runs that wait, such as at
   an approval, are in the database and stay. While Centurion is at work, or
   when the copy cannot be made, such as for want of disk space, the update
   stops and nothing is changed.
-- **Going back** (`lgs update --release <name>`) keeps the database as it is
-  when the older Centurion opens it. Otherwise `lgs` first copies what stands,
-  which it does not delete, then puts the copy made before the update from
-  that release in its place, and says where the newer files are. Without such
-  a copy nothing is changed.
+- **Going back** (`lgs update --release <name>`) to a release with the same
+  Centurion keeps the database as it is. To one with another Centurion, `lgs`
+  first copies what stands, which it does not delete, then puts the copy made
+  for that Centurion in its place, and says where the newer files are. Without
+  such a copy nothing is changed.
 - What was run since the update is not shown in the older release. A run that
   was open at the update is open again there, also one that has ended since:
   look at what it did before you answer it, or it may do it again.

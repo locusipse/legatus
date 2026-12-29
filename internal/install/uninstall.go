@@ -36,6 +36,16 @@ func (in *Installer) Uninstall(ctx context.Context) error {
 		return err
 	}
 	in.stopDaemon(ctx)
+	// Which release opened the databases is kept with them: the next install
+	// copies them, or takes a copy, by it.
+	if d, err := in.databases(); err == nil && d.present() {
+		if last, ok := in.lastOpener(old); ok {
+			last.From = old.Release
+			if err := in.setOpener(last); err != nil {
+				return err
+			}
+		}
+	}
 	if _, err := in.listFolders(nil, granted{}); err != nil {
 		return err
 	}
