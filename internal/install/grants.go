@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -50,6 +49,8 @@ type granted struct {
 	// unread are the tools whose digests could not be read: what stands for
 	// them stays.
 	unread []string
+	// formaWrote says that forma wrote its folder of workflows.
+	formaWrote bool
 }
 
 // releaseOf is the release and the workflow that the label of a grant of lgs
@@ -102,15 +103,18 @@ func (in *Installer) shipped(rel string) string {
 }
 
 // grantsOf is what an install of rel allows. A digest that cannot be read is
-// said, and leaves its workflows to be asked about.
-func (in *Installer) grantsOf(ctx context.Context, rel, previous string, ships map[string]bool) granted {
+// said, and leaves its workflows to be asked about. What Forma writes is copied
+// into formaDir.
+func (in *Installer) grantsOf(ctx context.Context, rel, previous string, ships map[string]bool, formaDir string) granted {
 	of := granted{release: rel, previous: previous}
 	legatus, forma := in.allowings()
-	allow := func(a allowing, found map[string]folders.Digest) {
+	allow := func(a allowing, found map[string]folders.Digest, said map[string]bool) {
 		for _, name := range a.own {
 			d, ok := found[a.tool+"/"+name]
 			if !ok || len(d.Missing) > 0 {
-				in.say("%s/%s cannot be read whole: it will ask before it uses a folder or a program", a.tool, name)
+				if !said[name] {
+					in.say("%s/%s cannot be read whole: it will ask before it uses a folder or a program", a.tool, name)
+				}
 				continue
 			}
 			of.now = append(of.now, folders.Allow(rel, d, a.folder, a.program)...)
@@ -124,35 +128,35 @@ func (in *Installer) grantsOf(ctx context.Context, rel, previous string, ships m
 		if found, err := in.digests(ctx, in.shipped(rel)); err != nil {
 			unread(legatus, err)
 		} else {
-			allow(legatus, found)
+			allow(legatus, found, nil)
 		}
 	}
-	found, err := in.formaDigests(ctx)
-	if err != nil {
+	refused, wrote, err := in.formaCopy(ctx, formaDir)
+	of.formaWrote = wrote
+	var found map[string]folders.Digest
+	if err == nil {
+		found, err = in.digests(ctx, formaDir)
+	}
+	switch {
+	case errors.Is(err, errNoSums):
+		in.say("%v, so none of its workflows is allowed anything: they will ask before they use a folder or a program", err)
+	case err != nil:
 		unread(forma, err)
-	} else {
-		allow(forma, found)
+	default:
+		allow(forma, found, refused)
 	}
 	return of
 }
 
-// formaDigests has the installed forma write its folder of workflows and reads
-// the digests of those it names.
-func (in *Installer) formaDigests(ctx context.Context) (map[string]folders.Digest, error) {
-	tmp, err := os.MkdirTemp("", "lgs-forma-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(tmp)
-	if err := in.formaCopy(ctx, tmp); err != nil {
-		return nil, err
-	}
-	return in.digests(ctx, tmp)
-}
+// errNoSums means a Forma that does not say what it wrote.
+var errNoSums = errors.New("this Forma does not give the checksums of its workflows' files")
 
-// formaCopy has the installed forma write its folder of workflows, and copies
-// into into what it says it wrote there.
-func (in *Installer) formaCopy(ctx context.Context, into string) error {
+// formaCopy has the installed forma write its folder of workflows, and makes
+// into, which must not be there, a folder of its own that holds them: each
+// workflow only when its directory holds exactly the files forma names, with
+// the bytes forma says it wrote. It returns the workflows it refused, and
+// whether forma wrote its folder.
+func (in *Installer) formaCopy(ctx context.Context, into string) (refused map[string]bool, wrote bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, versionWait)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, in.path("bin", "forma"), "workflows", "--json")
@@ -166,60 +170,61 @@ func (in *Installer) formaCopy(ctx context.Context, into string) error {
 	}
 	out, err := cmd.Output()
 	if err != nil {
-		return fmt.Errorf("forma workflows: %w", err)
+		return nil, false, fmt.Errorf("forma workflows: %w", err)
 	}
 	var answer struct {
 		Path      string
-		Workflows []struct{ Name string }
+		Workflows []struct {
+			Name  string
+			Files []struct{ Path, SHA256 string }
+		}
 	}
 	if json.Unmarshal(out, &answer) != nil || !filepath.IsAbs(answer.Path) || len(answer.Workflows) == 0 {
-		return errors.New("forma workflows: unrecognized answer")
+		return nil, false, errors.New("forma workflows: unrecognized answer")
 	}
-	names := []string{}
 	for _, w := range answer.Workflows {
-		if name, ok := strings.CutPrefix(w.Name, "forma/"); ok && plainName(name) {
-			names = append(names, name)
+		if len(w.Files) == 0 {
+			return nil, true, errNoSums
 		}
 	}
-	return in.copyWorkflows(answer.Path, into, names)
-}
-
-// copyWorkflows copies the named workflows of the folder from, each only when
-// its directory holds exactly its manifest and entry file: a digest of anything
-// more would allow what nobody wrote.
-func (in *Installer) copyWorkflows(from, into string, names []string) error {
-	copied := func(name string) error {
-		data, _, ok := regular(filepath.Join(from, name))
-		if !ok {
-			return fmt.Errorf("%s is not a file", filepath.Join(from, name))
-		}
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(into, name)), 0o700); err != nil {
-			return err
-		}
-		return os.WriteFile(filepath.Join(into, name), data, 0o600)
+	if err := os.Mkdir(into, 0o700); err != nil {
+		return nil, true, err
 	}
-	if err := copied(folders.File); err != nil {
-		return err
+	declared := []byte(`{"schema_version": 1, "prefix": "forma"}`)
+	if err := os.WriteFile(filepath.Join(into, folders.File), declared, 0o600); err != nil {
+		return nil, true, err
 	}
-	for _, name := range names {
-		dir := filepath.Join(from, name)
-		var manifest struct{ Name, Entry string }
-		data, _, ok := regular(filepath.Join(dir, "bundle.json"))
-		entries, err := os.ReadDir(dir)
-		if !ok || err != nil || json.Unmarshal(data, &manifest) != nil || manifest.Name != name ||
-			!plainName(manifest.Entry) || len(entries) != 2 || slices.ContainsFunc(entries, func(e fs.DirEntry) bool {
-			return !e.Type().IsRegular() || e.Name() != "bundle.json" && e.Name() != manifest.Entry
-		}) {
-			in.say("%s holds other than the manifest and the entry file of %s; it is not allowed anything", dir, name)
+	refused = map[string]bool{}
+	for _, w := range answer.Workflows {
+		name, ok := strings.CutPrefix(w.Name, "forma/")
+		if !ok || !plainName(name) {
 			continue
 		}
-		for _, file := range []string{"bundle.json", manifest.Entry} {
-			if err := copied(filepath.Join(name, file)); err != nil {
-				return err
+		dir := filepath.Join(answer.Path, name)
+		entries, err := os.ReadDir(dir)
+		files := map[string][]byte{}
+		if err == nil && len(entries) == len(w.Files) {
+			for _, f := range w.Files {
+				if data, _, ok := regular(filepath.Join(dir, f.Path)); ok && plainName(f.Path) && digest(data) == f.SHA256 {
+					files[f.Path] = data
+				}
+			}
+		}
+		if len(files) != len(entries) || len(files) == 0 {
+			refused[name] = true
+			in.say("%s is not as Forma says it wrote it; %s is not allowed anything", dir, w.Name)
+			continue
+		}
+		if err := os.Mkdir(filepath.Join(into, name), 0o700); err != nil {
+			return nil, true, err
+		}
+		for file, data := range files {
+			if err := os.WriteFile(filepath.Join(into, name, file), data, 0o600); err != nil {
+				return nil, true, err
 			}
 		}
 	}
-	return nil
+	return refused, true, nil
 }
 
 // verifyGrants returns what is wrong with the grants of lgs: one that is
@@ -258,28 +263,9 @@ func (in *Installer) verifyGrants(ctx context.Context, m manifest.Manifest, ship
 		found, err := in.digests(ctx, in.shipped(m.Release))
 		verify(legatus, found, err)
 	}
+	// Nothing is allowed by what is read here, so the folder is read as it is.
 	if written := in.path("forma", "workflows"); centurion && isFile(filepath.Join(written, folders.File)) {
-		found, err := func() (map[string]folders.Digest, error) {
-			tmp, err := os.MkdirTemp("", "lgs-forma-")
-			if err != nil {
-				return nil, err
-			}
-			defer os.RemoveAll(tmp)
-			entries, err := os.ReadDir(written)
-			if err != nil {
-				return nil, err
-			}
-			var names []string
-			for _, e := range entries {
-				if e.IsDir() && plainName(e.Name()) {
-					names = append(names, e.Name())
-				}
-			}
-			if err := in.copyWorkflows(written, tmp, names); err != nil {
-				return nil, err
-			}
-			return in.digests(ctx, tmp)
-		}()
+		found, err := in.digests(ctx, written)
 		verify(forma, found, err)
 	}
 	for _, g := range stand {
@@ -298,10 +284,7 @@ func (in *Installer) formaBefore(ctx context.Context, old manifest.Manifest, rel
 		return ""
 	}
 	dir := filepath.Join(tmp, "forma-before")
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		return ""
-	}
-	if err := in.formaCopy(ctx, dir); err != nil {
+	if _, _, err := in.formaCopy(ctx, dir); err != nil {
 		in.say("could not read the workflows of the installed Forma (%v): an approval you gave one of them will be asked again", err)
 		return ""
 	}
@@ -312,7 +295,7 @@ func (in *Installer) formaBefore(ctx context.Context, old manifest.Manifest, rel
 // approved for the exact workflows of the same names of the release before.
 // Only Centurion writes approvals a person gave. It is done once, when the
 // release changes: a repeated install would bring back what a person removed.
-func (in *Installer) carry(ctx context.Context, old manifest.Manifest, rel, formaBefore, tmp string) {
+func (in *Installer) carry(ctx context.Context, old manifest.Manifest, rel, formaBefore, formaNow string) {
 	if old.Release == "" || old.Release == rel {
 		return
 	}
@@ -337,17 +320,7 @@ func (in *Installer) carry(ctx context.Context, old manifest.Manifest, rel, form
 		}
 	}
 	one(in.shipped(old.Release), in.shipped(rel))
-	if formaBefore == "" {
-		return
+	if formaBefore != "" {
+		one(formaBefore, formaNow)
 	}
-	now := filepath.Join(tmp, "forma-now")
-	err := os.Mkdir(now, 0o700)
-	if err == nil {
-		err = in.formaCopy(ctx, now)
-	}
-	if err != nil {
-		in.say("could not read the workflows of Forma (%v): an approval you gave one of them will be asked again", err)
-		return
-	}
-	one(formaBefore, now)
 }

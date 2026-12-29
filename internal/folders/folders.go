@@ -112,6 +112,18 @@ func quote(s string) (string, error) {
 	return `"` + s + `"`, nil
 }
 
+// Paths are the folders the tables of a kind name, by their labels.
+func Paths(text, kind string) map[string]string {
+	re := regexp.MustCompile(`^[ \t]*\[[ \t]*` + regexp.QuoteMeta(kind) + `[ \t]*\.[ \t]*["']?([^"'\]]+?)["']?[ \t]*\]`)
+	out := map[string]string{}
+	for _, line := range lines(text) {
+		if m := re.FindStringSubmatch(bare(line)); m != nil {
+			out[m[1]], _ = Get(text, kind, m[1])
+		}
+	}
+	return out
+}
+
 // Get returns the path the label's table holds; ok is false when there is no
 // such table.
 func Get(text, kind, label string) (path string, ok bool) {

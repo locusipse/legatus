@@ -161,6 +161,7 @@ if [ "${1:-}" = workflows ]; then
   d=$FORMA_HOME/workflows
   mkdir -p "$d"
   echo '{"schema_version": 1, "prefix": "forma"}' >"$d/workflows.json"
+  sum() { { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -d' ' -f1; }
   out=
   for w in extract extract-draft queue queue-brief queue-group intake intake-draft; do
     mkdir -p "$d/$w"
@@ -172,30 +173,17 @@ if [ "${1:-}" = workflows ]; then
     esac
     printf '{\n"name": "%s",\n"version": 1,\n"entry": "main.lua",\n"children": [%s]\n}\n' "$w" "$c" >"$d/$w/bundle.json"
     echo "-- $w of `+of+` for ${FORMA_LAUNCHER:-no launcher}" >"$d/$w/main.lua"
-    out="$out${out:+,}{\"name\":\"forma/$w\",\"version\":1}"
+    files=
+    if [ -z "${FAKE_NO_FILES:-}" ]; then
+      files=",\"files\":[{\"path\":\"bundle.json\",\"sha256\":\"$(sum "$d/$w/bundle.json")\"},{\"path\":\"main.lua\",\"sha256\":\"$(sum "$d/$w/main.lua")\"}]"
+    fi
+    if [ "${FAKE_WRONG_SUM:-}" = "$w" ]; then echo '-- changed since' >>"$d/$w/main.lua"; fi
+    out="$out${out:+,}{\"name\":\"forma/$w\",\"version\":1$files}"
   done
   printf '{"path":"%s","prefix":"forma","workflows":[%s]}\n' "$d" "$out"
   exit 0
 fi
 `, 1)
-	return c
-}
-
-// WithSchema makes c's Centurion one that opens a database whose
-// PRAGMA user_version is at most n, and refuses a newer one as Centurion does:
-// `db status` of the engine's, `plan show` of the store CENTURION_STORE names.
-func WithSchema(c Components, n int) Components {
-	c["centurion"]["bin/centurion"] = strings.Replace(c["centurion"]["bin/centurion"], "#!/bin/sh\n", fmt.Sprintf(`#!/bin/sh
-schema() { od -An -j63 -N1 -tu1 "$1" | tr -d ' '; }
-case "$*" in
-  "--daemon never --database "*" db status")
-    [ "$(schema "$4")" -le %[1]d ] || { echo "error: applied migration $(schema "$4") is missing from the source" >&2; exit 1; }
-    exit 0 ;;
-  "--daemon never --database "*" plan show "*)
-    [ "$(schema "$CENTURION_STORE")" -le %[1]d ] || { echo "error: store written by a newer centurion" >&2; exit 2; }
-    echo "error: no plan recorded" >&2; exit 1 ;;
-esac
-`, n), 1)
 	return c
 }
 

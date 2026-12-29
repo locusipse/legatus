@@ -67,6 +67,23 @@ func (in *Installer) entries(ships map[string]bool) []entry {
 	return out
 }
 
+// formaNow is the name, in the folder of temporary files, of lgs's copy of what
+// the new forma writes.
+const formaNow = "forma-now"
+
+// formaHome is the entry for the folder forma writes its workflows into. It is
+// wanted unless a table that is not of lgs lists the folder already.
+func (in *Installer) formaHome(text string, wanted bool) entry {
+	e := entry{folders.WorkflowFolder, folders.Label("forma-home"), in.path("forma", "workflows"), false, "the workflows forma writes"}
+	e.wanted = wanted && isFile(filepath.Join(e.path, folders.File))
+	for label, path := range folders.Paths(text, e.kind) {
+		if label != e.label && resolved(path) == resolved(e.path) {
+			e.wanted = false
+		}
+	}
+	return e
+}
+
 // resolved is where p leads, or p itself while it is not there.
 func resolved(p string) string {
 	if to, err := filepath.EvalSymlinks(p); err == nil {
@@ -153,7 +170,9 @@ func (in *Installer) listFolders(ships map[string]bool, of granted) (undo func()
 		}
 		text = next
 	}
-	for _, e := range in.entries(ships) {
+	// A Forma that cannot be read keeps the entry it has.
+	_, has := folders.Get(text, folders.WorkflowFolder, folders.Label("forma-home"))
+	for _, e := range append(in.entries(ships), in.formaHome(text, of.formaWrote || has && slices.Contains(of.unread, "forma"))) {
 		set(e.kind, e.label, table{folders.Grant{Kind: e.kind, Label: e.label, Path: e.path}, e.wanted}, e.what)
 	}
 	for _, g := range folders.Grants(text) {
@@ -263,7 +282,14 @@ func (in *Installer) verifyFolders(ctx context.Context, m manifest.Manifest, cen
 		shipped[tool] = true
 	}
 	problems = append(problems, in.verifyGrants(ctx, m, shipped, string(data), centurion)...)
-	for _, e := range in.entries(shipped) {
+	entries := in.entries(shipped)
+	// Only a table that is there is checked: a forma that writes no folder
+	// leaves the one an earlier forma wrote.
+	home := in.formaHome(string(data), true)
+	if _, listed := folders.Get(string(data), home.kind, home.label); listed {
+		entries = append(entries, home)
+	}
+	for _, e := range entries {
 		got, ok := folders.Get(string(data), e.kind, e.label)
 		switch {
 		case e.wanted && !ok:
@@ -286,6 +312,7 @@ func (in *Installer) verifyFolders(ctx context.Context, m manifest.Manifest, cen
 	for _, tool := range ships {
 		ours[folders.Label(tool)] = true
 	}
+	ours[home.label] = true
 	listed := map[string]bool{}
 	report := func(entry, what string, found []string) {
 		for _, problem := range found {

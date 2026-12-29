@@ -4,8 +4,17 @@ package install
 // one may change what is stored without changing its schema. So before a release
 // with another Centurion than the one that last opened them, lgs copies the
 // engine's database and Centurion's store, and going back to an older release
-// with another Centurion puts the copy made for it in their place. What stands
-// there then is set aside first. lgs removes no copy.
+// with another Centurion switches to that release first and then puts the copy
+// made for its Centurion in their place.
+//
+// The rule that every change to this file keeps: no database or store file is
+// replaced or removed unless what it holds is in a whole, checked copy that the
+// person was told about, whatever was killed before. put is the one place that
+// replaces or removes them; it makes that copy itself, of what stands at that
+// moment. A copy records the files and the Centurion it is of, and is only put
+// back there. Every failure leaves the databases as they were, or as the older
+// release is to have them; a journal says which while neither is so. lgs removes
+// no copy.
 
 import (
 	"context"
@@ -14,7 +23,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -36,15 +44,16 @@ const (
 	// metaName is written last: a folder without it is a copy that did not
 	// finish.
 	metaName = "copy.json"
-	// restoreName says which copy is being put in place, until it is.
+	// restoreName is the journal of putting a copy in place, while that is owed.
 	restoreName = "restore.json"
-	// openerName says which release last opened the databases, where the
-	// manifest does not: after going back before the older lgs has installed,
-	// and after uninstall.
+	// openerName says which release last opened the databases, after uninstall.
 	openerName = "opened.json"
 
 	beforeUpdate = "before-update"
 	setAside     = "set-aside"
+	// cutOff is a copy made after a run was killed while it switched: the newer
+	// release may have opened what it holds, so it is never put back by lgs.
+	cutOff = "after-a-cut-off-update"
 )
 
 // The names of the two databases in a copy.
@@ -63,27 +72,39 @@ var freeSpace = func(dir string) (uint64, error) {
 	return uint64(st.Bavail) * uint64(st.Bsize), nil //nolint:unconvert // the types differ by platform
 }
 
-// databases are the engine's database and Centurion's store of this install,
-// named as Centurion names them.
-type databases struct{ Engine, Store string }
+// databases are the engine's database and Centurion's store: the files, links
+// followed, and the name a daemon's locks go by.
+type databases struct {
+	Engine string `json:"engine"`
+	Store  string `json:"store"`
+	Lock   string `json:"lock"`
+}
 
+// databases are those of this install, or those the environment names, as
+// Centurion reads it.
 func (in *Installer) databases() (databases, error) {
-	d := databases{Engine: os.Getenv("CENTURION_DATABASE"), Store: os.Getenv("CENTURION_STORE")}
-	var err error
-	if d.Engine == "" {
-		d.Engine, err = service.Database(in.path("centurion"))
-	} else if d.Engine != ":memory:" {
-		d.Engine, err = filepath.Abs(d.Engine)
+	engine, err := service.Database(in.path("centurion"))
+	if env := os.Getenv("CENTURION_DATABASE"); env != "" && err == nil {
+		engine = env
+		if env != ":memory:" {
+			engine, err = filepath.Abs(env)
+		}
 	}
 	if err != nil {
+		return databases{}, err
+	}
+	store := os.Getenv("CENTURION_STORE")
+	if store == "" {
+		store = strings.TrimSuffix(engine, filepath.Ext(engine)) + "-store.db"
+	} else if store, err = filepath.Abs(store); err != nil {
+		return databases{}, err
+	}
+	d := databases{Lock: engine}
+	if d.Engine, err = atomicfile.Target(engine); err != nil {
 		return d, err
 	}
-	if d.Store == "" {
-		d.Store = strings.TrimSuffix(d.Engine, filepath.Ext(d.Engine)) + "-store.db"
-	} else if d.Store, err = filepath.Abs(d.Store); err != nil {
-		return d, err
-	}
-	return d, nil
+	d.Store, err = atomicfile.Target(store)
+	return d, err
 }
 
 func (d databases) byCopy() [][2]string {
@@ -92,14 +113,48 @@ func (d databases) byCopy() [][2]string {
 
 func (d databases) present() bool { return isFile(d.Engine) || isFile(d.Store) }
 
+// size is how many bytes the files and their write-ahead logs hold, with room
+// to spare.
+func size(paths ...string) uint64 {
+	var n uint64
+	for _, p := range paths {
+		for _, f := range []string{p, p + "-wal"} {
+			if st, err := os.Stat(f); err == nil {
+				n += uint64(st.Size())
+			}
+		}
+	}
+	return n + n/10 + 1<<20
+}
+
+func room(dir string, need uint64) error {
+	free, err := freeSpace(dir)
+	if err != nil {
+		return fmt.Errorf("find the free space of %s: %w", dir, err)
+	}
+	if free < need {
+		return fmt.Errorf("no room: Centurion's database needs %d MB more, and %s has %d MB free", need>>20+1, dir, free>>20)
+	}
+	return nil
+}
+
+// An opener is a release that opened the databases, and its Centurion.
+type opener struct {
+	Release   string `json:"release"`
+	Centurion string `json:"centurion"`
+}
+
 // copyMeta is what a finished copy says of itself.
 type copyMeta struct {
-	Format    int    `json:"format"`
-	Release   string `json:"release"`   // the release that last opened these files
-	Centurion string `json:"centurion"` // and the version of its Centurion
-	Kind      string `json:"kind"`
-	Made      string `json:"made"`
+	opener
+	Format int    `json:"format"`
+	Kind   string `json:"kind"`
+	Made   string `json:"made"`
+	Engine string `json:"engine"`
+	Store  string `json:"store"`
 }
+
+func (c copyMeta) of(d databases) bool { return c.Engine == d.Engine && c.Store == d.Store }
 
 type copied struct {
 	copyMeta
@@ -142,40 +197,27 @@ func (in *Installer) dropUnfinished() {
 	}
 }
 
-// makeCopy copies the databases as they are, as last opened them, and
-// returns the folder of the copy. Nothing is left of one that fails.
+// makeCopy copies the databases as they are, checks the copy and returns its
+// folder. Nothing is left of one that fails.
 func (in *Installer) makeCopy(ctx context.Context, d databases, last opener, kind string) (dir string, err error) {
-	rel := last.Release
-	if rel == "" {
-		rel = "unknown"
-	}
 	root := in.path(copiesDir)
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", err
 	}
 	in.dropUnfinished()
-	var need uint64
-	for _, f := range d.byCopy() {
-		for _, p := range []string{f[1], f[1] + "-wal"} {
-			if st, err := os.Stat(p); err == nil {
-				need += uint64(st.Size())
-			}
-		}
-	}
-	need += need/10 + 1<<20
-	free, err := freeSpace(root)
-	if err != nil {
-		return "", fmt.Errorf("find the free space of %s: %w", root, err)
-	}
-	if free < need {
-		return "", fmt.Errorf("a copy of Centurion's database needs %d MB, and %s has %d MB free", need>>20+1, root, free>>20)
+	if err := room(root, size(d.Engine, d.Store)); err != nil {
+		return "", err
 	}
 	now := time.Now
 	if in.Now != nil {
 		now = in.Now
 	}
 	made := now().UTC().Format("2006-01-02T15:04:05.000000000Z")
-	if dir, err = os.MkdirTemp(root, "copy-"+strings.ReplaceAll(made[:19], ":", "")+"-"+rel+"-"+kind+"-"); err != nil {
+	name := last.Release
+	if name == "" {
+		name = "unknown"
+	}
+	if dir, err = os.MkdirTemp(root, "copy-"+strings.ReplaceAll(made[:19], ":", "")+"-"+name+"-"+kind+"-"); err != nil {
 		return "", err
 	}
 	defer func() {
@@ -199,7 +241,7 @@ func (in *Installer) makeCopy(ctx context.Context, d databases, last opener, kin
 			return dir, err
 		}
 	}
-	meta, err := json.Marshal(copyMeta{Format: 1, Release: last.Release, Centurion: last.Centurion, Kind: kind, Made: made})
+	meta, err := json.Marshal(copyMeta{opener: last, Format: 1, Kind: kind, Made: made, Engine: d.Engine, Store: d.Store})
 	if err != nil {
 		return dir, err
 	}
@@ -215,51 +257,7 @@ func (in *Installer) quiet(ctx context.Context, d databases) (release func(), er
 	return service.Set{
 		Centurion: in.path("centurion"),
 		CLI:       in.path("current", "centurion", "bin", "centurion"),
-	}.Quiet(ctx, d.Engine)
-}
-
-// opens says why the Centurion whose program is centurion cannot open these
-// databases, or "". It is tried on copies of its own, thrown away after.
-func (in *Installer) opens(ctx context.Context, centurion string, d databases) (why string, err error) {
-	tmp, err := os.MkdirTemp("", "lgs-opens-")
-	if err != nil {
-		return "", err
-	}
-	defer os.RemoveAll(tmp)
-	db, store := filepath.Join(tmp, "centurion.db"), filepath.Join(tmp, "centurion-store.db")
-	for _, f := range [][2]string{{d.Engine, db}, {d.Store, store}} {
-		if isFile(f[0]) {
-			if err := sqlitecheck.Copy(ctx, f[0], f[1]); err != nil {
-				return "", err
-			}
-		}
-	}
-	ask := func(args ...string) (int, string, error) {
-		ctx, cancel := context.WithTimeout(ctx, versionWait)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, centurion, append([]string{"--daemon", "never", "--database", db}, args...)...)
-		cmd.WaitDelay = time.Second
-		cmd.Env = append(in.centurionEnv(), "CENTURION_HOME="+tmp, "CENTURION_STORE="+store)
-		out, err := cmd.CombinedOutput()
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() > 0 {
-			return exit.ExitCode(), strings.TrimSpace(string(out)), nil
-		}
-		return 0, strings.TrimSpace(string(out)), err
-	}
-	if isFile(db) {
-		if code, said, err := ask("db", "status"); err != nil || code != 0 {
-			return said, err
-		}
-	}
-	if isFile(store) {
-		// No run has this identifier: the answer is that nothing is recorded,
-		// with status 1, unless the store is refused, with status 2.
-		if code, said, err := ask("plan", "show", "00000000-0000-0000-0000-000000000000"); err != nil || code > 1 {
-			return said, err
-		}
-	}
-	return "", nil
+	}.Quiet(ctx, d.Lock)
 }
 
 // older says whether release a comes before b: their names are numbers with
@@ -281,54 +279,6 @@ func older(a, b string) bool {
 	return len(x) < len(y)
 }
 
-// An opener is the release that last opened the databases.
-type opener struct {
-	Release   string `json:"release"`
-	Centurion string `json:"centurion"`
-	// From is the release the manifest named when this was written.
-	From string `json:"from"`
-}
-
-// lastOpener is the release that last opened the databases, or false when
-// nothing says: that of the manifest, unless what was written aside is newer.
-func (in *Installer) lastOpener(old manifest.Manifest) (opener, bool) {
-	var o opener
-	data, err := os.ReadFile(in.path(copiesDir, openerName))
-	written := err == nil && json.Unmarshal(data, &o) == nil && o.Release != ""
-	// Written before the older release was installed, it holds until another
-	// is; a switch that failed leaves the manifest's release to open them.
-	if written && (old.Release == "" || old.Release != o.From || in.Restarted) {
-		return o, true
-	}
-	if old.Release == "" {
-		return opener{}, false
-	}
-	for _, c := range old.Components {
-		if c.Name == "centurion" {
-			return opener{Release: old.Release, Centurion: c.Version}, true
-		}
-	}
-	return opener{}, false
-}
-
-func (in *Installer) setOpener(o opener) error {
-	if err := os.MkdirAll(in.path(copiesDir), 0o700); err != nil {
-		return err
-	}
-	data, err := json.Marshal(o)
-	if err != nil {
-		return err
-	}
-	return atomicfile.Write(in.path(copiesDir, openerName), data, 0o600)
-}
-
-// forgetOpener leaves the manifest to say which release opens the databases.
-func (in *Installer) forgetOpener() {
-	if err := ignoreMissing(os.Remove(in.path(copiesDir, openerName))); err != nil {
-		in.say("could not remove %s: %v", in.path(copiesDir, openerName), err)
-	}
-}
-
 // centurionOf is the version of Centurion in release m.
 func centurionOf(m release.Manifest, platform string) string {
 	assets, err := m.For(platform)
@@ -343,133 +293,213 @@ func centurionOf(m release.Manifest, platform string) string {
 	return ""
 }
 
-// What the databases need before release m is installed.
-type need int
+// installed is the release of manifest old and its Centurion.
+func installed(old manifest.Manifest) (opener, bool) {
+	for _, c := range old.Components {
+		if c.Name == "centurion" {
+			return opener{old.Release, c.Version}, true
+		}
+	}
+	return opener{}, false
+}
 
-const (
-	nothing  need = iota
-	keepCopy      // another Centurion will open them: copy them first
-	takeCopy      // and it is an older release: put the copy made for it in place
-)
+// lastOpener is the release that last opened the databases, or false when
+// nothing says: the installed one, else what uninstall wrote down.
+func (in *Installer) lastOpener(old manifest.Manifest) (opener, bool) {
+	if old.Release != "" {
+		return installed(old)
+	}
+	var o opener
+	data, err := os.ReadFile(in.path(copiesDir, openerName))
+	return o, err == nil && json.Unmarshal(data, &o) == nil && o.Release != ""
+}
 
-func (in *Installer) needs(old manifest.Manifest, m release.Manifest) (need, databases, opener, error) {
+func (in *Installer) writeJSON(name string, v any) error {
+	if err := os.MkdirAll(in.path(copiesDir), 0o700); err != nil {
+		return err
+	}
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return atomicfile.Write(in.path(copiesDir, name), data, 0o600)
+}
+
+func (in *Installer) remove(name string) {
+	if err := ignoreMissing(os.Remove(in.path(copiesDir, name))); err != nil {
+		in.say("could not remove %s: %v", in.path(copiesDir, name), err)
+	}
+}
+
+// restore is the journal of putting a copy in place once the older release is
+// switched in.
+type restore struct {
+	// From is what the databases are of while nothing is replaced, and To what
+	// Copy is of.
+	From      opener    `json:"from"`
+	To        opener    `json:"to"`
+	Copy      string    `json:"copy"`
+	Databases databases `json:"databases"`
+	// Aside is what stood before the first file was replaced, once that is
+	// about to happen: the databases may then be part one and part the other.
+	Aside string `json:"aside,omitempty"`
+}
+
+func (in *Installer) pending() (*restore, error) {
+	data, err := os.ReadFile(in.path(copiesDir, restoreName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var j restore
+	if json.Unmarshal(data, &j) != nil || !filepath.IsAbs(j.Databases.Engine) || !isFile(filepath.Join(j.Copy, metaName)) {
+		return nil, fmt.Errorf("%s cannot be read; see %s, then remove it", in.path(copiesDir, restoreName), takingUp)
+	}
+	return &j, nil
+}
+
+// What the databases need before and after release m is installed: keep is to
+// copy them first, take to put a copy in place once it is installed. A restore
+// that another release was owed is given up first.
+type need struct {
+	databases databases
+	keep      *opener
+	take      *restore
+}
+
+func (in *Installer) needs(ctx context.Context, old manifest.Manifest, m release.Manifest) (need, error) {
+	var n need
 	d, err := in.databases()
-	if err != nil || !d.present() {
-		return nothing, d, opener{}, err
+	if err != nil {
+		return n, err
+	}
+	n.databases = d
+	if home, err := service.Database(in.path("centurion")); err == nil && home != d.Lock {
+		in.say("CENTURION_DATABASE names %s, not the database of this install, %s: what is copied or put back is the named one", d.Lock, home)
+	}
+	target := centurionOf(m, in.Platform)
+	j, err := in.pending()
+	if err != nil {
+		return n, err
 	}
 	last, known := in.lastOpener(old)
 	switch {
-	case known && last.Centurion == centurionOf(m, in.Platform):
-		return nothing, d, last, nil
-	case known && older(m.Release, last.Release):
-		return takeCopy, d, last, nil
+	case j != nil && j.To.Centurion == target:
+		n.databases, n.take = j.Databases, j
+		return n, nil
+	case j != nil:
+		if last, err = in.settle(ctx, target); err != nil {
+			return n, err
+		}
+		known = true
 	}
-	return keepCopy, d, last, nil
+	if !d.present() || known && last.Centurion == target {
+		return n, nil
+	}
+	if !known || !older(m.Release, last.Release) {
+		n.keep = &last
+		return n, nil
+	}
+	all, err := in.copies()
+	if err != nil {
+		return n, err
+	}
+	other := ""
+	for _, c := range all {
+		if c.Kind != beforeUpdate || c.Centurion != target {
+			continue
+		}
+		if !c.of(d) {
+			other = fmt.Sprintf(" (%s is of %s)", c.dir, c.Engine)
+			continue
+		}
+		n.take = &restore{From: last, To: opener{m.Release, target}, Copy: c.dir, Databases: d}
+		return n, room(filepath.Dir(d.Engine), size(filepath.Join(c.dir, engineCopy), filepath.Join(c.dir, storeCopy)))
+	}
+	return n, fmt.Errorf("release %s has another Centurion than the one that last opened Centurion's database, and %s holds no copy of %s made for it%s; nothing was changed. To begin it with an empty database, move that file aside yourself",
+		m.Release, in.path(copiesDir), d.Engine, other)
 }
 
 // keepDatabase copies the databases before a release with another Centurion,
 // with the daemon stopped. The returned release lets a daemon start again.
 func (in *Installer) keepDatabase(ctx context.Context, d databases, last opener) (release func(), err error) {
-	if release, err = in.quiet(ctx, d); err != nil {
-		return nil, fmt.Errorf("copy Centurion's database before the update: %w; nothing was changed", err)
+	refused := func(err error) error {
+		self := ""
+		if in.Restarted {
+			self = " but lgs itself, which is already the new one"
+		}
+		return fmt.Errorf("copy Centurion's database before the update: %w; nothing was changed%s", err, self)
 	}
-	dir, err := in.makeCopy(ctx, d, last, beforeUpdate)
+	if release, err = in.quiet(ctx, d); err != nil {
+		return nil, refused(err)
+	}
+	kind := beforeUpdate
+	if isFile(in.path(journalName)) {
+		kind = cutOff
+	}
+	dir, err := in.makeCopy(ctx, d, last, kind)
 	if err != nil {
 		release()
-		return nil, fmt.Errorf("copy Centurion's database before the update: %w; nothing was changed", err)
+		return nil, refused(err)
 	}
 	all, _ := in.copies()
-	in.say("kept Centurion's database as it was in %s, for going back; %s holds %d cop(ies), which lgs does not remove",
-		dir, in.path(copiesDir), len(all))
+	many := "1 copy"
+	if len(all) > 1 {
+		many = fmt.Sprintf("%d copies", len(all))
+	}
+	in.say("kept Centurion's database as it was in %s, for going back; %s holds %s, which lgs does not remove",
+		dir, in.path(copiesDir), many)
 	return release, nil
 }
 
-// restore is the journal of putting a copy in place.
-type restore struct {
-	To        string    `json:"to"`
-	Copy      string    `json:"copy"`
-	Aside     string    `json:"aside"`
-	Databases databases `json:"databases"`
-}
-
-// goBack puts in place of the databases the copy made for the older release m,
-// whose programs are under root, after setting them aside. Without such a copy
-// nothing is changed and the reason is said. undo puts back what was set aside.
-func (in *Installer) goBack(ctx context.Context, old manifest.Manifest, m release.Manifest, d databases, last opener, root string) (undo func() error, err error) {
-	undo = func() error { return nil }
-	target, version := m.Release, centurionOf(m, in.Platform)
-	centurion := filepath.Join(root, "centurion", "bin", "centurion")
-	all, err := in.copies()
-	if err != nil {
-		return undo, err
-	}
-	var from *copied
-	why := ""
-	for i, c := range all {
-		if c.Kind != beforeUpdate || c.Centurion != version {
-			continue
+// put replaces the databases by those of the copy from, under locks the caller
+// holds. What stands is copied first and named; the new files are written
+// beside, and only then are the old ones and their write-ahead logs removed.
+func (in *Installer) put(ctx context.Context, j *restore, from string) error {
+	d := j.Databases
+	aside := ""
+	if d.present() {
+		var err error
+		// Labelled with the newer Centurion, which opens whatever stands.
+		if aside, err = in.makeCopy(ctx, d, j.From, setAside); err != nil {
+			return fmt.Errorf("set aside what stands in %s: %w", d.Engine, err)
 		}
-		w, err := in.opens(ctx, centurion, databases{filepath.Join(c.dir, engineCopy), filepath.Join(c.dir, storeCopy)})
-		if err != nil {
-			w = err.Error()
-		}
-		if w == "" {
-			from = &all[i]
-			break
-		}
-		why = " that it can open (" + w + ")"
-	}
-	if from == nil {
-		return undo, fmt.Errorf("release %s has another Centurion than the one that last opened Centurion's database, and %s holds no copy made for it%s; nothing was changed. To begin it with an empty database, move %s aside yourself",
-			target, in.path(copiesDir), why, d.Engine)
-	}
-	unlock, err := in.quiet(ctx, d)
-	if err != nil {
-		return undo, fmt.Errorf("go back to release %s: %w; nothing was changed", target, err)
-	}
-	defer unlock()
-	aside, err := in.makeCopy(ctx, d, last, setAside)
-	if err != nil {
-		return undo, fmt.Errorf("set Centurion's database aside: %w; nothing was changed", err)
+		in.say("what stands in %s now is kept in %s, which lgs does not remove", d.Engine, aside)
 	}
 	if err := reached("aside-copied"); err != nil {
-		return undo, err
-	}
-	j := restore{To: target, Copy: from.dir, Aside: aside, Databases: d}
-	if err := in.put(j); err != nil {
-		return undo, err
-	}
-	if err := in.setOpener(opener{Release: target, Centurion: version, From: old.Release}); err != nil {
-		return undo, err
-	}
-	in.say("Centurion's database is now as release %s left it (copied %s).", from.Release, from.Made[:19]+"Z")
-	in.say("What was run since is not shown there. It is kept in %s, which lgs does not remove.", aside)
-	in.say("A run that was open at that update is open again, also one that has ended since: look at what it did before you answer it.")
-	return func() error {
-		unlock, err := in.quiet(ctx, d)
-		if err != nil {
-			return fmt.Errorf("put Centurion's database back from %s: %w", aside, err)
-		}
-		defer unlock()
-		in.forgetOpener()
-		return in.put(restore{To: last.Release, Copy: aside, Aside: aside, Databases: d})
-	}, nil
-}
-
-// put writes the journal of j, puts its copy in place and removes the journal.
-func (in *Installer) put(j restore) error {
-	data, err := json.Marshal(j)
-	if err != nil {
 		return err
 	}
-	journal := in.path(copiesDir, restoreName)
-	if err := atomicfile.Write(journal, data, 0o600); err != nil {
+	var staged []string
+	drop := func() {
+		for _, p := range staged {
+			os.Remove(p)
+		}
+	}
+	for _, f := range d.byCopy() {
+		if src := filepath.Join(from, f[0]); isFile(src) {
+			staged = append(staged, f[1]+".lgs-restore")
+			if err := atomicfile.Copy(src, f[1]+".lgs-restore", 0o600); err != nil {
+				drop()
+				return fmt.Errorf("write %s beside %s: %w; the databases are as they were", src, f[1], err)
+			}
+		}
+	}
+	if err := reached("staged"); err != nil {
+		return err
+	}
+	if j.Aside == "" {
+		j.Aside = aside
+	}
+	if err := in.writeJSON(restoreName, j); err != nil {
+		drop()
 		return err
 	}
 	if err := reached("restoring"); err != nil {
 		return err
 	}
-	for _, f := range j.Databases.byCopy() {
+	for _, f := range d.byCopy() {
 		// A write-ahead log of the file that goes would be read into the one
 		// that comes.
 		for _, p := range []string{f[1] + "-wal", f[1] + "-shm"} {
@@ -477,55 +507,106 @@ func (in *Installer) put(j restore) error {
 				return err
 			}
 		}
-		src := filepath.Join(j.Copy, f[0])
-		if isFile(src) {
-			err = atomicfile.Copy(src, f[1], 0o600)
+		var err error
+		if isFile(filepath.Join(from, f[0])) {
+			err = os.Rename(f[1]+".lgs-restore", f[1])
 		} else {
 			err = ignoreMissing(os.Remove(f[1]))
 		}
 		if err != nil {
-			return fmt.Errorf("put %s in place of %s: %w", src, f[1], err)
+			return fmt.Errorf("replace %s: %w; it is kept in %s", f[1], err, aside)
 		}
 		if err := reached("restored"); err != nil {
 			return err
 		}
 	}
-	return os.Remove(journal)
-}
-
-func (in *Installer) metaOf(dir string) (copyMeta, bool) {
-	var c copyMeta
-	data, err := os.ReadFile(filepath.Join(dir, metaName))
-	return c, err == nil && json.Unmarshal(data, &c) == nil
-}
-
-// finishRestore ends what a run that died left of putting a copy in place.
-func (in *Installer) finishRestore(ctx context.Context) error {
-	data, err := os.ReadFile(in.path(copiesDir, restoreName))
-	if errors.Is(err, fs.ErrNotExist) {
+	if from == j.Copy {
+		in.remove(restoreName)
 		return nil
 	}
-	if err != nil {
-		return err
+	// The databases are of From again. The journal stays to say so until a
+	// switch succeeds: manifest.json may name the older release.
+	j.Aside = ""
+	return in.writeJSON(restoreName, j)
+}
+
+// settle ends a restore that is owed, for the Centurion that stands or is about
+// to be installed: for the one of the copy it puts the copy in place; for
+// another it puts back what stood, if any file was replaced, and keeps the
+// journal. It returns what the databases then are of.
+func (in *Installer) settle(ctx context.Context, centurion string) (opener, error) {
+	j, err := in.pending()
+	if err != nil || j == nil {
+		return opener{}, err
 	}
-	var j restore
-	if json.Unmarshal(data, &j) != nil || !filepath.IsAbs(j.Databases.Engine) || !isFile(filepath.Join(j.Copy, metaName)) {
-		return fmt.Errorf("%s cannot be read; put the files of the copy it names in place by hand, then remove it", in.path(copiesDir, restoreName))
+	from, then := j.Copy, j.To
+	if j.To.Centurion != centurion {
+		from, then = j.Aside, j.From
+		if j.Aside == "" {
+			return then, nil
+		}
 	}
 	unlock, err := in.quiet(ctx, j.Databases)
 	if err != nil {
-		return fmt.Errorf("finish putting back Centurion's database: %w", err)
+		return then, err
 	}
 	defer unlock()
-	if err := in.put(j); err != nil {
+	if err := in.put(ctx, j, from); err != nil {
+		return then, err
+	}
+	if from == j.Copy {
+		in.wentBack(j)
+	}
+	return then, nil
+}
+
+func (in *Installer) wentBack(j *restore) {
+	in.say("Centurion's database is now as it was before the update from release %s. What was run since is not shown: %s says how to get at it.", j.To.Release, takingUp)
+	in.say("A run that was open at that update is open again, also one that has ended since: look at what it did before you answer it.")
+}
+
+// takingUp is where the steps are that take up a set-aside copy.
+const takingUp = `"Taking up what was set aside" in docs/install.md of Legatus`
+
+// Settle ends what going back owes once an older lgs has installed, or failed
+// to: with its release installed the copy is put in place; else nothing is.
+func (in *Installer) Settle(ctx context.Context) error {
+	unlock, err := in.lock()
+	if err != nil {
 		return err
 	}
-	if o, ok := in.metaOf(j.Copy); ok {
-		old, _ := manifest.Read(in.Home)
-		if err := in.setOpener(opener{Release: j.To, Centurion: o.Centurion, From: old.Release}); err != nil {
-			return err
+	defer unlock()
+	old, err := manifest.Read(in.Home)
+	if err != nil {
+		return err
+	}
+	now, _ := installed(old)
+	last, err := in.settle(ctx, now.Centurion)
+	if err != nil {
+		return fmt.Errorf("release %s is installed, but Centurion's database was not put back: %w; run 'lgs install' again, or 'lgs update' to return to the newer release", old.Release, err)
+	}
+	// The release the databases are of stayed: nothing is owed.
+	if last.Centurion == now.Centurion {
+		in.remove(restoreName)
+	}
+	return nil
+}
+
+// announce names what was set aside of the installed Centurion's runs, which
+// are not shown.
+func (in *Installer) announce(old manifest.Manifest) {
+	now, ok := installed(old)
+	d, err := in.databases()
+	if !ok || err != nil {
+		return
+	}
+	all, err := in.copies()
+	if err != nil {
+		return
+	}
+	for _, c := range all {
+		if c.Kind == setAside && c.Centurion == now.Centurion && c.of(d) {
+			in.say("runs that were set aside when going back are in %s and are not shown: %s says how to get at them", c.dir, takingUp)
 		}
 	}
-	in.say("finished putting back Centurion's database from %s; what stood there is in %s", j.Copy, j.Aside)
-	return nil
 }

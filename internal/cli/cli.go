@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -40,7 +41,14 @@ const repoEnv = "LEGATUS_REPO"
 
 // noSelfUpdate is set when lgs runs the copy it has just put in bin/, so
 // that copy does not try again.
-const noSelfUpdate = "LGS_NO_SELF_UPDATE"
+const (
+	noSelfUpdate = "LGS_NO_SELF_UPDATE"
+	// databaseByCaller tells an lgs that the one running it sees to
+	// Centurion's database.
+	databaseByCaller = "LGS_DATABASE_BY_CALLER"
+)
+
+var errHandedBack = errors.New("installed by the older lgs")
 
 var errUsage = errors.New("bad argument")
 
@@ -326,6 +334,9 @@ func (a *app) install(ctx context.Context, args *installArgs) error {
 	}
 	had := pluginVersion(in.Home)
 	res, err := a.apply(ctx, in, args.Release)
+	if errors.Is(err, errHandedBack) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -370,7 +381,9 @@ func (a *app) update(ctx context.Context, args *updateArgs) error {
 		return err
 	}
 	had := pluginVersion(in.Home)
-	if _, err := a.apply(ctx, in, args.Release); err != nil {
+	if _, err := a.apply(ctx, in, args.Release); errors.Is(err, errHandedBack) {
+		return nil
+	} else if err != nil {
 		return err
 	}
 	a.pathHint(in.Home, false)
@@ -394,9 +407,26 @@ func (a *app) apply(ctx context.Context, in *install.Installer, rel *string) (in
 		}
 	}
 	in.Restarted = os.Getenv(noSelfUpdate) != ""
+	in.DatabaseByCaller = os.Getenv(databaseByCaller) != ""
 	res, err := in.Install(ctx)
 	if errors.Is(err, install.ErrRestart) {
 		program := filepath.Join(in.Home, "bin", install.Program)
+		if res.HandBack {
+			// The older lgs runs beside this one, which puts the database back
+			// once it has installed.
+			cmd := exec.Command(program, a.args...)
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+			cmd.Env = append(os.Environ(), noSelfUpdate+"=1", databaseByCaller+"=1")
+			err := cmd.Run()
+			if err != nil {
+				err = fmt.Errorf("run %s: %w", program, err)
+			}
+			if err = errors.Join(err, in.Settle(ctx)); err == nil {
+				// The older lgs has said what there is to say of the install.
+				err = errHandedBack
+			}
+			return res, err
+		}
 		err = syscall.Exec(program, append([]string{program}, a.args...), append(os.Environ(), noSelfUpdate+"=1"))
 		return res, fmt.Errorf("run %s: %w", program, err)
 	}

@@ -380,7 +380,7 @@ func (in *Installer) switchTo(ctx context.Context, m release.Manifest, assets []
 	if err := reached("homes"); err != nil {
 		return rollback(err)
 	}
-	of := in.grantsOf(ctx, rel, previous, p.folders)
+	of := in.grantsOf(ctx, rel, previous, p.folders, filepath.Join(tmp, formaNow))
 	if config, err = in.listFolders(p.folders, of); err != nil {
 		return rollback(err)
 	}

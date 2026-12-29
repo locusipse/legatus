@@ -1,7 +1,6 @@
 package install
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"os"
@@ -18,7 +17,7 @@ import (
 )
 
 // schema is release rel, whose Centurion opens databases up to schema n.
-func schema(rel string, n int) fake.Components { return fake.WithSchema(full(rel), n) }
+func schema(rel string, _ int) fake.Components { return full(rel) }
 
 // database runs statements on the SQLite file at p. The connection stays open
 // until the test ends, so what it wrote is still in the write-ahead log.
@@ -129,7 +128,7 @@ func TestGoingBackTakesTheCopyAndLosesNothing(t *testing.T) {
 	if got, want := f.kept(t, setAside), []string{"2: a b"}; !slices.Equal(got, want) {
 		t.Errorf("set aside: %q", got)
 	}
-	if said := strings.Join(*f.said, "\n"); !strings.Contains(said, "is now as release 1 left it") || !strings.Contains(said, "open again") {
+	if said := strings.Join(*f.said, "\n"); !strings.Contains(said, "is now as it was before the update from release 1") || !strings.Contains(said, "open again") {
 		t.Error(said)
 	}
 	f.run(t, 1, "c")
@@ -401,32 +400,43 @@ func TestAFailedGoingBackPutsTheDatabaseBack(t *testing.T) {
 	f.has(t, "a b")
 }
 
-// A newer lgs does what the database needs before the older one takes over.
-func TestGoingBackToAnOlderLgsTakesTheCopyFirst(t *testing.T) {
-	f := newFixture(t)
-	f.install(t, "1", schema("1", 1))
-	f.run(t, 1, "a")
-	f.install(t, "2", schema("2", 2))
-	f.run(t, 2, "b")
-	in := f.installer(releaseDir(t, "1", schema("1", 1)))
-	write(t, in.Self, "another lgs")
-	if _, err := in.Install(context.Background()); !errors.Is(err, ErrRestart) {
-		t.Fatal(err)
+// A newer lgs checks what the database needs before the older one takes over,
+// and puts the copy in place once it has installed, or nothing if it has not.
+func TestGoingBackThroughAnOlderLgs(t *testing.T) {
+	for _, installs := range []bool{true, false} {
+		t.Run(strconv.FormatBool(installs), func(t *testing.T) {
+			f := newFixture(t)
+			f.install(t, "1", schema("1", 1))
+			f.run(t, 1, "a")
+			f.install(t, "2", schema("2", 2))
+			f.run(t, 2, "b")
+			in := f.installer(releaseDir(t, "1", schema("1", 1)))
+			write(t, in.Self, "another lgs")
+			res, err := in.Install(t.Context())
+			if !errors.Is(err, ErrRestart) || !res.HandBack {
+				t.Fatal(res, err)
+			}
+			f.has(t, "a b")
+			want := "a b"
+			if installs {
+				older := f.installer(releaseDir(t, "1", schema("1", 1)))
+				older.Restarted, older.DatabaseByCaller = true, true
+				write(t, older.Self, "another lgs")
+				if _, err := older.Install(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				f.has(t, "a b")
+				want = "a"
+			}
+			if err := in.Settle(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			f.has(t, want)
+			if _, err := os.Stat(f.path(copiesDir + "/" + restoreName)); err == nil {
+				t.Error("the journal stays")
+			}
+		})
 	}
-	f.has(t, "a")
-	if got, want := f.kept(t, setAside), []string{"2: a b"}; !slices.Equal(got, want) {
-		t.Errorf("%q", got)
-	}
-	older := f.installer(releaseDir(t, "1", schema("1", 1)))
-	older.Restarted = true
-	write(t, older.Self, "another lgs")
-	if _, err := older.Install(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.kept(t, setAside); len(got) != 1 {
-		t.Errorf("set aside twice: %q", got)
-	}
-	f.has(t, "a")
 }
 
 // files is the snapshot of the home without SQLite's shared memory, which

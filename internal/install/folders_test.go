@@ -350,7 +350,7 @@ func TestAFormaWorkflowWithAnExtraFileIsNotAllowed(t *testing.T) {
 			if !slices.Equal(got, wanted("1", names...)) {
 				t.Errorf("%q", got)
 			}
-			if said := strings.Join(*f.said, "\n"); !strings.Contains(said, "holds other than the manifest") {
+			if said := strings.Join(*f.said, "\n"); !strings.Contains(said, "is not as Forma says it wrote it") {
 				t.Error(said)
 			}
 		})
