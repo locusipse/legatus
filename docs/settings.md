@@ -14,10 +14,10 @@ lgs config unset forma extract.depth         # back to the default
 lgs config check
 ```
 
-A tool that is not installed, or too old to have `config`, is named, and the
+A tool that is not installed, or has no `config` command, is named, and the
 others are shown. Centurion has no `config` command yet, so its settings are
-not here: edit its `config.toml`
-(`~/.legatus/centurion/config.toml`).
+not here: edit its `config.toml`, which `lgs config` names
+(`~/.legatus/centurion/config.toml` in an install).
 
 ## Widening
 

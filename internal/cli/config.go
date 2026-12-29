@@ -23,6 +23,7 @@ import (
 
 	"github.com/locusipse/legatus/internal/config"
 	"github.com/locusipse/legatus/internal/home"
+	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/route"
 	"github.com/locusipse/legatus/internal/run"
 	"github.com/locusipse/legatus/internal/tool"
@@ -59,7 +60,7 @@ func (a *app) configCommand() etcli.Cmd {
 	return etcli.Cmd{
 		Name: "config", Desc: "List, set, unset and check the settings of lgs and the tools",
 		LongDesc: "List, set, unset and check the settings of lgs and of every tool, through the tool that\n" +
-			"owns each. A tool that is missing, or too old to have config, is named. set and unset\n" +
+			"owns each. A tool that is missing, or has no config command, is named. set and unset\n" +
 			"change a setting that widens what a run may do only with a person at a terminal (exit 8\n" +
 			"otherwise).",
 		Cmds: []etcli.Cmd{
@@ -127,6 +128,24 @@ func toolProgram(name string) (string, error) {
 	return route.Find(dir, me, name)
 }
 
+// centurionFile is the file a person edits while Centurion has no config
+// command: in the home they set, else in the install's, else in Centurion's
+// own.
+func centurionFile(dir string) string {
+	t, _ := home.Lookup("centurion")
+	at := os.Getenv(t.Setting)
+	if at == "" {
+		if _, err := manifest.Read(dir); err == nil {
+			at = filepath.Join(dir, t.Name)
+		} else if user, err := os.UserHomeDir(); err == nil {
+			at = filepath.Join(user, t.Default)
+		} else {
+			return "its " + config.FileName
+		}
+	}
+	return filepath.Join(at, config.FileName)
+}
+
 // ask runs `<tool> config <verb> --json` and reads its document into into. A
 // tool that does not know the command exits 2; one that answers with anything
 // but the document is as old.
@@ -183,6 +202,9 @@ func answers[T any](ctx context.Context, only *string, verb string, own func(dir
 		switch {
 		case errors.Is(err, route.ErrNotFound):
 			answer.Unavailable = "not installed; run 'lgs install'"
+		case errors.Is(err, errNoConfig) && name == "centurion":
+			// No version of Centurion has the command, so none is too old.
+			answer.Unavailable = "this version has no settings to show here; edit " + centurionFile(dir)
 		case errors.Is(err, errNoConfig):
 			answer.Unavailable = "too old: it has no config command; run 'lgs update' when a release has it"
 		case err != nil:
@@ -310,6 +332,9 @@ func (a *app) configCheck(ctx context.Context, args *configReadArgs) error {
 			}
 		}
 	}
+	if problems == 1 {
+		return errors.New("1 value is refused")
+	}
 	if problems > 0 {
 		return fmt.Errorf("%d values are refused", problems)
 	}
@@ -361,7 +386,13 @@ func (a *app) owners(ctx context.Context, name, verb string, words ...string) er
 		return err
 	}
 	var listing config.Listing
-	if err := ask(ctx, program, "list", &listing); errors.Is(err, errNoConfig) {
+	if err := ask(ctx, program, "list", &listing); errors.Is(err, errNoConfig) && name == "centurion" {
+		_, dir, err := locate()
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("this version of centurion has no settings to change here; nothing was changed; edit %s", centurionFile(dir))
+	} else if errors.Is(err, errNoConfig) {
 		return fmt.Errorf("this %s is too old: it has no config command; nothing was changed", name)
 	} else if err != nil {
 		return err

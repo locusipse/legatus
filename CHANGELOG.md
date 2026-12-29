@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `lgs config` no longer calls Centurion too old, as no version of it has
+  `config` yet: it names the `config.toml` to edit. `lgs config check` says
+  "1 value is refused" for one.
 - An install holds the licences of the third-party code in `lgs`, in
   `share/legatus/THIRD-PARTY-NOTICES.txt`, and a release has the file beside
   `lgs-<platform>`. A component's archive holds its licence notices when the
