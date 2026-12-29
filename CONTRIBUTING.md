@@ -5,8 +5,8 @@ them from this repository.
 
 ## Prerequisites
 
-The Go toolchain that `go.mod` names, `make`, `git`, `tar`, `shasum` and
-ShellCheck. The dependencies are in `vendor/`, so a build needs no network;
+The Go toolchain that `go.mod` names, `make`, `git`, `tar`, `shasum`,
+`python3` and ShellCheck. The dependencies are in `vendor/`, so a build needs no network;
 `make check` downloads the linter `staticcheck` the first time.
 
 ## Build and test

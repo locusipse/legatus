@@ -11,8 +11,8 @@
 #   EXPLORER_CENTURION_STORE     $CENTURION_STORE, else <database stem>-store.db
 #                                beside that database
 #   EXPLORER_SOCKET              that database's path plus .sock
-#   EXPLORER_DAEMON_COMMAND      <home>/bin/centuriond (lgs's own launcher
-#                                sets it: its programs are not in that home)
+#   EXPLORER_DAEMON_COMMAND      <home>/bin/centuriond (an installer whose
+#                                programs are not in that home sets it)
 #   EXPLORER_DAEMON_IDLE_EXIT    [daemon] idle_exit, else 5m
 set -eu
 

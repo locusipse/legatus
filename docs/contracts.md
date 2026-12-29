@@ -1,11 +1,13 @@
 # Contracts between the tools
 
 What the code relies on. No tool's code names Legatus; a change to any of
-these in a tool needs the matching change here. Status (2026-12-24): taken from
+these in a tool needs the matching change here. Status (2026-12-29): taken from
 the tools' sources. The workflow folders, starting, following, link repair and
 catching up have been tried against builds of Forma, Planar and Centurion, with
 a stand-in for the model, and so have making projects from a folder and
-building a design; nothing else has been tried against a real tool.
+building a design. Releases 2027.1.0 and 2027.1.1 were installed and tried
+([cutting a release](release.md)). `workflow digest`, `grant carry` and the
+checksums of `forma workflows --json` have been tried only against stand-ins.
 
 ## Release archives
 
@@ -171,7 +173,7 @@ changes.
 | `PLANAR_HOME` names its home | launcher, the steps of a run | Tried against a build |
 | `planar project list --json` (optional): `projects` with `id`, `name`, `folder` and `requires` | `lgs repair --all`: a project Forma's list misses; `lgs .`: saying which new project the registry lacks | Tried against a build |
 | `planar --version` | check | |
-| `make dist` writes `dist/planar-aarch64-macos`, `-aarch64-linux-musl`, `-x86_64-linux-musl` and `dist/SHA256SUMS` | release | Needs a tag that has this target |
+| `make dist` writes `dist/planar-aarch64-macos`, `-aarch64-linux-musl`, `-x86_64-linux-musl` and `dist/SHA256SUMS` | release | In planar 0.2.0 |
 | `planar explorer` runs the program `PLANAR_EXPLORER`, its `explorer` setting or `PLANAR_INSTALLED_EXPLORER` names, in that order, and gives it `PLANAR_EXPLORER_PLANAR` | `lgs planar explorer` | Tried against a build |
 
 Planar runs no service of its own.

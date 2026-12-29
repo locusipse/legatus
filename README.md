@@ -121,8 +121,11 @@ it runs on, so nothing else is needed on `PATH`. The page's own repository is
 
 ## Documentation
 
+- [Running the workflows](docs/running.md): repair, catch-up, projects and
+  `lgs build`
 - [Install layout](docs/install.md): what is on disk, and what protects it
 - [Settings](docs/settings.md): `lgs config`
+- [The plugin for Claude Code and Codex](plugins/legatus/README.md)
 - [Moving from ctrn](docs/moving-from-ctrn.md)
 - [Contracts between the tools](docs/contracts.md)
 - [Cutting a release](docs/release.md)
@@ -130,7 +133,7 @@ it runs on, so nothing else is needed on `PATH`. The page's own repository is
 
 ## Development
 
-Go 1.27 and ShellCheck. `make check` runs the whole gate. See
+Go 1.27, ShellCheck and `python3`. `make check` runs the whole gate. See
 [AGENTS.md](AGENTS.md).
 
 ## License
