@@ -210,10 +210,10 @@ func TestAnUpdateWithoutACopyChangesNothing(t *testing.T) {
 		}, "nothing was changed"},
 		"a run without a daemon": {func(t *testing.T, f fixture) {
 			held(t, f.path(engine+".centuriond.lock"))
-		}, "Centurion is at work"},
+		}, "a run is at work"},
 		"a daemon that does not answer": {func(t *testing.T, f fixture) {
 			held(t, f.path(engine+".serve.lock"))
-		}, "Centurion's daemon"},
+		}, "cannot stop the daemon of Centurion"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)

@@ -274,7 +274,7 @@ func (s Set) Quiet(ctx context.Context, database string) (release func(), err er
 		}
 		s.database = database
 		if err := s.stopIdle(ctx); err != nil {
-			return nil, fmt.Errorf("Centurion's daemon: %w; finish or stop the work, or run 'lgs centurion serve stop' (an unfinished run goes on under the next daemon)", err)
+			return nil, fmt.Errorf("cannot stop the daemon of Centurion: %w; finish or stop the work, or run 'lgs centurion serve stop' (an unfinished run goes on under the next daemon)", err)
 		}
 	}
 	var held []*os.File
@@ -295,7 +295,7 @@ func (s Set) Quiet(ctx context.Context, database string) (release func(), err er
 		held = append(held, f)
 		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 			release()
-			return nil, fmt.Errorf("Centurion is at work on %s (%s is held); wait for it to end", database, lock)
+			return nil, fmt.Errorf("a run is at work on %s (%s is held); wait for it to end", database, lock)
 		}
 	}
 	return release, nil
