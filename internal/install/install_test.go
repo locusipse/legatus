@@ -982,7 +982,7 @@ func TestPlanarFindsTheInstallsForma(t *testing.T) {
 func TestFormaGetsTheInstallsCenturion(t *testing.T) {
 	// A Forma with config knows the variable of an installed default; an
 	// earlier one knows CENTURION only, and exits 2 for config.
-	says := "echo \"$CENTURION_HOME|$FORMA_INSTALLED_CENTURION|$CENTURION\"\n"
+	says := "echo \"$CENTURION_HOME|$FORMA_INSTALLED_CENTURION|$CENTURION|$FORMA_LAUNCHER\"\n"
 	for release, script := range map[string]string{
 		"new":     "#!/bin/sh\n" + says,
 		"earlier": "#!/bin/sh\n[ \"${1:-}\" != config ] || exit 2\n" + says,
@@ -1001,8 +1001,9 @@ func TestFormaGetsTheInstallsCenturion(t *testing.T) {
 			"/mine|" + installed + "|/other":        {"CENTURION_HOME=/mine", "CENTURION=/other"},
 		} {
 			cmd := exec.Command(f.path("bin/forma"))
-			cmd.Env = append(os.Environ(), append([]string{"CENTURION_HOME=", "CENTURION=", "FORMA_INSTALLED_CENTURION=", "CTRN_CONTROL=/unused"}, env...)...)
+			cmd.Env = append(os.Environ(), append([]string{"CENTURION_HOME=", "CENTURION=", "FORMA_LAUNCHER=", "FORMA_INSTALLED_CENTURION=", "CTRN_CONTROL=/unused"}, env...)...)
 			out, err := cmd.CombinedOutput()
+			want += "|" + f.path("bin/forma")
 			if err != nil || string(out) != want+"\n" {
 				t.Errorf("%s Forma: %q %v, want %s", release, out, err, want)
 			}

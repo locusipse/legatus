@@ -31,6 +31,9 @@ func launcher(dir, component, name string) []byte {
 		set("CENTURION_HOME", filepath.Join(dir, "centurion"))
 		centurion := filepath.Join(dir, "bin", "centurion")
 		set("FORMA_INSTALLED_CENTURION", centurion)
+		// What Forma's workflows name as the program they run: the launcher,
+		// whose path an update keeps, so that Centurion asks about it once.
+		set("FORMA_LAUNCHER", filepath.Join(dir, "bin", name))
 		// A Forma from before that variable has no config command, and is told
 		// with the variable it knows.
 		fmt.Fprintf(&b, "[ -n \"${CENTURION:-}\" ] || %s config -h </dev/null >/dev/null 2>&1 || { CENTURION=%s; export CENTURION; }\n",
