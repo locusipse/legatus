@@ -118,6 +118,9 @@ func TestHandBackHelper(t *testing.T) {
 		return
 	}
 	in := &Installer{Home: home, Platform: plat, Log: t.Logf}
+	if os.Getenv("HAND_BACK_SAYS") == "stderr" {
+		in.Log = func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) }
+	}
 	if err := in.HandBack(context.Background(), exec.Command(os.Getenv("HAND_BACK_PROGRAM"))); err != nil {
 		t.Log(err)
 	}
@@ -176,5 +179,55 @@ func TestASignalWhileHandedOverDoesNotLeaveTheDatabase(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// With the output in a pipe, Ctrl-C ends the reader too, and the next line
+// written to it must not end lgs before the database is put back.
+func TestAClosedPipeDoesNotStopThePut(t *testing.T) {
+	dir := t.TempDir()
+	started, carryOn := filepath.Join(dir, "started"), filepath.Join(dir, "go")
+	f, cmd := handingBack(t, "trap '' INT HUP TERM PIPE; touch '"+started+"'\nwhile [ ! -e '"+carryOn+"' ]; do sleep 0.1; done\n$installs")
+	write(t, f.path(olderName), "stands for the older lgs")
+	read, output, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper := exec.Command(os.Args[0], "-test.run=^TestHandBackHelper$")
+	helper.Env = append(os.Environ(), "HAND_BACK_HOME="+f.home, "HAND_BACK_PROGRAM="+cmd.Path, "HAND_BACK_SAYS=stderr")
+	helper.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	helper.Stderr = output
+	if err := helper.Start(); err != nil {
+		t.Fatal(err)
+	}
+	output.Close()
+	ended := make(chan error, 1)
+	go func() { ended <- helper.Wait() }()
+	t.Cleanup(func() { write(t, carryOn, "") })
+	for i := 0; !isFile(started); i++ {
+		if i > 300 {
+			t.Fatal("the older lgs did not start")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	read.Close()
+	if err := syscall.Kill(-helper.Process.Pid, syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	write(t, carryOn, "")
+	select {
+	case err = <-ended:
+	case <-time.After(time.Minute):
+		_ = syscall.Kill(-helper.Process.Pid, syscall.SIGKILL)
+		t.Fatal("did not end")
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGINT {
+		t.Errorf("ended with %v, not by the interrupt", err)
+	}
+	f.has(t, "a")
+	if _, err := os.Stat(f.path(olderName)); err == nil {
+		t.Error("the older lgs stays after the signal")
 	}
 }

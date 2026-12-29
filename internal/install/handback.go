@@ -26,8 +26,10 @@ func (in *Installer) HandBack(ctx context.Context, cmd *exec.Cmd) error {
 	// The older lgs cannot tell its home by the file it runs from.
 	cmd.Env = append(cmd.Environ(), home.Env+"="+in.Home)
 	// Caught, not ignored: a program inherits what is ignored.
-	caught := make(chan os.Signal, 1)
-	for _, s := range []os.Signal{os.Interrupt, syscall.SIGHUP, syscall.SIGTERM} {
+	// SIGPIPE: with the output in a pipe, Ctrl-C ends the reader too, and the
+	// next line said would end lgs; caught, that write only fails.
+	caught := make(chan os.Signal, 8)
+	for _, s := range []os.Signal{os.Interrupt, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGPIPE} {
 		if !signal.Ignored(s) {
 			signal.Notify(caught, s)
 		}
@@ -40,16 +42,21 @@ func (in *Installer) HandBack(ctx context.Context, cmd *exec.Cmd) error {
 	}
 	err = errors.Join(err, in.Settle(ctx))
 	signal.Stop(caught)
-	select {
-	case s := <-caught:
+	// The first signal that asked lgs to end; a write to a closed pipe did not.
+	for len(caught) > 0 {
+		s := <-caught
+		if s == syscall.SIGPIPE {
+			continue
+		}
 		if err != nil {
 			in.say("%v", err)
 		}
+		// What is deferred does not run.
+		_ = os.Remove(in.path(olderName))
 		if sig, ok := s.(syscall.Signal); ok && syscall.Kill(os.Getpid(), sig) == nil {
 			time.Sleep(time.Second)
 		}
 		return errors.Join(err, fmt.Errorf("stopped by %v", s))
-	default:
-		return err
 	}
+	return err
 }
