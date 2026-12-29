@@ -8,7 +8,7 @@
 |---|---|---|
 | `bin/lgs` | The program | yes |
 | `bin/<name>` | One launcher per program: a shell script that sets the tool's home (Forma's and Planar's also name the install's Centurion and Planar Explorer as installed defaults, which their settings override; Planar Explorer's names the programs it runs) and runs the program of the current release | yes, if unchanged |
-| `share/<name>/` | Copies of the components' `share/` entries, such as Centurion's plugin, and Legatus's workflows and the licences of the third-party code in `lgs` | yes |
+| `share/<name>/` | Copies of the components' `share/` entries, such as Centurion's plugin, and Legatus's workflows, its [plugin](../plugins/legatus/README.md) and the licences of the third-party code in `lgs` | yes |
 | `current` | Link to `versions/<release>` | yes |
 | `versions/` | The current release and the one before it, so going back needs no download | yes |
 | `manifest.json` | What is installed: release, source, components, checksums | yes |
@@ -21,6 +21,16 @@
 | `centurion-import.json` | What was decided about an install under `~/.centurion` | **no** |
 
 `centurion/config.toml` is written once, when it is missing.
+
+## Legatus's plugin
+
+An install holds the [Legatus plugin](../plugins/legatus/README.md) for Claude
+Code and Codex in `share/legatus`, the folder a marketplace is registered with.
+`lgs` copies the files and changes no host's settings: the `install` or `update`
+that brings the plugin prints the commands that load it, for the hosts it finds
+on `PATH` (both when it finds none), and one that brings a new version of it
+prints the commands that take it over. `uninstall` removes the files; remove
+the plugin from a host with that host's own command.
 
 ## Workflow folders
 

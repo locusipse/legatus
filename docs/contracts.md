@@ -330,6 +330,21 @@ asked for this; Centurion does not have it yet, and is named with the
 Centurion's home (`<home>/centurion`). A plugin marketplace is registered with
 that path.
 
+## Legatus's plugin
+
+An install holds a marketplace in `<home>/share/legatus`
+(`.claude-plugin/marketplace.json`) with one plugin,
+`plugins/legatus`. `lgs` writes no host's settings; a person registers it.
+
+| Relied on | Used for |
+|---|---|
+| `claude plugin marketplace add <folder>` and `claude plugin install legatus@legatus`; `claude plugin marketplace update legatus` and `claude plugin update legatus@legatus` take a new version over | the lines `install` and `update` print |
+| `codex plugin marketplace add <folder>` and `codex plugin add legatus@legatus`; `add` again takes a new version over | the same |
+| `lgs config list` and `check` with `--json`, `set`, `unset` and exit 8 | the plugin's skill ([plugins/legatus](../plugins/legatus/references/cli.md)) |
+
+Raise the plugin's version in its three manifests when a file of it changes, or
+a host keeps the copy it has.
+
 ## The control socket of a viewer
 
 Offered by `forma serve`, Centurion Explorer and Planar Explorer, on the unix socket `CTRN_CONTROL`
