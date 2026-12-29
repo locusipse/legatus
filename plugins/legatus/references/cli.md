@@ -4,13 +4,20 @@ The skill reaches Legatus only through `lgs`, from the shell.
 
 ## Find it
 
-`lgs` on `PATH`; else the one of the install. Use the path the block prints in
-place of `lgs` in the lines of the skill. When it prints `missing`, say that
-Legatus is not installed and stop.
+`lgs` on `PATH`; else the one of the install. Ask for the first:
 
-```sh resolve
-command -v lgs || { [ -x "${LEGATUS_HOME:-$HOME/.legatus}/bin/lgs" ] && echo "${LEGATUS_HOME:-$HOME/.legatus}/bin/lgs"; } || echo missing
+```sh
+command -v lgs
 ```
+
+Only when that prints nothing, look for the second, and use its path in place
+of `lgs` in the lines of the skill:
+
+```sh
+ls "${LEGATUS_HOME:-$HOME/.legatus}/bin/lgs"
+```
+
+When neither is there, say that Legatus is not installed and stop.
 
 ## What the skill runs
 

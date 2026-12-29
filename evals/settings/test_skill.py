@@ -47,6 +47,14 @@ class Text(unittest.TestCase):
                 with self.subTest(file=path.name, needle=needle):
                     self.assertNotIn(needle, path.read_text())
 
+    def test_lgs_is_found_by_simple_commands(self) -> None:
+        """A host that allows commands one by one refuses a compound one."""
+        blocks = support.fenced_blocks((support.PLUGIN / "references/cli.md").read_text())
+        lines = [line for language, lines in blocks if language == "sh" for line in lines]
+        self.assertEqual(lines[0], "command -v lgs")
+        for line in lines:
+            self.assertNotRegex(line, r"\|\||&&|;|\{ ")
+
     def test_commands_only_in_fenced_blocks(self) -> None:
         for path in support.instruction_files():
             inside = False
