@@ -4,8 +4,14 @@ Releases are built on the owner's Apple silicon Mac and published by hand.
 **Build and publish only on the owner's go-ahead**; `release-doctor` and the
 publishing dry run are safe at any time.
 
-Status (2026-12-28): release 2027.1.0 was built with these scripts and
-installed from its folder on macOS and in Ubuntu 24.04 containers.
+Status (2026-12-29): releases 2027.1.0 and 2027.1.1 were built with these
+scripts and installed from their folders on macOS and in Ubuntu 24.04
+containers (x86-64 emulated) before publishing. For 2027.1.1 an update from
+2027.1.0, and an approval answered on Centurion Explorer's page (with
+`EXPLORER_ACTIONS=1`) and in `lgs follow`, were tried there too, with a workflow
+that calls no model. It is a fix release: it reuses the other components'
+archives of 2027.1.0, and its Explorer archives were built from the release
+commit before its tag was pushed.
 
 ## Contents
 

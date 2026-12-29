@@ -15,7 +15,7 @@ import (
 )
 
 // How long one command of centurion may take, and how long a daemon gets to
-// notice that its viewers have gone.
+// notice that its viewers have gone or that its last work has ended.
 var (
 	commandWait = 35 * time.Second
 	settleWait  = 3 * time.Second
@@ -160,8 +160,10 @@ func (s Set) stopDaemon(ctx context.Context) error {
 		if why == "" {
 			break
 		}
-		// A viewer that has just stopped is let go a moment later.
-		if (len(d.Holds) == 0 && d.Reason != "request_in_flight") || time.Now().After(deadline) {
+		// A viewer that has just stopped is let go a moment later, and a daemon
+		// says "active_work" for about a second after its last work has ended.
+		passing := len(d.Holds) > 0 || d.Reason == "request_in_flight" || d.Reason == "active_work"
+		if !passing || time.Now().After(deadline) {
 			return errors.New(why)
 		}
 		time.Sleep(100 * time.Millisecond)
