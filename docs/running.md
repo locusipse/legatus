@@ -333,9 +333,11 @@ The drafts cost at most 3 USD a repository and are taken from `--max-cost`,
 which is all that one `lgs build` spends: the build may then spend what is
 left, and its question says so. They never get the last 1.05 USD, which a
 build needs: a limit too small for both is refused before a model is called.
-A draft whose command you left is paid from that command's limit; the next
-`lgs build` that finds the profile approved has its whole limit, and one that
-joins the drafting run takes what the run cost from its own.
+What a draft cost is known when its run has ended, and no build starts before.
+Leaving with `q` stops nothing: answer what the run asks, then run `lgs build`
+again. That command, or a later one that finds the run ended, takes what it cost
+off its own limit, until one of them starts the build. A run that failed or was
+stopped says no cost.
 
 ### Heavy commands
 
@@ -353,8 +355,14 @@ and a light one is not held up.
 - Waiting does not count against the time limit of the step or the run.
 - The run screen says `waiting for a slot of the pool heavy` and who holds it.
   `lgs centurion pool list` shows everyone in line.
-- A command that itself runs `centurion pool run` runs on the slot of its
-  step and does not wait.
+- A command that itself runs `centurion pool run` runs on its step's slot and
+  does not wait, when the step holds one. Under a command not marked heavy it
+  waits in line, the wait counts against the command's own limit, and the unit
+  can fail with that limit: mark such a command heavy.
+- Waiting and holding are the run's: a daemon killed while a heavy command runs
+  leaves the command running and ends its hold on the slot. The step is run
+  again, so the same command can run beside its first copy until that ends,
+  which with a long command can be hours. End the first one yourself.
 - A Centurion with no pools is refused before anything starts.
 
 ```json
@@ -755,9 +763,11 @@ One with a character that is not printed is shown quoted.
 Their `HOME` is the run's own, empty at its start, and they get no variable
 whose name starts with `FORMA_`, `LEGATUS_`, `LGS_`, `CENTURION_`, `PLANAR_`,
 `ANTHROPIC_`, `CLAUDE_`, `OPENAI_`, `CODEX_` or `GIT_`, apart from
-`GIT_CONFIG_NOSYSTEM`. Each has five minutes, or the time the
+`GIT_CONFIG_NOSYSTEM`, `CENTURION_POOL_LEASE` and `CENTURION_POOL_DATABASE`,
+which let a `centurion pool run` use the step's slot. Each has five minutes, or the time the
 [profile](#the-profile) gives it. A command that outlives its run,
-as when the daemon is killed, is not ended.
+as when the daemon is killed, is not ended, and the step's next try runs it
+again beside it.
 
 ### Limits
 

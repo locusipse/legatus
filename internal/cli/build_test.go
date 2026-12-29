@@ -18,6 +18,7 @@ import (
 	"github.com/locusipse/legatus/internal/fakeforma"
 	"github.com/locusipse/legatus/internal/faketerm"
 	"github.com/locusipse/legatus/internal/profile"
+	"github.com/locusipse/legatus/internal/run"
 )
 
 // A builds is the stand-ins of newLinked with a forma that answers from a
@@ -51,7 +52,9 @@ func newBuilds(t *testing.T) *builds {
 	l.write("bin/centurion", `#!/bin/sh
 case "$1 $2" in
 "workflow list") echo '{"format":"centurion.workflows.v1","folders":[],"workflows":[{"name":"legatus/build","entry":"lgs-legatus","problems":[]},{"name":"legatus/build-unit","entry":"lgs-legatus","problems":[]},{"name":"legatus/review","entry":"lgs-legatus","problems":[]},{"name":"legatus/assess","entry":"lgs-legatus","problems":[]}]}' ;;
-"workflow install"|"delivery start"|"pool list") ;;
+"workflow install") ;;
+"delivery start") echo 'Usage: centurion delivery start [OPTIONS] <bundle>' ;;
+"pool list") echo 'Usage: centurion pool list [OPTIONS]' ;;
 *) exit 2 ;;
 esac
 `, 0o755)
@@ -694,5 +697,90 @@ func TestAReusedBuildBranchGetsNoDeadProfile(t *testing.T) {
 	found, _, _, notes, err := profiles(t.Context(), answer)
 	if err != nil || found["desk"].Branch != main || !strings.Contains(strings.Join(notes, "\n"), "is that of branch "+main) {
 		t.Fatal(found, notes, err)
+	}
+}
+
+// drafting scripts the stand-in daemon: an assessment writes the profile and
+// stays open, and a build ends at once. written says that it has.
+func (b *builds) drafting(written chan<- struct{}) {
+	b.t.Helper()
+	b.linked.d.Script(func(id string) {
+		var in struct {
+			Project      string            `json:"project"`
+			Env          map[string]string `json:"env"`
+			Repositories []unprofiled      `json:"repositories"`
+		}
+		if json.Unmarshal([]byte(b.linked.d.Input(id)), &in) != nil || len(in.Repositories) == 0 {
+			b.linked.d.End(id, "completed", `{"summary":"Built."}`)
+			return
+		}
+		r := in.Repositories[0]
+		step := b.steps("assess", b.command().Env, in.Env)
+		of := map[string]any{"project": in.Project, "repository": r.Name, "branch": r.Branch, "commit": r.Commit}
+		step("assess-read", of)
+		of["commands"] = []profile.Command{{Argv: []string{"true"}}}
+		step("assess-check", of)
+		step("assess-write", of)
+		written <- struct{}{}
+	}, nil)
+}
+
+// What drafting costs is known when its run has ended: until then no build
+// starts, and the start that finds it ended takes it off its limit, once.
+func TestAProfileLeftBeforeItsRunEndedIsPaidByTheNextStart(t *testing.T) {
+	b := newBuilds(t)
+	if err := os.Remove(profile.Path(b.d.Folder)); err != nil {
+		t.Fatal(err)
+	}
+	written := make(chan struct{}, 1)
+	b.drafting(written)
+	term := faketerm.Start(t, b.command("build", "app", "--max-cost", "4"))
+	<-written
+	term.Send("q")
+	term.Wait("no build was started")
+	term.Wait("lgs build")
+	term.Exit()
+	if n := len(b.linked.d.Runs()); n != 1 {
+		t.Fatal(n, "runs", term.Text())
+	}
+	// Asked again while it has not ended: it is joined, and left again.
+	term = faketerm.Start(t, b.command("build", "app", "--max-cost", "4"))
+	term.Wait("joining it")
+	term.Wait("q leave")
+	term.Send("q")
+	term.Wait("no build was started")
+	term.Exit()
+	if n := len(b.linked.d.Runs()); n != 1 {
+		t.Fatal(n, "runs", term.Text())
+	}
+	b.linked.d.End("run-1", "completed", `{"summary":"Done.","cost_usd":2.5}`)
+	code, out := b.run(b.code, "build", "app", "--max-cost", "4")
+	if code != ExitOK || len(b.linked.d.Runs()) != 2 || b.built("run-2").MaxUSD != 1.5 || !strings.Contains(out, "drafting cost $2.50 of the limit of $4.00: $1.50 is left") {
+		t.Fatal(code, out, b.linked.d.Runs())
+	}
+	// It is paid once.
+	if code, out := b.run(b.code, "build", "app", "--max-cost", "4"); code != ExitOK || b.built("run-3").MaxUSD != 4 {
+		t.Fatal(code, out, b.built("run-3").MaxUSD)
+	}
+}
+
+// A Centurion with no pools, which answers --help of a command it does not
+// know with its own help and status 0, is refused before anything starts.
+func TestACenturionWithoutPoolsIsRefused(t *testing.T) {
+	b := newBuilds(t)
+	b.write("bin/centurion", `#!/bin/sh
+for a; do [ "$a" = --help ] && help=1; done
+if [ "$help" ]; then
+	case "$1 $2" in
+	"delivery start") echo 'Usage: centurion delivery start [OPTIONS] <bundle>' ;;
+	*) echo 'Usage: centurion [OPTIONS] <command>' ;;
+	esac
+	exit 0
+fi
+exit 2
+`, 0o755)
+	code, out := b.run(b.code, "build", "app")
+	if code != run.ExitOld || !strings.Contains(out, "centurion is too old for this ('centurion pool list --help'") || len(b.linked.d.Runs()) != 0 {
+		t.Fatal(code, out, b.linked.d.Runs())
 	}
 }

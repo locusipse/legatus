@@ -39,9 +39,9 @@ var needBuild = []run.Need{
 	{Tool: "forma", Args: []string{"green", "-h"}},
 	{Tool: "forma", Args: []string{"results", "-h"}},
 	{Tool: "forma", Args: []string{"ask", "-h"}},
-	{Tool: "centurion", Args: []string{"delivery", "start", "--help"}},
+	{Tool: "centurion", Args: []string{"delivery", "start", "--help"}, Says: "Usage: centurion delivery start "},
 	// The pools of slots heavy commands wait in.
-	{Tool: "centurion", Args: []string{"pool", "list", "--help"}},
+	{Tool: "centurion", Args: []string{"pool", "list", "--help"}, Says: "Usage: centurion pool list "},
 }
 
 // buildBudget is what a build's run keeps more of than other work: every turn
@@ -304,7 +304,7 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		return err
 	}
 	if spent > 0 {
-		left := cents(max - spent)
+		left := cents(math.Max(max-spent, 0))
 		switch kind, why, _, err := answer.Ready(ctx, left); {
 		case err != nil:
 			return err

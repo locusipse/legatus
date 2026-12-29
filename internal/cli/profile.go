@@ -7,6 +7,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -131,8 +132,55 @@ func onBranch(name string) string {
 //
 // What the drafts cost is taken from maxUSD, which is the whole of what the
 // command may spend: spent says how much of it is gone. They never get so much
-// of it that no build could follow.
+// of it that no build could follow. A run says what it cost when it has ended:
+// no build starts before, and one that was left is paid by the command that
+// starts the build after it.
 func (a *app) profiled(ctx context.Context, c *run.Client, project string, answer build.Answer, reread func() (build.Answer, error), env map[string]string, maxUSD float64) (_ map[string]profile.Entry, ready bool, spent float64, _ error) {
+	req := run.Request{Workflow: assessWork, Work: "assess:" + project, Needs: needBuild, Hosts: []string{"claude"}}
+	// drafted adds what the run id cost, also when it ended badly, and reports
+	// whether it has ended. One that has not is left for a later command, with
+	// what is owed before it.
+	drafted := func(id string) (bool, error) {
+		if on, err := c.Active(context.WithoutCancel(ctx), req); err != nil || on == id {
+			return false, errors.Join(err, c.Owe(req, id, spent))
+		}
+		var cost struct {
+			USD float64 `json:"cost_usd"`
+		}
+		if ended(ctx, c, id, &cost) {
+			spent += cost.USD
+			a.say("drafting cost $%.2f of the limit of $%.2f: $%.2f is left", spent, maxUSD, cents(math.Max(maxUSD-spent, 0)))
+		}
+		return true, nil
+	}
+	left := func() {
+		a.say("no build was started: what drafting costs is known when its run has ended. Answer what it asks, " +
+			"then run lgs build again, which takes the cost off its limit")
+	}
+	// What an earlier command drafted and left comes first.
+	earlier, spent, err := c.Unpaid(req)
+	if err != nil {
+		return nil, false, 0, err
+	}
+	if earlier != "" {
+		joined, followed := c.Join(ctx, req)
+		done, err := drafted(earlier)
+		if err := errors.Join(followed, err); err != nil {
+			return nil, false, spent, err
+		}
+		if !done {
+			left()
+			return nil, false, spent, nil
+		}
+		if joined {
+			if answer, err = reread(); err != nil {
+				return nil, false, spent, err
+			}
+			if answer.Refused != "" {
+				return nil, false, spent, fmt.Errorf("%s; no build was started", answer.Why)
+			}
+		}
+	}
 	found, need, why, notes, err := profiles(ctx, answer)
 	if err != nil {
 		return nil, false, spent, err
@@ -141,29 +189,29 @@ func (a *app) profiled(ctx context.Context, c *run.Client, project string, answe
 		for _, line := range why {
 			a.say("%s: it is drafted now, and you approve it before the build is planned", line)
 		}
-		limit := cents(math.Min(maxUSD-build.LeastBuildUSD, turnUSD*assessTurns*float64(len(need))))
+		limit := cents(math.Min(maxUSD-spent-build.LeastBuildUSD, turnUSD*assessTurns*float64(len(need))))
 		if least := build.LeastUSD * float64(len(need)); limit < least {
-			return nil, false, 0, fmt.Errorf("no build was started and no model was called: --max-cost %.2f USD is too small. "+
+			return nil, false, spent, fmt.Errorf("no build was started and no model was called: --max-cost %.2f USD is too small. "+
 				"Drafting %s takes at least %.2f USD of it and the build then needs at least %.2f: the least that works is %.2f",
-				maxUSD, profilesOf(len(need)), least, build.LeastBuildUSD, least+build.LeastBuildUSD)
+				maxUSD, profilesOf(len(need)), least, build.LeastBuildUSD, spent+least+build.LeastBuildUSD)
 		}
-		req := run.Request{
-			Workflow: assessWork, Work: "assess:" + project, Needs: needBuild, Hosts: []string{"claude"},
-			Input: map[string]any{"project": project, "repositories": need, "max_cost_usd": limit, "env": maps.Clone(env)},
-			Limit: fmt.Sprintf("at most %d model turns a profile (%d to draft), each at most $%.2f, and $%.2f in all, taken from the limit of $%.2f: "+
-				"the build may spend what is left of it",
-				assessTurns, len(need), math.Min(turnUSD, limit), limit, maxUSD),
-		}
+		req.Input = map[string]any{"project": project, "repositories": need, "max_cost_usd": limit, "env": maps.Clone(env)}
+		req.Limit = fmt.Sprintf("at most %d model turns a profile (%d to draft), each at most $%.2f, and $%.2f in all, taken from the limit of $%.2f: "+
+			"the build may spend what is left of it",
+			assessTurns, len(need), math.Min(turnUSD, limit), limit, maxUSD)
 		id, started := c.StartRun(ctx, req)
-		// What the drafts cost is gone, also when they ended badly. A run that
-		// still waits for an answer has not said it yet: the build is not
-		// started then.
-		var cost struct {
-			USD float64 `json:"cost_usd"`
-		}
-		if id != "" && ended(ctx, c, id, &cost) {
-			spent = cost.USD
-			a.say("drafting cost $%.2f of the limit of $%.2f: $%.2f is left", spent, maxUSD, cents(maxUSD-spent))
+		if id != "" {
+			done, err := drafted(id)
+			if done && err == nil {
+				err = c.Paid(req, id)
+			}
+			if err := errors.Join(started, err); err != nil {
+				return nil, false, spent, err
+			}
+			if !done {
+				left()
+				return nil, false, spent, nil
+			}
 		}
 		if started != nil {
 			return nil, false, spent, started
@@ -184,16 +232,17 @@ func (a *app) profiled(ctx context.Context, c *run.Client, project string, answe
 			for _, n := range need {
 				names = append(names, n.Name)
 			}
-			said := fmt.Sprintf("no build was started: there is no approved profile of %s yet", strings.Join(names, ", "))
-			// One that still waits for an answer was only left.
-			if id, err := c.Active(ctx, req); err == nil && id != "" {
-				a.say("%s; answer what the run asks, then run lgs build again", said)
-				return nil, false, spent, nil
-			}
 			for _, line := range why {
 				a.say("%s", line)
 			}
-			return nil, false, spent, fmt.Errorf("%s: run lgs build again to have it drafted, or write it in %s", said, profile.Path(answer.Project.Folder))
+			return nil, false, spent, fmt.Errorf("no build was started: there is no approved profile of %s yet: run lgs build again to have it drafted, or write it in %s",
+				strings.Join(names, ", "), profile.Path(answer.Project.Folder))
+		}
+	}
+	// The build starts now, so what was left to pay is counted in its limit.
+	if earlier != "" {
+		if err := c.Paid(req, earlier); err != nil {
+			return nil, false, spent, err
 		}
 	}
 	for _, line := range notes {

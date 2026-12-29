@@ -73,6 +73,9 @@ const workDir = "work"
 type Need struct {
 	Tool string
 	Args []string
+	// Says is what the output has to hold, or "": Centurion answers --help of
+	// a command it does not know with its own help and status 0.
+	Says string
 }
 
 // Request is one piece of work.
@@ -248,6 +251,48 @@ type record struct {
 	Limit    string `json:"limit,omitempty"`
 	// Covers are the request's, to find runs that overlap.
 	Covers []string `json:"covers,omitempty"`
+	// Paid says that what the run cost has been counted, and Owed is what runs
+	// before it cost that has not.
+	Paid bool    `json:"paid,omitempty"`
+	Owed float64 `json:"owed_usd,omitempty"`
+}
+
+// Unpaid is the run that last did the work of req, while what it cost has not
+// been counted, or "", with what is owed from runs before it.
+func (c *Client) Unpaid(req Request) (string, float64, error) {
+	_, r, unlock, err := c.claim(req)
+	if err != nil {
+		return "", 0, err
+	}
+	unlock()
+	if r.Run == "" || r.Paid {
+		return "", 0, nil
+	}
+	return r.Run, r.Owed, nil
+}
+
+// Owe keeps with the run id what runs before it cost that is not counted.
+func (c *Client) Owe(req Request, id string, usd float64) error {
+	return c.mark(req, id, func(r *record) { r.Owed = usd })
+}
+
+// Paid keeps that what the run id cost has been counted.
+func (c *Client) Paid(req Request, id string) error {
+	return c.mark(req, id, func(r *record) { r.Paid = true })
+}
+
+// mark changes the record of the work of req while it is that of the run id.
+func (c *Client) mark(req Request, id string, set func(*record)) error {
+	path, r, unlock, err := c.claim(req)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if r.Run != id {
+		return nil
+	}
+	set(&r)
+	return save(path, r)
 }
 
 func newKey() string {
@@ -302,7 +347,8 @@ func (c *Client) Check(ctx context.Context, needs []Need) error {
 		if err != nil {
 			return err
 		}
-		if _, err := c.command(ctx, program, n.Args...); err != nil {
+		out, err := c.command(ctx, program, n.Args...)
+		if err != nil || !strings.Contains(string(out), n.Says) {
 			return fail(ExitOld, "%s is too old for this ('%s %s' failed); run 'lgs update'", n.Tool, n.Tool, strings.Join(n.Args, " "))
 		}
 	}
