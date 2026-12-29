@@ -51,7 +51,7 @@ func newBuilds(t *testing.T) *builds {
 	l.write("bin/centurion", `#!/bin/sh
 case "$1 $2" in
 "workflow list") echo '{"format":"centurion.workflows.v1","folders":[],"workflows":[{"name":"legatus/build","entry":"lgs-legatus","problems":[]},{"name":"legatus/build-unit","entry":"lgs-legatus","problems":[]},{"name":"legatus/review","entry":"lgs-legatus","problems":[]},{"name":"legatus/assess","entry":"lgs-legatus","problems":[]}]}' ;;
-"workflow install"|"delivery start") ;;
+"workflow install"|"delivery start"|"pool list") ;;
 *) exit 2 ;;
 esac
 `, 0o755)
