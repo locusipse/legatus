@@ -49,9 +49,12 @@ whose release holds `share/<tool>/workflows/workflows.json`:
 path = "/home/me/.legatus/share/legatus/workflows"
 ```
 
+- Forma also writes workflows into its own home. When `forma workflows` wrote
+  that folder, `install` lists it too, as `[workflow_folder."lgs-forma-home"]`,
+  unless a table of yours lists it already.
 - The path is the same for every release, so only the set of tables changes
   with a release. A release without a folder for a tool removes its table.
-- Only tables headed `lgs-<tool>` are written or removed. Every other byte of
+- Only these tables, headed `lgs-…`, are written or removed. Every other byte of
   the file stays, including the settings brought from `~/.centurion`.
 - A new table goes at the end of the file. A failed install puts back the
   tables it changed, and only those: what was written into the file meanwhile
@@ -102,10 +105,15 @@ children = "<64 hex digits>"
 - The digests are Centurion's (`centurion workflow digest`), taken from the
   checked copy of the release in `versions/`, not from `share/`. Forma's
   workflows are written with this machine's paths, so `install` runs
-  `forma workflows --json` and takes those it names, each only when its
-  directory holds exactly its manifest and entry file.
+  `forma workflows --json`, which gives each file's SHA-256, copies the files
+  into a private folder, compares them with those sums and takes the digests
+  from that copy. A workflow with another byte or another file is allowed
+  nothing, and so are all of them with a Forma that gives no sums; the install
+  says so.
 - Where a digest cannot be read, the install goes on and says so, that workflow
   asks, and `lgs check` names the missing table.
+- Only tables labelled `lgs-<release> <workflow> folder` or `… program` are
+  changed or removed; any other label is yours, whatever it starts with.
 - The entries of the release before stay, as its files do, so that its open
   runs are not asked again. Older ones go, and `uninstall` removes all.
 - Each path is written as it resolves, without links. When the home is moved
@@ -141,11 +149,12 @@ second is refused. Forma's and Planar's releases hold no folder yet.
 3. Downloads, verifies and unpacks every archive, and checks every name it
    will write in `bin/` and `share/`. A file it did not write is never
    replaced.
-4. Copies Centurion's database, or puts a copy back, when the release needs it
-   ([below](#the-database-and-going-back)).
+4. Copies Centurion's database when the release needs it, or checks that the
+   copy to put back is there ([below](#the-database-and-going-back)).
 5. Switches `current`, the launchers, `share/` and `manifest.json`. If a step
    fails, all of them are put back. If the run is killed, `.switch.json` lets
    the next one take over what was placed and finish.
+6. Going back, puts the database's copy in place.
 
 ## Updating
 
@@ -180,24 +189,47 @@ holds for an install after `uninstall`, which keeps the data.
 - The daemon is stopped only when it is not at work. Runs that wait, such as at
   an approval, are in the database and stay. While Centurion is at work, or
   when the copy cannot be made, such as for want of disk space, the update
-  stops and nothing is changed.
+  stops and the databases and the installed release stay as they were.
 - **Going back** (`lgs update --release <name>`) to a release with the same
   Centurion keeps the database as it is. To one with another Centurion, `lgs`
-  first copies what stands, which it does not delete, then puts the copy made
-  for that Centurion in its place, and says where the newer files are. Without
-  such a copy nothing is changed.
+  installs that release first, then copies what stands, and puts the copy made
+  for that Centurion in its place. Without such a copy of the same files
+  nothing is changed. If the release's own `lgs` is older, this `lgs` waits
+  for it and puts the database back afterwards.
 - What was run since the update is not shown in the older release. A run that
   was open at the update is open again there, also one that has ended since:
   look at what it did before you answer it, or it may do it again.
-- Going forward again takes up the database as it then stands. The runs of the
-  newer release that were set aside stay in their folder and are not merged.
-- `lgs` removes no copy. Each update adds one the size of the database. Remove
-  a folder of `centurion-copies/` yourself when you need it no more: one named
-  `set-aside` may hold runs that are nowhere else.
-- When putting a copy back is cut off, `lgs check` says so and the next
-  `lgs install` finishes it.
+- Going forward again takes up the database as it then stands. The runs that
+  were set aside are not merged; an install says which folders hold some.
+- No file of a database is replaced before what it holds is in a copy that was
+  checked and named to you, and `lgs` removes no copy. Each adds up to the size
+  of the database. Remove a folder of `centurion-copies/` yourself when you
+  need it no more: one named `set-aside` may hold runs that are nowhere else.
+- When putting a copy back is cut off or fails, `lgs check` says so and the
+  next `lgs install` finishes it; an `lgs update` to the newer release instead
+  keeps or puts back what stood.
 - `CENTURION_DATABASE` and `CENTURION_STORE`, when set, say which files these
-  are.
+  are. A copy records the files it is of, with links followed, and is put back
+  only there.
+
+### Taking up what was set aside
+
+A folder `centurion-copies/copy-…-set-aside-…` holds `engine.db` and
+`store.db` as they were. Only the Centurion that wrote them, or a newer one,
+opens them, so go forward first (`lgs update`). Then look at a copy of the
+folder, which leaves the kept one and your own database as they are:
+
+```sh
+cp -R ~/.legatus/centurion-copies/copy-…-set-aside-… ~/set-aside
+export CENTURION_DATABASE=~/set-aside/engine.db CENTURION_STORE=~/set-aside/store.db
+centurion --daemon never run list --all
+centurion --daemon never run show <run>
+centurion --daemon never run history <run>
+unset CENTURION_DATABASE CENTURION_STORE
+```
+
+Keep `--daemon never`: a daemon would take up the open runs of the copy, and
+they would act again.
 
 ## check
 

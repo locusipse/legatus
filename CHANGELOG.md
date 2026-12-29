@@ -13,8 +13,10 @@
   before anything starts.
 - **An update keeps a copy of Centurion's database and store**, with the daemon
   stopped, and going back to a release with another Centurion puts
-  that copy in place; the newer files are kept, not deleted ([the database and
-  going back](docs/install.md#the-database-and-going-back)).
+  that copy in place once the older release is installed. What stood is set
+  aside and named, also by the next install of the newer release; no file is
+  replaced before it is in a checked copy ([the database and going
+  back](docs/install.md#the-database-and-going-back)).
 - The evals of the workflows name the folder and program they may use on the
   command line.
 - `lgs stop centurion` stops an idle daemon that an earlier version left
@@ -30,7 +32,8 @@
   release. `lgs .` refuses a Forma that writes the earlier form before anything
   is paid, and an older Centurion is refused before anything starts; both say
   to run `lgs update` ([updating](docs/install.md#updating)).
-- An update stops no daemon but to copy the database. `lgs` starts nothing on a Centurion daemon of
+- An update to a release with another Centurion, and going back to one, stops
+  an idle daemon to copy the database; no other install stops one. `lgs` starts nothing on a Centurion daemon of
   another version than the installed one, joins the runs that are open, and
   says to run `lgs stop centurion`; `lgs install` and `update` say it too. With an
   unfinished run, the refusal to stop says how to answer it, and that it goes
