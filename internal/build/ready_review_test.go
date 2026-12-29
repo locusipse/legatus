@@ -62,16 +62,16 @@ func stepLimit(t *testing.T) int {
 		t.Fatal(err)
 	}
 	var bundle struct {
-		Grants []struct {
+		Needs []struct {
 			Limits struct {
 				Max int `json:"max_output_bytes"`
 			}
 		}
 	}
-	if json.Unmarshal(data, &bundle) != nil || bundle.Grants[0].Limits.Max == 0 {
+	if json.Unmarshal(data, &bundle) != nil || bundle.Needs[0].Limits.Max == 0 {
 		t.Fatal("no limit")
 	}
-	return bundle.Grants[0].Limits.Max
+	return bundle.Needs[0].Limits.Max
 }
 
 // A branch is ready only when nothing blocks, no eval fails on the final code

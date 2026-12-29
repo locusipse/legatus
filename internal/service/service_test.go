@@ -374,3 +374,25 @@ func TestStopWaitsForADaemonThatHasJustEndedWork(t *testing.T) {
 		t.Fatal(stopped, err)
 	}
 }
+
+// An install with lgs says how a run is answered first, and that a run goes on
+// under the next daemon.
+func TestAnUnfinishedRunSaysHowToAnswerIt(t *testing.T) {
+	f := newFixture(t)
+	f.state(t, fake.State{Runs: []string{"r1"}})
+	daemon := fake.Start(t, "daemon", nil, f.db)
+	f.set.Follow = true
+	_, err := stop(t, f.set, "")
+	if err == nil {
+		t.Fatal("stopped")
+	}
+	for _, want := range []string{"'lgs follow r1'", "'lgs follow --stop r1'", "'lgs centurion serve stop'", "goes on under the next daemon"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Error(err)
+		}
+	}
+	if strings.Contains(err.Error(), "to stop it anyway: \"") {
+		t.Error(err)
+	}
+	alive(t, daemon)
+}

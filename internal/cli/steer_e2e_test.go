@@ -349,6 +349,7 @@ func TestAnAnswerIsFollowedBeforeABuild(t *testing.T) {
 // A second look that is lost, or answers in another shape, leaves the finding
 // to the person in fixed words: it never reaches a builder.
 func TestALostSecondLook(t *testing.T) {
+	t.Parallel()
 	for _, fails := range []string{fakehost.FailsDies, fakehost.FailsShape} {
 		t.Run(fails, func(t *testing.T) {
 			w := newInstall(t, fakehost.Replies{Reviews: reviews(found(between("They differ", "shelf.model", "shelf.clock"))),
@@ -516,6 +517,7 @@ func (w *world) followed(t *testing.T, folder, repo string, q asks) {
 // run is stopped, or its daemon or its step dies, before or after forma accepts
 // it, or before its specs are written.
 func TestAFollowedAnswerThatIsCutShort(t *testing.T) {
+	t.Parallel()
 	const (
 		stopped = "stopped"
 		daemon  = "the daemon dies"
@@ -589,6 +591,7 @@ func TestAFollowedAnswerThatIsCutShort(t *testing.T) {
 // told why; when none is good, the person is, and nothing is built or called
 // ready.
 func TestADraftThatFormaRefuses(t *testing.T) {
+	t.Parallel()
 	bad := fakehost.CatchUp{Why: "It was answered.", Edits: []fakehost.Edit{{Node: "shelf.model", Manifest: map[string]any{"intent": ""}}}}
 	t.Run("the next is good", func(t *testing.T) {
 		w, folder, repo, q := answered(t, bad, saysSo())

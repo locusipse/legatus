@@ -1,0 +1,5 @@
+{"schema_version": 1, "cases": [
+  {"name": "the wall is painted red", "input": {"wall": "north"}},
+  {"name": "the wall is painted blue", "input": {"wall": "north"}, "gates": {"colour": "blue"}},
+  {"name": "rejected: the wall is not painted", "input": {"wall": "north"}, "ends": "failed", "code": "rejected", "gates": {"paint": "reject"}}
+]}

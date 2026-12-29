@@ -1009,3 +1009,31 @@ func TestFormaGetsTheInstallsCenturion(t *testing.T) {
 		}
 	}
 }
+
+func TestAnInstallHoldsThePlugin(t *testing.T) {
+	const skill = "share/legatus/plugins/legatus/skills/settings/SKILL.md"
+	f := newFixture(t)
+	release := func(rel string) string {
+		comps := fake.WithWorkflows(fake.Standard(rel), "legatus")
+		comps["legatus"][skill] = "skill of " + rel
+		comps["legatus"]["share/legatus/.claude-plugin/marketplace.json"] = "{}"
+		return releaseDir(t, rel, comps)
+	}
+	for _, rel := range []string{"1", "2"} {
+		if _, err := f.installer(release(rel)).Install(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := read(t, f.path(skill)); got != "skill of "+rel {
+			t.Fatal(got)
+		}
+		if !exists(f.path("share/legatus/.claude-plugin/marketplace.json")) {
+			t.Fatal("no marketplace file")
+		}
+	}
+	if err := f.installer(release("2")).Uninstall(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if exists(f.path(skill)) {
+		t.Fatal("the plugin is left after uninstall")
+	}
+}

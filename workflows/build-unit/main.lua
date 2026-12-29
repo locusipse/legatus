@@ -6,7 +6,8 @@
 -- Input: {"project", "graph": the graph hash of the plan, "branch": the build's
 --         branch, "units": [{"unit", "base": the commit it starts from,
 --         "waits"}], "budget_usd": the most the turns may cost, "env",
---         "profiles": as the build was given them, or nothing}
+--         "profiles": as the build was given them, or nothing,
+--         "options": as the manifest declares them}
 -- Result: {"units": [{"unit", "state": "built" | "failed" | "cost" | "stop" |
 --          "blocked", "why", "on", "commit", "results": what did
 --          not pass}], "cost_usd", "notes"}. "stop" ends the whole build: the
@@ -209,7 +210,10 @@ if not given() then
   return wf.fail("bad_input", "the input names project, graph, branch, units (each with unit, base and waits) and budget_usd")
 end
 
-local ATTEMPTS, BUILD_TURNS, JUDGE_TURNS = 3, 6, 4
+if input.options.attempts % 1 ~= 0 then
+  return wf.fail("bad_input", "options.attempts is a whole number")
+end
+local ATTEMPTS, BUILD_TURNS, JUDGE_TURNS = math.floor(input.options.attempts), 6, 4
 local TURN_BUDGET, LEAST_BUDGET = 1, 0.05
 -- The commands of a unit's evals run one after another, each with a limit of
 -- its own.

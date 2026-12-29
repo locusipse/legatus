@@ -66,7 +66,7 @@ If you have an install under `~/.centurion`, read
 | `lgs repair [project]` | Repairs links that point at nothing: a model proposes, you approve. `--all` looks at every project ([running work](docs/running.md#repairing-a-link)) |
 | `lgs catch-up [project]` | Brings a project's pinned links forward, with the fixes it needs, on one approval |
 | `lgs build [node] [project]` | Builds what of a project's design is not built: plans it, rehearses it, asks you before it starts, commits one unit at a time to a new branch, then has a reviewer that wrote none of it read the branch, patches the units whose code breaks their spec and reviews again, at most twice. What the design has to say is asked in Forma, and the next build first drafts the change that follows from your answer, for you to accept. Runs the evals' commands as you, with no sandbox ([running work](docs/running.md#building-a-design)). A [profile](docs/running.md#the-profile) of each repository, drafted by a model and approved by you, says how long each may take and which are heavy and wait their turn |
-| `lgs config list`, `set`, `unset`, `check` | Lists, sets, unsets and checks the settings of `lgs`, Forma and Planar, through the tool that owns each ([settings](docs/settings.md)) |
+| `lgs config list`, `set`, `unset`, `check` | Lists, sets, unsets and checks the settings of `lgs`, Forma and Planar, through the tool that owns each ([settings](docs/settings.md)). The skill `/legatus:settings` of Legatus's [plugin](plugins/legatus/README.md) proposes values for this machine |
 | `lgs follow <run>` | Shows work that was started and takes your answers; `--stop` stops it ([running work](docs/running.md)) |
 
 Exit codes: 0 done; 1 failed, a broken install,

@@ -53,6 +53,8 @@ func newBuilds(t *testing.T) *builds {
 case "$1 $2" in
 "workflow list") echo '{"format":"centurion.workflows.v1","folders":[],"workflows":[{"name":"legatus/build","entry":"lgs-legatus","problems":[]},{"name":"legatus/build-unit","entry":"lgs-legatus","problems":[]},{"name":"legatus/review","entry":"lgs-legatus","problems":[]},{"name":"legatus/assess","entry":"lgs-legatus","problems":[]}]}' ;;
 "workflow install") ;;
+"version ") echo 'centurion 0.5.0' ;;
+"workflow rehearse") echo 'Usage: centurion workflow rehearse [OPTIONS] <folder>' ;;
 "delivery start") echo 'Usage: centurion delivery start [OPTIONS] <bundle>' ;;
 "pool list") echo 'Usage: centurion pool list [OPTIONS]' ;;
 *) exit 2 ;;
@@ -425,7 +427,7 @@ func (b *builds) steps(bundle string, daemon []string, input map[string]string) 
 		b.t.Error(err)
 	}
 	var manifest struct {
-		Grants []struct {
+		Needs []struct {
 			Capability string
 			Limits     struct {
 				Env struct{ Pass, Allow []string }
@@ -437,7 +439,7 @@ func (b *builds) steps(bundle string, daemon []string, input map[string]string) 
 	}
 	// The test program is lgs when this says so.
 	env := []string{commandEnv + "=1", "HOME=" + b.root + "/run-home", "GIT_CONFIG_NOSYSTEM=1"}
-	for _, g := range manifest.Grants {
+	for _, g := range manifest.Needs {
 		if g.Capability != "process.exec" {
 			continue
 		}
@@ -795,7 +797,90 @@ fi
 exit 2
 `, 0o755)
 	code, out := b.run(b.code, "build", "app")
-	if code != run.ExitOld || !strings.Contains(out, "centurion is too old for this ('centurion pool list --help'") || len(b.linked.d.Runs()) != 0 {
+	if code != run.ExitOld || !strings.Contains(out, "centurion is too old for this: it has no 'centurion pool list'") || len(b.linked.d.Runs()) != 0 {
 		t.Fatal(code, out, b.linked.d.Runs())
+	}
+}
+
+// A Centurion that refuses the form of lgs's workflows is refused before
+// anything starts.
+func TestACenturionOfTheEarlierManifestFormIsRefused(t *testing.T) {
+	b := newBuilds(t)
+	b.write("bin/centurion", `#!/bin/sh
+for a; do [ "$a" = --help ] && help=1; done
+if [ "$help" ]; then
+	case "$1 $2" in
+	"delivery start") echo 'Usage: centurion delivery start [OPTIONS] <bundle>' ;;
+	"pool list") echo 'Usage: centurion pool list [OPTIONS]' ;;
+	*) echo 'Usage: centurion [OPTIONS] <command>' ;;
+	esac
+	exit 0
+fi
+exit 2
+`, 0o755)
+	code, out := b.run(b.code, "build", "app")
+	if code != run.ExitOld || !strings.Contains(out, "centurion is too old for this: it has no 'centurion workflow rehearse'") || len(b.linked.d.Runs()) != 0 {
+		t.Fatal(code, out, b.linked.d.Runs())
+	}
+}
+
+// A daemon that is left running over an update runs the new workflows without
+// what they rely on, so nothing is started on it. A run that is open is still
+// joined.
+func TestADaemonOfAnotherVersionIsRefused(t *testing.T) {
+	b := newBuilds(t)
+	b.linked.d.Server("centurion 0.4.0")
+	code, out := b.run(b.code, "build", "app")
+	if code != run.ExitOld || !strings.Contains(out, "lgs stop centurion") || !strings.Contains(out, "centurion 0.4.0") || len(b.linked.d.Runs()) != 0 {
+		t.Fatal(code, out, b.linked.d.Runs())
+	}
+
+	b.linked.d.Server("centurion 0.5.0")
+	term := faketerm.Start(t, b.command("build", "app"))
+	term.Wait("q leave")
+	term.Send("q")
+	term.Exit()
+	b.linked.d.Server("centurion 0.4.0")
+	term = faketerm.Start(t, b.command("build", "app"))
+	term.Wait("joining it")
+	term.Wait("q leave")
+	term.Send("q")
+	term.Exit()
+	if n := len(b.linked.d.Runs()); n != 1 {
+		t.Fatal(n, "runs", term.Text())
+	}
+}
+
+// The engine refuses to migrate a database under a running daemon; its words
+// are shown, with what to do about it.
+func TestTheRefusalToMigrateUnderADaemonIsShown(t *testing.T) {
+	const words = "a daemon is serving /h/centurion.db; stop it (serve stop --database /h/centurion.db), then run this again"
+	for _, command := range []string{"workflow list", "workflow install"} {
+		b := newBuilds(t)
+		data, err := os.ReadFile(b.root + "/bin/centurion")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.write("bin/centurion", strings.Replace(string(data), `case "$1 $2" in`, `case "$1 $2" in
+"`+command+`") echo '`+words+`' >&2; exit 1 ;;`, 1), 0o755)
+		code, out := b.run(b.code, "build", "app")
+		if code != run.ExitOld || !strings.Contains(out, words) || !strings.Contains(out, "lgs stop centurion") || len(b.linked.d.Runs()) != 0 {
+			t.Error(command, code, out, b.linked.d.Runs())
+		}
+	}
+}
+
+// Joining and stopping an open build need no new manifest, so an older
+// Centurion does not stand in their way.
+func TestAnOpenBuildIsStoppedWithAnOlderCenturion(t *testing.T) {
+	b := newBuilds(t)
+	term := faketerm.Start(t, b.command("build", "app"))
+	term.Wait("q leave")
+	term.Send("q")
+	term.Exit()
+	b.write("bin/centurion", "#!/bin/sh\necho 'Usage: centurion [OPTIONS] <command>'\n", 0o755)
+	code, out := b.run(b.code, "build", "--stop", "app")
+	if code != ExitOK || strings.Contains(out, "too old") {
+		t.Fatal(code, out)
 	}
 }

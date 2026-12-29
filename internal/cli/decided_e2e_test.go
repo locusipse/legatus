@@ -123,6 +123,7 @@ func (w *world) cites(folder string, q asks, unit string) {
 // A question that was answered without an option is not turned down. Nothing is
 // decided until the person says it by hand, and they are told how.
 func TestAnAnswerWithNoOption(t *testing.T) {
+	t.Parallel()
 	for _, how := range []string{"a decision cites it", "the option is written"} {
 		t.Run(how, func(t *testing.T) {
 			w := newInstall(t, fakehost.Replies{Reviews: reviews(found(silent("The model is silent", "shelf.model")))})
@@ -206,6 +207,7 @@ func TestAnAnswerAboutALargeNode(t *testing.T) {
 // An answer that no draft satisfies, or that the person regrets, never leaves a
 // project that cannot be built: the message names two ways out by hand.
 func TestTheWaysOutOfAnAnswerByHand(t *testing.T) {
+	t.Parallel()
 	bad := fakehost.CatchUp{Why: "It was answered.", Edits: []fakehost.Edit{{Node: "shelf.model", Manifest: map[string]any{"intent": ""}}}}
 	for _, how := range []string{"a decision cites it", "the person turns it down after all"} {
 		t.Run(how, func(t *testing.T) {

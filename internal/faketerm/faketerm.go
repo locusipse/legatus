@@ -107,13 +107,23 @@ func (x *Terminal) Raw() string {
 // Signal signals the command, the process Start started.
 func (x *Terminal) Signal(sig os.Signal) error { return x.cmd.Process.Signal(sig) }
 
-// Wait waits for text to have been written. A run is rehearsed before it asks,
-// which on a busy machine takes minutes.
+// Wait waits for text to have been written, or fails once the command has ended
+// without it. A run is rehearsed before it asks, which on a busy machine takes
+// minutes.
 func (x *Terminal) Wait(text string) {
 	x.t.Helper()
 	for deadline := time.Now().Add(4 * time.Minute); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if strings.Contains(x.Text(), text) {
 			return
+		}
+		select {
+		case <-x.done:
+			// All it wrote has been read.
+			if strings.Contains(x.Text(), text) {
+				return
+			}
+			x.t.Fatalf("the command ended without showing %q:\n%s", text, x.Text())
+		default:
 		}
 	}
 	written := x.Text()

@@ -212,6 +212,7 @@ already set wins.
 | `... run list` prints an array of the unfinished runs, each with `id` and `status` | stop, migration |
 | `... serve stop` returns once the lock is free | stop, migration, uninstall |
 | `centurion version` | check |
+| A program that writes `config.toml` takes an exclusive `flock` on the folder that holds it, the folder of the file a link leads to, then reads, writes beside and renames; a link that leads nowhere is not written. `lgs` does so when it makes the file and when it lists or removes its tables, and Forma, Planar and `lgs` do so for their own settings files. A program or an editor that takes no lock can still overwrite a change | install, uninstall |
 | `config.toml` lists folders as `[workflow_folder."<label>"]` tables with an absolute `path`; a folder declares its prefix in `workflows.json` ([workflow folders](https://github.com/locusipse/centurion/blob/main/docs/guides/workflow-folders.md)) | install, uninstall, check |
 | `centurion workflow list --json` prints `centurion.workflows.v1`: `folders` with `entry` and `problems`, `workflows` with `name`, `path`, `entry` and `problems` | check, starting work |
 | A command `centurion` does not know exits 2; another failure does not | telling an old Centurion from a `config.toml` it refuses |
@@ -250,10 +251,15 @@ on the daemon's socket `<database>.sock`, with the scope `local`
 | `centurion.turn@1` over `turn.call` with `response_schema` and `max_budget_usd`; `workflow.children` with narrowed `grants`; `wf.gate`, whose answer has the reason | the model turns and approvals |
 | A run starts at most 64 child runs | putting a large build's units in fewer of them |
 | `centurion --daemon never --database D delivery start <name> --input J --key K --local --wait --json` runs in its own process up to a gate or the end; `gate approve <run> --local`; `workflow install` | a build's rehearsal |
-| `workflow.children` of `legatus/build-draft@1`, `legatus/build-unit@5`, `legatus/review@3` and `legatus/assess-draft@2`; a bundle's version rises with every change to its files: `legatus/build` is at 8, `legatus/assess` at 2, `legatus/assess-draft` at 2, `legatus/build-draft` at 1, `legatus/build-unit` at 5, `legatus/review` at 3 | the drafts that follow from answers, the units, the patches and the reviews of a build, and the drafts of a profile |
+| `workflow.children` of `legatus/build-draft@2`, `legatus/build-unit@6`, `legatus/review@4` and `legatus/assess-draft@3`; a bundle's version rises with every change to its files: `legatus/build` is at 9, `legatus/assess` at 3, `legatus/assess-draft` at 3, `legatus/build-draft` at 2, `legatus/build-unit` at 6, `legatus/review` at 4 | the drafts that follow from answers, the units, the patches and the reviews of a build, and the drafts of a profile |
 | `centurion pool list --help` prints `Usage: centurion pool list `, and `delivery start --help` `Usage: centurion delivery start ` (a command Centurion does not know gets its own help, with status 0); a manifest's `pools` and `engine_version` `lua-5.5-v12`; `uses` of an activity, whose wait counts against no time limit of its attempt or its run | heavy commands waiting their turn |
 | `pool.list` on the socket answers `pools`, each with `name`, `holders` and `waiters` (`run_id`, `label`, `waits_for_slot`); asked only when `welcome.ops` lists it | saying what a run waits for |
 | `CENTURION_POOL_LEASE` and `CENTURION_POOL_DATABASE` in a step's environment, which the commands of its evals keep | a command that runs `centurion pool run` not waiting for its own step |
+| `workflow rehearse --help` prints `Usage: centurion workflow rehearse `: the first Centurion after 0.4.0, which reads a manifest's `needs`, `options`, `steps`, `gates` and `children`, fills the options' defaults and holds a result to `output_contract` | every workflow of `lgs`, and saying that an older Centurion is too old |
+| `centurion workflow rehearse <folder>` runs a bundle's `rehearsal.json` with no model, and names what a case took that the manifest does not list | the tests of the workflows |
+| `centurion version` prints `centurion <version>` first, which is what a daemon's `welcome` names in `server` | not starting a run on a daemon that an update left running |
+| The engine says `a daemon is serving <database>; ...` when it will not migrate under a running daemon | showing that refusal, and `lgs stop centurion` |
+| `forma workflows` writes `workflows/extract/bundle.json` into `FORMA_HOME`, with `schema_version` 2 | refusing an older Forma before `lgs .` proposes anything |
 | `centurion eval` replays `testdata/<entry>_eval/recordings.jsonl` beside a bundle; a function of an eval's `checks` returns true or false | the evals of the model steps |
 | An agent host is the program `CENTURION_CLAUDE` or `CENTURION_CODEX` names, else `claude` or `codex` on the daemon's `PATH` | checking before a start |
 
@@ -332,6 +338,21 @@ asked for this; Centurion does not have it yet, and is named with the
 `share/centurion` is in the Legatus home (`<home>/share/centurion`), not in
 Centurion's home (`<home>/centurion`). A plugin marketplace is registered with
 that path.
+
+## Legatus's plugin
+
+An install holds a marketplace in `<home>/share/legatus`
+(`.claude-plugin/marketplace.json`) with one plugin,
+`plugins/legatus`. `lgs` writes no host's settings; a person registers it.
+
+| Relied on | Used for |
+|---|---|
+| `claude plugin marketplace add <folder>` and `claude plugin install legatus@legatus`; `claude plugin marketplace update legatus` and `claude plugin update legatus@legatus` take a new version over | the lines `install` and `update` print |
+| `codex plugin marketplace add <folder>` and `codex plugin add legatus@legatus`; `add` again takes a new version over | the same |
+| `lgs config list` and `check` with `--json`, `set`, `unset` and exit 8 | the plugin's skill ([plugins/legatus](../plugins/legatus/references/cli.md)) |
+
+Raise the plugin's version in its three manifests when a file of it changes, or
+a host keeps the copy it has.
 
 ## The control socket of a viewer
 

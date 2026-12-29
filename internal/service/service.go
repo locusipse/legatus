@@ -43,6 +43,8 @@ type Set struct {
 	Viewers string
 	// Sessions are folders where ctrn recorded the viewers it started.
 	Sessions []string
+	// Follow says that the install has lgs, which answers and stops a run.
+	Follow bool
 }
 
 // List returns the services that run. It changes nothing.
@@ -78,7 +80,9 @@ func (s Set) Stop(ctx context.Context, tool string, report func(Service)) error 
 		}
 		if err := v.stop(ctx); err != nil {
 			anyway := ""
-			if v.Anyway != "" {
+			// A refusal that says what to do is not followed by the command
+			// that stops regardless.
+			if v.Anyway != "" && !errors.As(err, new(advised)) {
 				anyway = "; to stop it anyway: " + v.Anyway
 			}
 			errs = append(errs, fmt.Errorf("left %s running: %w%s", v.describe(), err, anyway))

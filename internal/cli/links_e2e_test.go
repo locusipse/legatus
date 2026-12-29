@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -161,8 +162,9 @@ func (w *world) links() []string {
 	return all
 }
 
-// worlds are the installs in use.
-var worlds = make(chan struct{}, 4)
+// worlds are the installs in use: each is a daemon, the tools and the builds
+// of its runs, and waits much of the time.
+var worlds = make(chan struct{}, max(4, runtime.NumCPU()*3/4))
 
 // newInstall is an install of the real programs, in a home of its own, with
 // lgs built with the flags of go build given. While root/hook-forma or root/hook-centurion is there, that
@@ -637,6 +639,7 @@ func (w *world) killWhileApplying(term *faketerm.Terminal, step bool) {
 }
 
 func TestADaemonThatDiesDuringAnApply(t *testing.T) {
+	t.Parallel()
 	for name, step := range map[string]bool{"the daemon alone": false, "the daemon and the step": true} {
 		t.Run(name, func(t *testing.T) { dieDuringAnApply(t, step) })
 	}
@@ -677,6 +680,7 @@ func dieDuringAnApply(t *testing.T, step bool) {
 // A turn that fails is charged what it said, else its whole budget, so that no
 // run costs more than its limit.
 func TestFailedTurnsCountAgainstTheLimit(t *testing.T) {
+	t.Parallel()
 	for name, x := range map[string]struct {
 		reply   fakehost.Repair
 		budgets []string
