@@ -369,6 +369,47 @@ func (c *Client) Check(ctx context.Context, needs []Need) error {
 	return nil
 }
 
+// FormaWorkflows fails when the workflows Forma writes are of the form that
+// the Centurion of NeedsManifests does not take: an extraction would be refused
+// after its turns were paid. Forma writes them into a folder of its own here,
+// and nothing of the person's is touched.
+func (c *Client) FormaWorkflows(ctx context.Context) error {
+	forma, err := c.find("forma")
+	if err != nil {
+		return err
+	}
+	home, err := os.MkdirTemp("", "lgs-forma-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(home)
+	written := func() ([]byte, error) {
+		ctx, cancel := context.WithTimeout(ctx, commandWait)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, forma, "workflows")
+		cmd.WaitDelay = time.Second
+		cmd.Env = append(os.Environ(), "FORMA_HOME="+home)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			return nil, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
+		}
+		return os.ReadFile(filepath.Join(home, "workflows", "extract", "bundle.json"))
+	}
+	data, err := written()
+	var bundle struct {
+		Schema int `json:"schema_version"`
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &bundle)
+	}
+	switch {
+	case err != nil:
+		return fail(ExitOld, "forma is too old for this, or cannot write its workflows (%v); run 'lgs update'", err)
+	case bundle.Schema < 2:
+		return fail(ExitOld, "forma is too old for this: its workflows are in a form this Centurion does not take; run 'lgs update'")
+	}
+	return nil
+}
+
 // Stale is the refusal when the daemon that serves is not of the installed
 // Centurion, or nil. An update leaves a daemon running, which would take up the
 // new workflows without what they rely on. It starts no daemon and stops none.

@@ -133,6 +133,11 @@ func (a *app) here(ctx context.Context, args *onboardArgs) error {
 		Covers: []string{folder},
 	}
 	if fresh, _ := facts.New(); len(fresh) > 0 {
+		// Before anything is proposed: Forma extracts what a plan names, and
+		// the proposal is paid for.
+		if err := c.FormaWorkflows(ctx); err != nil {
+			return err
+		}
 		// A new project is a new repository that is committed in.
 		if err := tool.CanCommit(ctx, "/"); err != nil {
 			return err
