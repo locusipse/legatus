@@ -16,7 +16,7 @@ installed from its folder on macOS and in Ubuntu 24.04 containers.
 | planar-explorer | its tag | `planar-explorer-X.Y.Z-<platform>.tar.gz`: `bin/`, `app/`, `node/`, `control.cjs` |
 | forma | its tag | `forma-X.Y.Z-<platform>.tar.gz`: `bin/forma` with Forma Explorer embedded |
 | planar | its tag | `planar-X.Y.Z-<platform>.tar.gz`: `bin/planar` |
-| legatus | `v<release>` | `release.txt`, `install.sh`, `lgs-<platform>`, `THIRD-PARTY-NOTICES.txt`, `legatus-<release>-<platform>.tar.gz` (`share/legatus/workflows/` and `share/legatus/THIRD-PARTY-NOTICES.txt`), `SHA256SUMS` |
+| legatus | `v<release>` | `release.txt`, `install.sh`, `lgs-<platform>`, `THIRD-PARTY-NOTICES.txt`, `legatus-<release>-<platform>.tar.gz` (`share/legatus/workflows/`, `share/legatus/plugins/legatus/` with `share/legatus/.claude-plugin/marketplace.json`, and `share/legatus/THIRD-PARTY-NOTICES.txt`), `SHA256SUMS` |
 
 ## Licence notices
 
