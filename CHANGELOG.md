@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v2027.1.0 (2026-12-28)
+
 - The commands a profile marks heavy wait for a slot of Centurion's pool
   `heavy`, so builds that run at once do not run them side by side, and the run
   screen says what waits and for whom. `lgs build` now needs a Centurion with
