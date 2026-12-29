@@ -7,6 +7,10 @@ package build
 //
 // A worker process does it, in a session of its own, and removes what it made
 // when it ends. It ends too when the process that started it does.
+//
+// The worker is a step, which any caller can name. It takes no folder and no
+// program from its input: it makes its own folder, and its programs and
+// workflows are those of the install it is in.
 
 import (
 	"bufio"
@@ -20,6 +24,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -48,23 +53,20 @@ type Rehearsed struct {
 	Said string `json:"said,omitempty"` // what the question says of it
 }
 
-// job is what the worker is told.
+// job is what the worker is told. No field names a path: whatever a caller
+// writes on the worker's input is not run and not removed.
 type job struct {
-	Centurion string  `json:"centurion"`
-	Self      string  `json:"self"`
-	Workflows string  `json:"workflows"` // the folder of this install's
-	Plan      Planned `json:"plan"`
-	MaxUSD    float64 `json:"max_usd"`
-	// Dir is the folder of the rehearsal. The worker removes it, and so does
-	// the process that made it, for a worker that was killed.
-	Dir string `json:"dir"`
+	Plan   Planned `json:"plan"`
+	MaxUSD float64 `json:"max_usd"`
 }
+
+// rehearsalPrefix starts the names of the folders of a rehearsal.
+const rehearsalPrefix = "lgs-rehearsal-"
 
 // rehearse runs the build of the plan against stand-ins.
 func (t Tools) rehearse(ctx context.Context, in stepInput) Rehearsed {
 	fail := func(err error) Rehearsed { return Rehearsed{Why: tool.Line(err.Error(), 2*maxText)} }
-	j := job{Centurion: t.Centurion, Self: t.Self, Workflows: folders.Path(t.Home, "legatus"), MaxUSD: in.MaxUSD}
-	var err error
+	var j job
 	if err := json.Unmarshal([]byte(in.Plan), &j.Plan); err != nil {
 		return fail(err)
 	}
@@ -77,16 +79,20 @@ func (t Tools) rehearse(ctx context.Context, in stepInput) Rehearsed {
 	}
 	// What an earlier run left to check is of the real units.
 	j.Plan.Pending = nil
-	if j.Dir, err = os.MkdirTemp("", "lgs-rehearsal-"); err != nil {
+	// The worker makes its folder inside this one, so that a worker that was
+	// killed leaves nothing: what is removed here is what was made here.
+	dir, err := os.MkdirTemp("", rehearsalPrefix)
+	if err != nil {
 		return fail(err)
 	}
-	defer os.RemoveAll(j.Dir)
+	defer os.RemoveAll(dir)
 	data, err := json.Marshal(j)
 	if err != nil {
 		return fail(err)
 	}
 	cmd := exec.Command(t.Self, "step", Worker)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.Env = append(os.Environ(), "TMPDIR="+dir)
 	var out, errw bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errw
 	// The pipe stays open until the worker ends: its end tells the worker that
@@ -103,7 +109,7 @@ func (t Tools) rehearse(ctx context.Context, in stepInput) Rehearsed {
 	var tried Rehearsed
 	if json.Unmarshal(out.Bytes(), &tried) != nil {
 		// It was killed. What it had started may still be writing.
-		removeForGood(j.Dir)
+		removeForGood(dir)
 		return fail(fmt.Errorf("the rehearsal ended without an answer: %v %s", errors.Join(err, werr), errw.String()))
 	}
 	return tried
@@ -121,9 +127,9 @@ func removeForGood(dir string) {
 	}
 }
 
-// DryWorker does the rehearsal that the first line of in describes, and ends it
-// when in does.
-func RehearsalWorker(ctx context.Context, in io.Reader, out io.Writer) error {
+// RehearsalWorker does the rehearsal that the first line of in describes, and
+// ends it when in does. t holds the programs of the install.
+func (t Tools) RehearsalWorker(ctx context.Context, in io.Reader, out io.Writer) error {
 	r := bufio.NewReader(in)
 	line, err := r.ReadBytes('\n')
 	if err != nil {
@@ -135,8 +141,10 @@ func RehearsalWorker(ctx context.Context, in io.Reader, out io.Writer) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, rehearsalLasts)
 	defer cancel()
+	var left atomic.Bool // what started the worker is gone
 	go func() {
 		_, _ = io.Copy(io.Discard, r)
+		left.Store(true)
 		cancel()
 	}()
 	units, waves := 0, len(j.Plan.Stages)
@@ -150,8 +158,18 @@ func RehearsalWorker(ctx context.Context, in io.Reader, out io.Writer) error {
 	if units == 0 {
 		tried.Said = "Rehearsal: passed. The run ran against stand-ins and reached its end; no command of an eval ran."
 	}
-	if err := j.run(ctx, units); err != nil {
+	dir, err := os.MkdirTemp("", rehearsalPrefix)
+	if err != nil {
+		return err
+	}
+	err = t.run(ctx, j, dir, units)
+	if err != nil {
 		tried = Rehearsed{Why: tool.Line(err.Error(), 2*maxText)}
+	}
+	// What started the worker is not there to remove its folder, which is
+	// removed only when it is empty.
+	if outer := os.TempDir(); left.Load() && strings.HasPrefix(filepath.Base(outer), rehearsalPrefix) {
+		_ = os.Remove(outer)
 	}
 	return json.NewEncoder(out).Encode(tried)
 }
@@ -197,9 +215,9 @@ func script(path, self string, args ...string) error {
 
 // run runs the build's workflows with the stand-ins, and reports the part
 // that failed.
-func (j job) run(ctx context.Context, units int) error {
-	defer os.RemoveAll(j.Dir)
-	dir, err := filepath.EvalSymlinks(j.Dir)
+func (t Tools) run(ctx context.Context, j job, made string, units int) error {
+	defer os.RemoveAll(made)
+	dir, err := filepath.EvalSymlinks(made)
 	if err != nil {
 		return err
 	}
@@ -222,7 +240,7 @@ func (j job) run(ctx context.Context, units int) error {
 	}
 
 	const writing = "writing the stand-ins"
-	if err := j.standIn(d); err != nil {
+	if err := t.standIn(j, d); err != nil {
 		return fmt.Errorf("%s: %w", writing, err)
 	}
 	const loading = "loading the build in Centurion"
@@ -239,7 +257,7 @@ func (j job) run(ctx context.Context, units int) error {
 	if err := os.WriteFile(d.path("c", "config.toml"), []byte(config), 0o600); err != nil {
 		return err
 	}
-	if _, said, err := d.centurion(j.Centurion, "workflow", "install", Workflow, UnitWorkflow, ReviewWorkflow, draftWorkflow); err != nil {
+	if _, said, err := d.centurion(t.Centurion, "workflow", "install", Workflow, UnitWorkflow, ReviewWorkflow, draftWorkflow); err != nil {
 		return step(loading, said, err)
 	}
 
@@ -268,7 +286,7 @@ func (j job) run(ctx context.Context, units int) error {
 		} `json:"error"`
 	}
 	start := func() (runState, string, error) {
-		out, said, err := d.centurion(j.Centurion, "delivery", "start", Workflow, "--input", string(input), "--key", "rehearsal", "--local", "--wait")
+		out, said, err := d.centurion(t.Centurion, "delivery", "start", Workflow, "--input", string(input), "--key", "rehearsal", "--local", "--wait")
 		var r runState
 		if json.Unmarshal(out, &r) != nil || r.Status == "" {
 			return r, said, errors.Join(err, errors.New("no run"))
@@ -282,7 +300,7 @@ func (j job) run(ctx context.Context, units int) error {
 	// The gate of the change that an answer needs, and the build's own. They are
 	// of this database alone.
 	for gates := 0; r.Status == "waiting_user" && gates < 2; gates++ {
-		if _, said, err := d.centurion(j.Centurion, "gate", "approve", r.ID, "--local"); err != nil {
+		if _, said, err := d.centurion(t.Centurion, "gate", "approve", r.ID, "--local"); err != nil {
 			return step("passing the build's approval", said, err)
 		}
 		if r, said, err = start(); err != nil {
@@ -309,7 +327,7 @@ func (j job) run(ctx context.Context, units int) error {
 }
 
 // standIn writes the stand-ins, and a copy of the build's workflows.
-func (j job) standIn(d rehearsal) error {
+func (t Tools) standIn(j job, d rehearsal) error {
 	answers, err := json.Marshal(j.Plan)
 	if err != nil {
 		return err
@@ -318,15 +336,15 @@ func (j job) standIn(d rehearsal) error {
 		return err
 	}
 	// The program is named lgs, as the workflows name it.
-	if err := script(d.path("lgs"), j.Self, "stand-in", "lgs", d.path("plan.json")); err != nil {
+	if err := script(d.path("lgs"), t.Self, "stand-in", "lgs", d.path("plan.json")); err != nil {
 		return err
 	}
-	if err := script(d.path("claude"), j.Self, "stand-in", "claude"); err != nil {
+	if err := script(d.path("claude"), t.Self, "stand-in", "claude"); err != nil {
 		return err
 	}
 	for _, name := range []string{"workflows.json", "build/bundle.json", "build/main.lua", "build-unit/bundle.json", "build-unit/main.lua",
 		"review/bundle.json", "review/main.lua", "build-draft/bundle.json", "build-draft/main.lua"} {
-		data, err := os.ReadFile(filepath.Join(j.Workflows, name))
+		data, err := os.ReadFile(filepath.Join(folders.Path(t.Home, "legatus"), name))
 		if err != nil {
 			return err
 		}

@@ -196,7 +196,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version s
 		case strings.HasPrefix(args[1], "assess-"):
 			err = a.assessStep(ctx, args[1])
 		case args[1] == build.Worker:
-			err = build.RehearsalWorker(ctx, os.Stdin, a.stdout)
+			err = a.rehearsalStep(ctx)
 		case strings.HasPrefix(args[1], "build-"), strings.HasPrefix(args[1], "review-"):
 			err = a.buildStep(ctx, args[1])
 		default:

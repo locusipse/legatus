@@ -32,6 +32,8 @@
 - The rehearsal of `lgs build` lists, in a Centurion home of its own, only its
   stand-in program and its folder, so a workflow that names another cannot run
   it there.
+- The step that rehearses a build removes only folders it made and runs only
+  the programs of its install, whatever it is given.
 - A plugin for Claude Code and Codex comes with an install: the skill
   `/legatus:settings` reads the machine, proposes settings and sets them through
   `lgs config`; a change that can widen what a run may do is left to you, as the

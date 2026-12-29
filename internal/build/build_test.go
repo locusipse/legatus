@@ -21,10 +21,14 @@ import (
 	"github.com/locusipse/legatus/internal/profile"
 )
 
+// What a worker the test program is started as takes for its install.
+const workerSelf, workerHome, workerCenturion = "LGS_TEST_SELF", "LGS_TEST_HOME", "LGS_TEST_CENTURION"
+
 func TestMain(m *testing.M) {
 	// The test program is also the rehearsal's worker, for one that starts it.
 	if len(os.Args) == 3 && os.Args[1] == "step" && os.Args[2] == Worker {
-		if err := RehearsalWorker(context.Background(), os.Stdin, os.Stdout); err != nil {
+		tools := Tools{Self: os.Getenv(workerSelf), Home: os.Getenv(workerHome), Centurion: os.Getenv(workerCenturion)}
+		if err := tools.RehearsalWorker(context.Background(), os.Stdin, os.Stdout); err != nil {
 			os.Exit(1)
 		}
 		os.Exit(0)

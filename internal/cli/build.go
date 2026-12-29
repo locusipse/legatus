@@ -21,6 +21,7 @@ import (
 	"github.com/locusipse/legatus/internal/build"
 	"github.com/locusipse/legatus/internal/config"
 	"github.com/locusipse/legatus/internal/links"
+	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/route"
 	"github.com/locusipse/legatus/internal/run"
 )
@@ -59,6 +60,27 @@ var buildBudget = map[string]int64{
 	// Of the whole run and its child runs: a unit takes some twenty activities,
 	// and more when it is tried again. This is the most Centurion allows.
 	"attempt_ceiling": 65536,
+}
+
+// rehearsalStep is the step that does a rehearsal. Its programs and workflows
+// are those of the install this program is in: neither its input nor its
+// environment names another.
+func (a *app) rehearsalStep(ctx context.Context) error {
+	self, dir, err := locate()
+	if err != nil {
+		return err
+	}
+	if h := filepath.Dir(filepath.Dir(self)); filepath.Base(self) == "lgs" && filepath.Base(filepath.Dir(self)) == "bin" {
+		if _, err := manifest.Read(h); err == nil {
+			dir = h
+		}
+	}
+	centurion, err := route.Find(dir, self, "centurion")
+	if err != nil {
+		return &run.Error{Code: run.ExitNoTool, Message: err.Error()}
+	}
+	t := build.Tools{Self: self, Home: dir, Centurion: centurion}
+	return t.RehearsalWorker(ctx, os.Stdin, a.stdout)
 }
 
 // buildTools finds the programs the work asks.
