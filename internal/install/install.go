@@ -591,7 +591,16 @@ func (in *Installer) makeHomes() error {
 	if _, err := os.Lstat(p); !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return atomicfile.Write(p, []byte(DefaultConfig), 0o644)
+	file, release, err := holdConfig(p)
+	if err != nil {
+		return err
+	}
+	defer release()
+	// Another program may have made it while this one waited.
+	if _, err := os.Lstat(p); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return atomicfile.Write(file, []byte(DefaultConfig), 0o644)
 }
 
 // prune keeps the current release and the one before it.

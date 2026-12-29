@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -23,51 +22,134 @@ func isFile(p string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
+// holdConfig takes the lock that Forma, Planar and lgs take before they write
+// a settings file, on the folder of the file that p names or leads to, and says
+// which file that is. Read it only once the lock is held.
+func holdConfig(p string) (file string, release func(), err error) {
+	if file, err = atomicfile.Target(p); err != nil {
+		return "", nil, err
+	}
+	release, err = atomicfile.Lock(file)
+	return file, release, err
+}
+
+// A change is what listFolders did to the table of one label.
+type change struct {
+	label    string
+	was, now table
+}
+
+// A table is one of lgs's tables, as folders.Get reads it.
+type table struct {
+	path   string
+	listed bool
+}
+
+func tableOf(text, label string) table {
+	path, listed := folders.Get(text, label)
+	return table{path, listed}
+}
+
 // listFolders writes into Centurion's config.toml a table for each tool in
-// ships, and removes the tables of the others. It returns how to put the file
-// back. A table it cannot write is reported by Check; it does not fail the
-// run.
+// ships, and removes the tables of the others. It returns how to undo that. A
+// table it cannot write is reported by Check; it does not fail the run.
 func (in *Installer) listFolders(ships map[string]bool) (undo func() error, err error) {
 	undo = func() error { return nil }
 	p := in.path("centurion", "config.toml")
-	st, err := os.Stat(p)
-	if errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
 		return undo, nil
+	} else if err != nil {
+		return undo, err
 	}
+	file, release, err := holdConfig(p)
 	if err != nil {
 		return undo, err
 	}
-	old, err := os.ReadFile(p)
+	defer release()
+	st, err := os.Stat(file)
+	if err != nil {
+		return undo, err
+	}
+	old, err := os.ReadFile(file)
 	if err != nil {
 		return undo, err
 	}
 	text := string(old)
+	var changes []change
 	for _, tool := range folders.Tools {
+		label := folders.Label(tool)
 		var next string
 		if ships[tool] {
-			next, err = folders.Set(text, folders.Label(tool), folders.Path(in.Home, tool))
+			next, err = folders.Set(text, label, folders.Path(in.Home, tool))
 		} else {
-			next, err = folders.Remove(text, folders.Label(tool))
+			next, err = folders.Remove(text, label)
 		}
 		if err != nil {
 			in.say("left %s as it is for the workflows of %s: %v", p, tool, err)
 			continue
 		}
+		if next != text {
+			changes = append(changes, change{label, tableOf(text, label), tableOf(next, label)})
+		}
 		text = next
 	}
-	if text == string(old) {
+	if len(changes) == 0 {
 		return undo, nil
 	}
-	// A link to the file stays a link.
-	target, err := filepath.EvalSymlinks(p)
+	if err := atomicfile.Write(file, []byte(text), st.Mode().Perm()); err != nil {
+		return undo, err
+	}
+	return func() error { return putBack(p, string(old), text, changes) }, nil
+}
+
+// putBack undoes the changes listFolders made to the file at p, which held old
+// before and written after. What others wrote since stays: only the tables lgs
+// changed, and that are still as lgs left them, are put back.
+func putBack(p, old, written string, changes []change) error {
+	file, release, err := holdConfig(p)
 	if err != nil {
-		return undo, err
+		return err
 	}
-	perm := st.Mode().Perm()
-	if err := atomicfile.Write(target, []byte(text), perm); err != nil {
-		return undo, err
+	defer release()
+	st, err := os.Stat(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
-	return func() error { return atomicfile.Write(target, old, perm) }, nil
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	text := string(data)
+	if text == written {
+		return atomicfile.Write(file, []byte(old), st.Mode().Perm())
+	}
+	var errs []error
+	for _, c := range changes {
+		if tableOf(text, c.label) != c.now {
+			continue
+		}
+		var next string
+		switch {
+		case !c.was.listed:
+			next, err = folders.Remove(text, c.label)
+		case c.was.path != "":
+			next, err = folders.Set(text, c.label, c.was.path)
+		default:
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("put %s back in %s: %w", c.label, p, err))
+			continue
+		}
+		text = next
+	}
+	if text != string(data) {
+		errs = append(errs, atomicfile.Write(file, []byte(text), st.Mode().Perm()))
+	}
+	return errors.Join(errs...)
 }
 
 // listing is what `centurion workflow list --json` prints, format
