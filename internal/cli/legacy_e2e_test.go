@@ -13,11 +13,54 @@ import (
 
 	"github.com/locusipse/legatus/internal/fakehost"
 	"github.com/locusipse/legatus/internal/faketerm"
+	"github.com/locusipse/legatus/internal/links"
 )
 
 // earlier is the last commit whose lgs ran repair, catch-up and onboarding
 // itself.
 const earlier = "4379fb701"
+
+// The project whose run `--stop` stops is found in forma's list alone: by name
+// or ID, or by the repository or folder the person stands in.
+func TestTheProjectToStopIsFoundInTheList(t *testing.T) {
+	root := t.TempDir()
+	repo, tree, folder := filepath.Join(root, "repo"), filepath.Join(root, "tree"), filepath.Join(root, "desk")
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", root}, args...)...)
+		cmd.Env = append(os.Environ(), "HOME="+root, "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatal(string(out), err)
+		}
+	}
+	git("init", "-q", repo)
+	git("-C", repo, "commit", "-q", "--allow-empty", "-m", "start")
+	git("-C", repo, "worktree", "add", "-q", tree)
+	for _, dir := range []string{filepath.Join(repo, "sub"), filepath.Join(tree, "sub"), folder} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := []links.Project{
+		{ID: "PRJ-app", Name: "app", Folder: folder, Repositories: []links.Repository{{Name: "repo", Path: repo}, {Name: "gone"}}},
+		{ID: "PRJ-web", Name: "web", Folder: filepath.Join(root, "web")},
+	}
+	for _, c := range []struct{ dir, ref, want string }{
+		{root, "app", "PRJ-app"}, {root, "PRJ-web", "PRJ-web"}, {root, "repo", ""}, {root, "", ""},
+		{repo, "", "PRJ-app"}, {filepath.Join(repo, "sub"), "", "PRJ-app"}, {filepath.Join(tree, "sub"), "", "PRJ-app"},
+		{folder, "", "PRJ-app"}, {repo, "other", ""},
+	} {
+		t.Chdir(c.dir)
+		var got []string
+		for _, p := range meant(t.Context(), list, c.ref) {
+			got = append(got, p.ID)
+		}
+		if strings.Join(got, ",") != c.want {
+			t.Errorf("%q in %s: %q", c.ref, c.dir, got)
+		}
+	}
+}
 
 // updated is an install made by the lgs of earlier, and update replaces it
 // with the lgs and the workflows of this tree.
@@ -227,15 +270,27 @@ func TestARunLeftByAnEarlierLgsIsStopped(t *testing.T) {
 
 	update()
 
-	for _, c := range []struct {
-		dir  string
-		args []string
-	}{{w.repo, []string{"repair", "--stop"}}, {w.root, []string{".", "--stop", filepath.Base(folder)}}} {
-		out := w.run(c.dir, w.lgs, c.args...)
+	stop := func(dir string, args ...string) {
+		t.Helper()
+		out := w.run(dir, w.lgs, args...)
 		if !strings.Contains(out, "stopped the run that was started before the update") {
-			t.Fatal(c.args, out)
+			t.Fatal(args, out)
 		}
 	}
+	// A run is stopped also when the design of its project cannot be read.
+	node := filepath.Join(w.app, "graph", appSystem, "node.json")
+	design, err := os.ReadFile(node)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(node, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stop(w.repo, "repair", "--stop")
+	if err := os.WriteFile(node, design, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stop(w.root, ".", "--stop", filepath.Base(folder))
 	term = w.start("repair")
 	term.Wait("it places the order")
 	if said := flat(term.Text()); strings.Contains(said, "started before the update") {

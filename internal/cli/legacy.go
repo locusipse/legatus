@@ -1,14 +1,22 @@
 package cli
 
-// For what an earlier lgs left open, and for one release only: remove this
-// file after that release, with the steps in internal/links (step.go,
-// repair.go, catchup.go) and internal/onboard that it calls. Their workflows
-// are not shipped any more: Centurion keeps those an open run started with.
+// For what an earlier lgs left open, and for one release only. Repair, catch-up
+// and onboarding are Forma's now. A run that lgs started is still Legatus's:
+// its steps are `lgs step`, the short name that started it comes back to it,
+// and a plan of projects that was approved is carried out, which forma does not
+// know of. Their workflows are not shipped any more: Centurion keeps those an
+// open run started with.
 //
-// Repair, catch-up and onboarding are Forma's now. A run that lgs started is
-// still Legatus's: its steps are `lgs step`, the short name that started it
-// comes back to it, and a plan of projects that was approved is carried out,
-// which forma does not know of.
+// In the release after next, all of this goes together:
+//   - this file, and legacy_e2e_test.go;
+//   - in cli.go, `lgs step` for these steps, and in links.go and work.go the
+//     workflows legatus/repair, legatus/catch-up and legatus/onboard;
+//   - in short.go, forLinks, the calls into this file, and the folder that
+//     `lgs .` works out for them. repair and catch-up then need only the word
+//     as --project;
+//   - internal/onboard, after config.go has its own limits of here.max_cost;
+//   - in internal/links, Step and what only its repair and catch-up steps use.
+//     Building answers questions with some of what is in those files.
 
 import (
 	"context"
@@ -17,6 +25,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -27,9 +36,6 @@ import (
 )
 
 const onboardWork = "legatus/onboard"
-
-// The most forma intake takes.
-const mostIntakeUSD = 50.0
 
 // step runs one step of a run: the workflows call it, and no person does.
 func (a *app) step(ctx context.Context, name string, in io.Reader) error {
@@ -55,17 +61,24 @@ func (a *app) leftOnLinks(ctx context.Context, t links.Tools, work string, s sho
 	ctx = a.tellPutBack(ctx)
 	all := s.has("all")
 	var projects []links.Project
+	ref := s.given["project"]
+	if ref == "" && len(s.words) > 0 {
+		ref = s.words[0]
+	}
 	switch {
 	case all && s.has("stop"): // any run of the work
+	case s.has("stop"):
+		// The list is enough to stop a run: the design need not be readable.
+		list, _, err := t.ListProjects(ctx)
+		if err != nil {
+			return false, nil // forma says what is wrong
+		}
+		projects = meant(ctx, list, ref)
 	case all:
 		if projects, _, err = t.ListProjects(ctx); err != nil {
 			return false, nil // forma says what is wrong
 		}
 	default:
-		ref := s.given["project"]
-		if ref == "" && len(s.words) > 0 {
-			ref = s.words[0]
-		}
 		p, err := t.Find(ctx, ref)
 		if err != nil {
 			return false, nil // forma says what is wrong
@@ -126,6 +139,36 @@ func (a *app) leftOnLinks(ctx context.Context, t links.Tools, work string, s sho
 		return false, nil
 	}
 	return true, errors.Join(a.repairEach(ctx, sound), left)
+}
+
+// meant are the projects of list that ref names, as forma reads it: an ID or a
+// name, or with none the project of the current folder or repository.
+func meant(ctx context.Context, list []links.Project, ref string) (of []links.Project) {
+	var here []os.FileInfo
+	if ref == "" {
+		folders := []string{"."}
+		// In a linked worktree, the repository is where the shared .git is.
+		out, err := tool.GitRead(ctx, ".", nil, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir")
+		if lines := strings.Split(strings.TrimSpace(string(out)), "\n"); err == nil && len(lines) == 2 {
+			folders = append(folders, lines[0], filepath.Dir(lines[1]))
+		}
+		for _, f := range folders {
+			if info, err := os.Stat(f); err == nil {
+				here = append(here, info)
+			}
+		}
+	}
+	isHere := func(folder string) bool {
+		info, err := os.Stat(folder)
+		return err == nil && slices.ContainsFunc(here, func(h os.FileInfo) bool { return os.SameFile(h, info) })
+	}
+	for _, p := range list {
+		if p.ID == ref || p.Name == ref || isHere(p.Folder) ||
+			slices.ContainsFunc(p.Repositories, func(r links.Repository) bool { return isHere(r.Path) }) {
+			of = append(of, p)
+		}
+	}
+	return of
 }
 
 // repairEach runs forma repair on one project after another, where --all would
