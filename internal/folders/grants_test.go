@@ -1,6 +1,8 @@
 package folders
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -72,20 +74,54 @@ func TestAGrantWithAKeyOfAPersonsIsLeft(t *testing.T) {
 	}
 }
 
+// The files in testdata are what `centurion workflow digest <folder> --json`
+// printed, unchanged: of this repository's workflows, and of a folder whose one
+// workflow starts a child that is not in it.
 func TestDigestsOfWorkflows(t *testing.T) {
-	d, err := Digests([]byte(`{"format":"centurion.workflow-digests.v1","workflows":[
-	  {"name":"legatus/build","version":10,"digest":"aa","children":"bb"},
-	  {"name":"legatus/assess","version":4,"digest":"cc","missing":["legatus/assess-draft@2"]}]}`))
-	if err != nil {
-		t.Fatal(err)
+	read := func(name string) map[string]Digest {
+		answer, err := os.ReadFile(filepath.Join("testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := Digests(answer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
 	}
-	if got := d["legatus/build"]; got.At() != "legatus/build@10" || got.Digest != "aa" || got.Children != "bb" || len(got.Missing) != 0 {
+	d := read("workflow-digests.json")
+	got := d["legatus/build"]
+	if got.At() != "legatus/build@10" || len(got.Digest) != 64 || len(got.Children) != 64 || got.Digest == got.Children || len(got.Missing) != 0 {
 		t.Fatalf("%+v", got)
 	}
-	if len(d["legatus/assess"].Missing) != 1 {
-		t.Fatalf("%+v", d)
+	if got := d["legatus/assess-draft"]; len(got.Digest) != 64 || got.Children != "" {
+		t.Fatalf("%+v", got)
 	}
-	for _, bad := range []string{"", `{"format":"other","workflows":[]}`, "Usage: centurion workflow "} {
+	got = read("workflow-digests-missing.json")["legatus/assess"]
+	if len(got.Digest) != 64 || got.Children != "" || len(got.Missing) != 1 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// An answer that does not give every digest is read as none: an entry written
+// from it would hold for nothing.
+func TestAnAnswerWithoutDigestsIsRefused(t *testing.T) {
+	hex := strings.Repeat("a", 64)
+	one := func(fields string) string {
+		return `{"format":"centurion.workflow-digests.v1","workflows":[{"name":"a/b","version":1,` + fields + `}]}`
+	}
+	if _, err := Digests([]byte(one(`"content_sha256":"` + hex + `","children_sha256":"","missing":[]`))); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"", `{"format":"other","workflows":[]}`, "Usage: centurion workflow ",
+		one(`"digest":"` + hex + `","children":"","missing":[]`),
+		one(`"content_sha256":"","children_sha256":"","missing":[]`),
+		one(`"content_sha256":"aa","children_sha256":"","missing":[]`),
+		one(`"content_sha256":"` + strings.Repeat("g", 64) + `","children_sha256":"","missing":[]`),
+		one(`"content_sha256":"` + hex + `","missing":[]`),
+		one(`"content_sha256":"` + hex + `","children_sha256":"bb","missing":[]`),
+		one(`"content_sha256":"` + hex + `","children_sha256":""`),
+	} {
 		if _, err := Digests([]byte(bad)); err == nil {
 			t.Errorf("%q was read", bad)
 		}

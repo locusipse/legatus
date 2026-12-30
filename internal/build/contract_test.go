@@ -136,7 +136,7 @@ func TestTheRehearsalListsItsOwnFolder(t *testing.T) {
 	want := []folders.Grant{}
 	for _, w := range [][3]string{{folders.GrantFolder, "folder", input.Work}, {folders.GrantProgram, "program", input.Lgs}} {
 		want = append(want, folders.Grant{Kind: w[0], Label: "lgs-rehearsal legatus/build " + w[1], Path: w[2],
-			Workflow: "legatus/build@10", Digest: "d1", Children: "d2"})
+			Workflow: "legatus/build@10", Digest: "fb42b2fa394e08a94095e08ab1405d8fe86e975b5a82988c84c9b6865c2e67ff", Children: "76501aa8c3f0f203e85fdb561550f30a165b127e53b31b4c702e2b2288eae455"})
 	}
 	if got := folders.Grants(string(config)); !slices.Equal(got, want) {
 		t.Errorf("%+v, not %+v:\n%s", got, want, config)

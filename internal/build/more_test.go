@@ -170,7 +170,7 @@ func TestMoreUnitsThanARunHasChildren(t *testing.T) {
 }
 
 // rehearsalIn is an install as a rehearsal needs it, with the centurion given.
-const rehearsalDigests = `{"format":"centurion.workflow-digests.v1","workflows":[{"name":"legatus/build","version":10,"digest":"d1","children":"d2"}]}`
+const rehearsalDigests = `{"format":"centurion.workflow-digests.v1","workflows":[{"name":"legatus/build","version":10,"content_sha256":"fb42b2fa394e08a94095e08ab1405d8fe86e975b5a82988c84c9b6865c2e67ff","children_sha256":"76501aa8c3f0f203e85fdb561550f30a165b127e53b31b4c702e2b2288eae455","missing":[]}]}`
 
 func rehearsalIn(t *testing.T, centurion string) Tools {
 	t.Helper()

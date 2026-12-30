@@ -61,7 +61,7 @@ func TestAnUpdateCarriesApprovalsOver(t *testing.T) {
 		}
 	}
 	check(f.carried(t), one, two, "1", "2")
-	if said := strings.Join(*f.said, "\n"); !strings.Contains(said, "added: a path of yours") {
+	if said := strings.Join(*f.said, "\n"); !strings.Contains(said, "added folder legatus/build work: /a/path/of/yours for legatus/build@1") {
 		t.Error(said)
 	}
 	if err := os.Remove(f.path("centurion/carried")); err != nil {
@@ -95,9 +95,11 @@ func TestWhatIsNotCarriedIsSaid(t *testing.T) {
 	f.install(t, "1", full("1"))
 	const left = "legatus/build@1 -> legatus/build@2: it starts a workflow that its folder does not hold"
 	t.Setenv("FAKE_NOT_CARRIED", left)
+	const problem = "/a/workflow/broken: manifest is not JSON"
+	t.Setenv("FAKE_PROBLEM", problem)
 	*f.said = nil
 	f.install(t, "2", full("2"))
-	if !slices.Contains(*f.said, "not carried: "+left) {
+	if !slices.Contains(*f.said, "not carried: "+left) || !slices.Contains(*f.said, "warning: "+problem) {
 		t.Errorf("%q", *f.said)
 	}
 }

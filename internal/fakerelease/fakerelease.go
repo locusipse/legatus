@@ -48,28 +48,31 @@ if [ "${1:-} ${2:-}" = "workflow digest" ]; then
   for f in "$dir"/*/bundle.json; do
     [ -f "$f" ] || continue
     w=${f%/bundle.json}; w=${w##*/}
-    printf '%s{"name":"%s/%s","version":%s,"digest":"%s"' "$sep" "$prefix" "$w" "$(version "$w")" "$(one "$w")"
+    printf '%s{"name":"%s/%s","version":%s,"content_sha256":"%s"' "$sep" "$prefix" "$w" "$(version "$w")" "$(one "$w")"
     sep=,
     lines= missing=
     for c in $(sed -n 's/.*"children": *\[\(.*\)\].*/\1/p' "$f" | tr -d '"' | tr ',' ' '); do
       n=${c%@*}; n=${n#*/}
       if [ -f "$dir/$n/bundle.json" ]; then lines="$lines$c $(one "$n");"; else missing="$missing${missing:+,}\"$c\""; fi
     done
-    [ -z "$lines" ] || printf ',"children":"%s"' "$(printf %s "$lines" | sum)"
-    [ -z "$missing" ] || printf ',"missing":[%s]' "$missing"
-    printf '}'
+    below=
+    [ -z "$lines" ] || [ -n "$missing" ] || below=$(printf %s "$lines" | sum)
+    printf ',"children_sha256":"%s","missing":[%s]}' "$below" "$missing"
   done
   printf ']}\n'
   exit 0
 fi
 `
 
-// carrying answers `centurion grant carry --from <folder> --to <folder>`: it
+// carrying answers `centurion grant carry --from <folder> --to <folder>`, in
+// the words of Centurion: one added line, "not carried: $FAKE_NOT_CARRIED", and
+// for $FAKE_PROBLEM, a workflow it could not read, a warning on stderr. It
 // keeps the digests of both folders, as they were, in $CENTURION_HOME/carried.
 const carrying = `if [ "${1:-} ${2:-}" = "grant carry" ]; then
   { echo "from $("$0" workflow digest "$4" --json)"; echo "to $("$0" workflow digest "$6" --json)"; } >>"$CENTURION_HOME/carried"
   [ -z "${FAKE_NO_CARRY:-}" ] || { echo "carry refused" >&2; exit 1; }
-  echo "added: a path of yours, for the new form"
+  [ -z "${FAKE_PROBLEM:-}" ] || echo "warning: $FAKE_PROBLEM" >&2
+  echo "added folder legatus/build work: /a/path/of/yours for legatus/build@1"
   [ -z "${FAKE_NOT_CARRIED:-}" ] || echo "not carried: $FAKE_NOT_CARRIED"
   exit 0
 fi

@@ -1,6 +1,7 @@
 package folders
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -158,32 +159,51 @@ func RemoveGrant(text, kind, label string) (string, error) {
 	return out, nil
 }
 
-// A Digest is what `centurion workflow digest --json` says of one workflow.
+// A Digest is what `centurion workflow digest --json` says of one workflow:
+// the digest of its own files, the one over the workflows it starts, "" for one
+// that starts none or misses one, and those it starts that are not there.
 type Digest struct {
-	Name     string   `json:"name"`
-	Version  uint64   `json:"version"`
-	Digest   string   `json:"digest"`
-	Children string   `json:"children"`
-	Missing  []string `json:"missing"`
+	Name     string
+	Version  uint64
+	Digest   string
+	Children string
+	Missing  []string
 }
 
 // At is the workflow as an entry names it.
 func (d Digest) At() string { return d.Name + "@" + strconv.FormatUint(d.Version, 10) }
 
-// Digests reads the answer of `centurion workflow digest --json`, by name.
+// Digests reads the answer of `centurion workflow digest --json`, by name. An
+// answer that does not give every digest is read as none: an entry written from
+// it would hold for nothing.
 func Digests(answer []byte) (map[string]Digest, error) {
 	var a struct {
-		Format    string   `json:"format"`
-		Workflows []Digest `json:"workflows"`
+		Format    string `json:"format"`
+		Workflows []struct {
+			Name     string   `json:"name"`
+			Version  uint64   `json:"version"`
+			Content  string   `json:"content_sha256"`
+			Children *string  `json:"children_sha256"`
+			Missing  []string `json:"missing"`
+		} `json:"workflows"`
 	}
 	if json.Unmarshal(answer, &a) != nil || a.Format != "centurion.workflow-digests.v1" {
 		return nil, errors.New("unrecognized answer")
 	}
 	out := map[string]Digest{}
-	for _, d := range a.Workflows {
-		out[d.Name] = d
+	for _, w := range a.Workflows {
+		if w.Name == "" || !isDigest(w.Content) || w.Missing == nil || w.Children == nil || *w.Children != "" && !isDigest(*w.Children) {
+			return nil, fmt.Errorf("unrecognized answer: it does not give the digests of %q", w.Name)
+		}
+		out[w.Name] = Digest{w.Name, w.Version, w.Content, *w.Children, w.Missing}
 	}
 	return out, nil
+}
+
+// isDigest says whether s is 64 hexadecimal digits, as Centurion writes them.
+func isDigest(s string) bool {
+	b, err := hex.DecodeString(s)
+	return err == nil && len(b) == 32
 }
 
 // Allow is the two tables that let the workflow d use folder and program,

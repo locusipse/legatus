@@ -1,0 +1,1 @@
+{"format":"centurion.workflow-digests.v1","workflows":[{"name":"legatus/assess","version":4,"content_sha256":"5409d7b876680b858cf2eeabb658b7aefb0f22e8ad4e7b49a64eb282b4e8e13e","children_sha256":"","missing":["legatus/assess-draft@3"]}]}

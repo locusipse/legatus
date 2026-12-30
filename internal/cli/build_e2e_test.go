@@ -326,7 +326,7 @@ func TestAWorkflowOfAPersonsOwnIsAskedAbout(t *testing.T) {
 	}
 	id, _, _ := strings.Cut(strings.TrimSpace(out), " ")
 	// A held run keeps the daemon from stopping.
-	t.Cleanup(func() { w.run(w.root, w.lgs, "centurion", "gate", "reject", id) })
+	t.Cleanup(func() { w.run(w.root, w.lgs, "centurion", "gate", "reject", id, "--reason", "the test is over") })
 	asked := w.run(w.root, w.lgs, "centurion", "gate", "list", id)
 	for _, want := range []string{"tidy@1", "asks to be allowed", work, program} {
 		if !strings.Contains(asked, want) {
