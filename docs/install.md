@@ -127,7 +127,9 @@ When the release changes, `lgs` has Centurion carry over what you approved for
 a workflow of Legatus or Forma, to the workflow of the same name of the new
 release, for the same folder and program (`centurion grant carry`). `lgs`
 writes no approval of yours itself. It does this once: a repeated install does
-not bring back what you removed. What cannot be carried over is asked again.
+not bring back what you removed. What cannot be carried over is asked again. From
+a release whose Centurion keeps no approvals there is none to carry, and nothing
+is said.
 
 ## The bundles' versions
 

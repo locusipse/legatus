@@ -103,3 +103,19 @@ func TestWhatIsNotCarriedIsSaid(t *testing.T) {
 		t.Errorf("%q", *f.said)
 	}
 }
+
+// A release whose Centurion keeps no approvals has none to carry: its
+// workflows are not read for it, and nothing is said.
+func TestNothingIsCarriedFromACenturionWithoutApprovals(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "1", full("1"))
+	t.Setenv("FAKE_OLD_CENTURION", "1")
+	*f.said = nil
+	f.install(t, "2", full("2"))
+	if got := f.carried(t); got != nil {
+		t.Errorf("carried %v", got)
+	}
+	if said := strings.Join(*f.said, "\n"); strings.Contains(said, "approv") {
+		t.Error(said)
+	}
+}

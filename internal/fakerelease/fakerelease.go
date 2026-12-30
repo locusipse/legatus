@@ -69,6 +69,10 @@ fi
 // for $FAKE_PROBLEM, a workflow it could not read, a warning on stderr. It
 // keeps the digests of both folders, as they were, in $CENTURION_HOME/carried.
 const carrying = `if [ "${1:-} ${2:-}" = "grant carry" ]; then
+  if [ "${3:-}" = --help ]; then
+    [ -z "${FAKE_OLD_CENTURION:-}" ] || { echo "unknown command 'grant'" >&2; exit 2; }
+    echo 'Usage: centurion grant carry [OPTIONS]'; exit 0
+  fi
   { echo "from $("$0" workflow digest "$4" --json)"; echo "to $("$0" workflow digest "$6" --json)"; } >>"$CENTURION_HOME/carried"
   [ -z "${FAKE_NO_CARRY:-}" ] || { echo "carry refused" >&2; exit 1; }
   [ -z "${FAKE_PROBLEM:-}" ] || echo "warning: $FAKE_PROBLEM" >&2
