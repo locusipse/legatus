@@ -27,12 +27,12 @@ var frozen = map[string]struct {
 	version int
 	digest  string
 }{
-	"assess-draft":    {3, "e924366be9904ef38ed20a82bf97f15efb9d87238620d5b999aef9bd18ec4cd9"},
-	"assess":          {4, "827d4472938d298875419038d9a10facfa89090674e92ac779e47ba151a81aee"},
-	"build":           {11, "c5682bab69e1e5fc0e5bf96734adb8668011d4e4a87570614dc615a93291d793"},
-	"build-draft":     {2, "84461ab72139d043320c69959318264123ae28a79ca53f16dab6ed9c8c4a5643"},
-	"build-unit":      {7, "bd173cf07fb8ac6ea6afce8bfe0866034ba39df13575acebe3f70940b7bff444"},
-	"review":          {5, "05bb9ed79e52fe0701827ce440f138745b5f4729f51f789fbbef6d18dfc77c10"},
+	"assess-draft": {3, "e924366be9904ef38ed20a82bf97f15efb9d87238620d5b999aef9bd18ec4cd9"},
+	"assess":       {4, "827d4472938d298875419038d9a10facfa89090674e92ac779e47ba151a81aee"},
+	"build":        {11, "c5682bab69e1e5fc0e5bf96734adb8668011d4e4a87570614dc615a93291d793"},
+	"build-draft":  {2, "84461ab72139d043320c69959318264123ae28a79ca53f16dab6ed9c8c4a5643"},
+	"build-unit":   {7, "bd173cf07fb8ac6ea6afce8bfe0866034ba39df13575acebe3f70940b7bff444"},
+	"review":       {5, "05bb9ed79e52fe0701827ce440f138745b5f4729f51f789fbbef6d18dfc77c10"},
 }
 
 func TestAChangedWorkflowHasAChangedVersion(t *testing.T) {
