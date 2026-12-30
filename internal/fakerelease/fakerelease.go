@@ -80,9 +80,14 @@ fi
 
 // helping answers `centurion grant carry --help`, which writes nothing, so it
 // is answered before a call is recorded. With $FAKE_OLD_CENTURION set it is a
-// Centurion without the command.
+// Centurion without the command, which prints its general help; with
+// $FAKE_BROKEN_HELP one that fails to answer.
 const helping = `if [ "${1:-} ${2:-} ${3:-}" = "grant carry --help" ]; then
-  [ -z "${FAKE_OLD_CENTURION:-}" ] || { echo "unknown command 'grant'" >&2; exit 2; }
+  [ -z "${FAKE_BROKEN_HELP:-}" ] || { echo "cannot read config.toml" >&2; exit 1; }
+  if [ -n "${FAKE_OLD_CENTURION:-}" ]; then
+    echo 'Usage: centurion [OPTIONS] <command>'
+    exit 0
+  fi
   echo 'Usage: centurion grant carry [OPTIONS]'
   exit 0
 fi

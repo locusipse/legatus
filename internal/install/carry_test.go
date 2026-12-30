@@ -119,3 +119,21 @@ func TestNothingIsCarriedFromACenturionWithoutApprovals(t *testing.T) {
 		t.Error(said)
 	}
 }
+
+// A probe that fails says nothing of which Centurion it is: the carry is tried,
+// and what it cannot do is said.
+func TestAProbeThatFailsDoesNotDropTheApprovals(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "1", full("1"))
+	t.Setenv("FAKE_BROKEN_HELP", "1")
+	f.install(t, "2", full("2"))
+	if got := f.carried(t); len(got) != 4 {
+		t.Errorf("%d folders: %v", len(got), got)
+	}
+	t.Setenv("FAKE_NO_CARRY", "1")
+	*f.said = nil
+	f.install(t, "1", full("1"))
+	if said := strings.Join(*f.said, "\n"); !strings.Contains(said, "could not carry your approvals over") {
+		t.Error(said)
+	}
+}

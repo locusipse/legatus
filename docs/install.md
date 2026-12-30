@@ -131,6 +131,15 @@ not bring back what you removed. What cannot be carried over is asked again. Fro
 a release whose Centurion keeps no approvals there is none to carry, and nothing
 is said.
 
+Going back to 2027.1.1 leaves in `centurion/config.toml` the approval tables of
+the newer release (`[grant_folder."lgs-…"]`, `[grant_program."lgs-…"]` and your
+own) and the table of Forma's folder, `[workflow_folder."lgs-forma-home"]`. The
+older Centurion ignores the approvals. Because of Forma's folder, `lgs check`
+and `centurion workflow list` may warn about the newer workflows that are still
+in `forma/workflows`; the install is sound, and you may remove that table, which
+an update writes again. What you approved is not carried from 2027.1.1 to a
+release after the one you left: its workflows ask again.
+
 ## The bundles' versions
 
 Centurion freezes what it installed under a name and version, so a changed

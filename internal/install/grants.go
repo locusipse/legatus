@@ -279,7 +279,8 @@ func (in *Installer) verifyGrants(ctx context.Context, m manifest.Manifest, ship
 
 // keepsApprovals says whether the installed Centurion may hold approvals a
 // person gave. One that answers and has no command to carry them over has none:
-// every release before the approvals has such a Centurion.
+// every release before the approvals has such a Centurion. A failure says
+// nothing of which it is, so the carry is tried and says what it cannot do.
 func (in *Installer) keepsApprovals(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, versionWait)
 	defer cancel()
@@ -287,11 +288,7 @@ func (in *Installer) keepsApprovals(ctx context.Context) bool {
 	cmd.WaitDelay = time.Second
 	cmd.Env = in.centurionEnv()
 	out, err := cmd.Output()
-	var exit *exec.ExitError
-	if err != nil && !errors.As(err, &exit) {
-		return true
-	}
-	return strings.Contains(string(out), "Usage: centurion grant carry ")
+	return err != nil || strings.Contains(string(out), "Usage: centurion grant carry ")
 }
 
 // formaBefore copies the workflows of the installed Forma into a folder under
