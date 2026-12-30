@@ -499,17 +499,6 @@ func (w *world) killStep(pid int) {
 	}
 }
 
-// killWhileApplying approves what the screen shows and kills the daemon while
-// the change is being made, and the step that makes it when step is true.
-func (w *world) killWhileApplying(term *faketerm.Terminal, step bool) {
-	w.t.Helper()
-	pid := w.whileApplying(term)
-	w.killDaemon()
-	if step {
-		w.killStep(pid)
-	}
-}
-
 // waitLong waits as long as a daemon may take to run a step again.
 func (w *world) waitLong(term *faketerm.Terminal, text string) {
 	w.t.Helper()

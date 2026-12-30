@@ -113,16 +113,3 @@ func (l *linked) command(args ...string) *exec.Cmd {
 		"PATH=" + l.root + "/bin:/usr/bin:/bin", "TERM=xterm-256color", "NO_COLOR=1"}
 	return cmd
 }
-
-// input is what the run id was started with.
-func (l *linked) input(id string) (in struct {
-	Projects []string          `json:"projects"`
-	Project  string            `json:"project"`
-	MaxCost  float64           `json:"max_cost_usd"`
-	Env      map[string]string `json:"env"`
-}) {
-	if err := json.Unmarshal([]byte(l.d.Input(id)), &in); err != nil {
-		l.t.Fatal(err)
-	}
-	return in
-}

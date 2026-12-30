@@ -29,10 +29,6 @@ import (
 
 const onboardWork = "legatus/onboard"
 
-// onboardEnv is what the steps of an onboarding are run with: the workflow's
-// grant allows these names.
-var onboardEnv = append(append([]string{}, stepEnv...), "FORMA_PLANAR")
-
 // step runs one step of a run: the workflows call it, and no person does.
 func (a *app) step(ctx context.Context, name string, in io.Reader) error {
 	t, err := tools()
