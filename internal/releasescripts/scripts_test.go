@@ -500,7 +500,7 @@ func TestBuildWorkflows(t *testing.T) {
 			t.Errorf("no %s in %v", name, got)
 		}
 	}
-	if !slices.Contains(got, "share/legatus/workflows/repair/main.lua") {
+	if !slices.Contains(got, "share/legatus/workflows/build/main.lua") {
 		t.Errorf("no workflow in %v", got)
 	}
 	for _, name := range got {
