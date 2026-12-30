@@ -47,27 +47,96 @@ func (in *Installer) holdConfig(p string) (file string, release func(), err erro
 	return file, release, err
 }
 
-// A change is what listFolders did to the table of one label.
-type change struct {
-	label    string
-	was, now table
+// An entry is one of lgs's tables in Centurion's config.toml that lists a
+// folder of workflows, and whether an install is to have it.
+type entry struct {
+	kind, label, path string
+	wanted            bool
+	what              string // what it is for, in a message
 }
 
-// A table is one of lgs's tables, as folders.Get reads it.
+func (e entry) name() string { return fmt.Sprintf("[%s.%q]", e.kind, e.label) }
+
+// entries are the tables of an install that ships the workflows of ships, one
+// for each folder of workflows.
+func (in *Installer) entries(ships map[string]bool) []entry {
+	var out []entry
+	for _, tool := range folders.Tools {
+		out = append(out, entry{folders.WorkflowFolder, folders.Label(tool), folders.Path(in.Home, tool), ships[tool], "the workflows of " + tool})
+	}
+	return out
+}
+
+// formaNow is the name, in the folder of temporary files, of lgs's copy of what
+// the new forma writes.
+const formaNow = "forma-now"
+
+// formaHome is the entry for the folder forma writes its workflows into. It is
+// wanted unless a table that is not of lgs lists the folder already.
+func (in *Installer) formaHome(text string, wanted bool) entry {
+	e := entry{folders.WorkflowFolder, folders.Label("forma-home"), in.path("forma", "workflows"), false, "the workflows forma writes"}
+	e.wanted = wanted && isFile(filepath.Join(e.path, folders.File))
+	for label, path := range folders.Paths(text, e.kind) {
+		if label != e.label && resolved(path) == resolved(e.path) {
+			e.wanted = false
+		}
+	}
+	return e
+}
+
+// resolved is where p leads, or p itself while it is not there.
+func resolved(p string) string {
+	if to, err := filepath.EvalSymlinks(p); err == nil {
+		return to
+	}
+	return p
+}
+
+// A table is one of lgs's tables as the file holds it: of a folder of
+// workflows its path, of a grant all of it.
 type table struct {
-	path   string
+	grant  folders.Grant
 	listed bool
 }
 
-func tableOf(text, label string) table {
-	path, listed := folders.Get(text, label)
-	return table{path, listed}
+func tableOf(text, kind, label string) table {
+	if kind == folders.WorkflowFolder {
+		path, listed := folders.Get(text, kind, label)
+		return table{folders.Grant{Kind: kind, Label: label, Path: path}, listed}
+	}
+	for _, g := range folders.Grants(text) {
+		if g.Kind == kind && g.Label == label {
+			return table{g, true}
+		}
+	}
+	return table{}
 }
 
-// listFolders writes into Centurion's config.toml a table for each tool in
-// ships, and removes the tables of the others. It returns how to undo that. A
-// table it cannot write is reported by Check; it does not fail the run.
-func (in *Installer) listFolders(ships map[string]bool) (undo func() error, err error) {
+// put returns text with the table as t has it.
+func put(text, kind, label string, t table) (string, error) {
+	switch {
+	case kind == folders.WorkflowFolder && t.listed:
+		return folders.Set(text, kind, label, t.grant.Path)
+	case kind == folders.WorkflowFolder:
+		return folders.Remove(text, kind, label)
+	case t.listed:
+		return folders.SetGrant(text, t.grant)
+	}
+	return folders.RemoveGrant(text, kind, label)
+}
+
+// A change is what listFolders did to one table.
+type change struct {
+	kind, label string
+	was, now    table
+}
+
+// listFolders writes into Centurion's config.toml the tables of an install that
+// ships the workflows of ships and allows what of allows, and removes the
+// others of lgs, but for the grants of the release before. It returns how to
+// undo that. A table it cannot write is reported by Check; it does not fail
+// the run.
+func (in *Installer) listFolders(ships map[string]bool, of granted) (undo func() error, err error) {
 	undo = func() error { return nil }
 	p := in.path("centurion", "config.toml")
 	if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
@@ -90,22 +159,29 @@ func (in *Installer) listFolders(ships map[string]bool) (undo func() error, err 
 	}
 	text := string(old)
 	var changes []change
-	for _, tool := range folders.Tools {
-		label := folders.Label(tool)
-		var next string
-		if ships[tool] {
-			next, err = folders.Set(text, label, folders.Path(in.Home, tool))
-		} else {
-			next, err = folders.Remove(text, label)
-		}
+	set := func(kind, label string, t table, what string) {
+		next, err := put(text, kind, label, t)
 		if err != nil {
-			in.say("left %s as it is for the workflows of %s: %v", p, tool, err)
-			continue
+			in.say("left %s as it is for %s: %v", p, what, err)
+			return
 		}
 		if next != text {
-			changes = append(changes, change{label, tableOf(text, label), tableOf(next, label)})
+			changes = append(changes, change{kind, label, tableOf(text, kind, label), tableOf(next, kind, label)})
 		}
 		text = next
+	}
+	// A Forma that cannot be read keeps the entry it has.
+	_, has := folders.Get(text, folders.WorkflowFolder, folders.Label("forma-home"))
+	for _, e := range append(in.entries(ships), in.formaHome(text, of.formaWrote || has && slices.Contains(of.unread, "forma"))) {
+		set(e.kind, e.label, table{folders.Grant{Kind: e.kind, Label: e.label, Path: e.path}, e.wanted}, e.what)
+	}
+	for _, g := range folders.Grants(text) {
+		if !of.keeps(g) {
+			set(g.Kind, g.Label, table{}, "what an earlier install allowed")
+		}
+	}
+	for _, g := range of.now {
+		set(g.Kind, g.Label, table{g, true}, "what "+g.Workflow+" is allowed")
 	}
 	if len(changes) == 0 {
 		return undo, nil
@@ -143,20 +219,15 @@ func (in *Installer) putBack(p, old, written string, changes []change) error {
 	}
 	var errs []error
 	for _, c := range changes {
-		if tableOf(text, c.label) != c.now {
-			in.say("left [workflow_folder.%q] in %s as it is: it was changed meanwhile", c.label, p)
+		if tableOf(text, c.kind, c.label) != c.now {
+			in.say("left [%s.%q] in %s as it is: it was changed meanwhile", c.kind, c.label, p)
 			continue
 		}
-		var next string
-		switch {
-		case !c.was.listed:
-			next, err = folders.Remove(text, c.label)
-		case c.was.path != "":
-			next, err = folders.Set(text, c.label, c.was.path)
-		default:
+		if c.was.listed && c.was.grant.Path == "" {
 			errs = append(errs, fmt.Errorf("put %s back in %s: it named no path before; remove the path line by hand", c.label, p))
 			continue
 		}
+		next, err := put(text, c.kind, c.label, c.was)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("put %s back in %s: %w", c.label, p, err))
 			continue
@@ -185,8 +256,9 @@ type listing struct {
 	}
 }
 
-// verifyFolders returns what is wrong with the folders of workflows: a table
-// that is missing or points elsewhere, and a workflow with a problem.
+// verifyFolders returns what is wrong with the tables of lgs and the folders of
+// workflows: a table that is missing or points elsewhere, and a workflow with a
+// problem.
 func (in *Installer) verifyFolders(ctx context.Context, m manifest.Manifest, centurion bool) []string {
 	var problems []string
 	add := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
@@ -205,16 +277,27 @@ func (in *Installer) verifyFolders(ctx context.Context, m manifest.Manifest, cen
 		add("cannot read %s: %v", p, err)
 		return problems
 	}
-	for _, tool := range folders.Tools {
-		label := folders.Label(tool)
-		got, ok := folders.Get(string(data), label)
+	shipped := map[string]bool{}
+	for _, tool := range ships {
+		shipped[tool] = true
+	}
+	problems = append(problems, in.verifyGrants(ctx, m, shipped, string(data), centurion)...)
+	entries := in.entries(shipped)
+	// Only a table that is there is checked: a forma that writes no folder
+	// leaves the one an earlier forma wrote.
+	home := in.formaHome(string(data), true)
+	if _, listed := folders.Get(string(data), home.kind, home.label); listed {
+		entries = append(entries, home)
+	}
+	for _, e := range entries {
+		got, ok := folders.Get(string(data), e.kind, e.label)
 		switch {
-		case slices.Contains(ships, tool) && !ok:
-			add(`%s has no table [workflow_folder."%s"] for the workflows of %s`, p, label, tool)
-		case slices.Contains(ships, tool) && got != folders.Path(in.Home, tool):
-			add(`[workflow_folder."%s"] in %s points at %q, not %s`, label, p, got, folders.Path(in.Home, tool))
-		case !slices.Contains(ships, tool) && ok:
-			add(`[workflow_folder."%s"] in %s lists workflows this release does not have`, label, p)
+		case e.wanted && !ok:
+			add(`%s has no table %s for %s`, p, e.name(), e.what)
+		case e.wanted && got != e.path:
+			add(`%s in %s points at %q, not %s`, e.name(), p, got, e.path)
+		case !e.wanted && ok:
+			add(`%s in %s is for %s, which this release does not have`, e.name(), p, e.what)
 		}
 	}
 	if len(ships) == 0 || !centurion {
@@ -229,6 +312,7 @@ func (in *Installer) verifyFolders(ctx context.Context, m manifest.Manifest, cen
 	for _, tool := range ships {
 		ours[folders.Label(tool)] = true
 	}
+	ours[home.label] = true
 	listed := map[string]bool{}
 	report := func(entry, what string, found []string) {
 		for _, problem := range found {

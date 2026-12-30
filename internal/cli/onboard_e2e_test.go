@@ -327,27 +327,21 @@ func TestHereStartsFormasExtraction(t *testing.T) {
 	replies.Onboard["billing"] = replies.Onboard["billing"][1:]
 	w := newInstall(t, replies)
 	folder := w.folder()
-	// Forma asks the person for these lines before its first extraction.
-	config := filepath.Join(w.root, ".legatus", "centurion", "config.toml")
-	data, err := os.ReadFile(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	data = append(data, ("\n[workflow_folder.\"forma\"]\npath = \"" + filepath.Join(w.root, ".legatus", "forma", "workflows") + "\"\n")...)
-	if err := os.WriteFile(config, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
 	term := faketerm.Start(t, w.lgsIn(folder, "."))
 	term.Wait("go into 4 projects")
 	approve(term)
 	term.Wait("Which projects should be extracted")
 	answer(term, "billing")
 	term.Wait("extracting \"billing\"")
-	// Forma's own approval, with the share as its limit. It is rejected.
+	// Forma's own approval, with the share as its limit. It is rejected. The
+	// install has listed Forma's folder and what its workflows name, so nothing
+	// asks to be allowed before it.
 	term.Wait("Approve to start")
 	if !strings.Contains(term.Text(), "at most 19.99 USD") {
 		t.Fatal(term.Text())
+	}
+	if said := flat(term.Text()); strings.Contains(said, "asks to be allowed") {
+		t.Error(said)
 	}
 	decide(term, false, "")
 	t.Log(term.Exit(), term.Text())

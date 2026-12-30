@@ -77,6 +77,13 @@ The evals beside the model steps replay their recordings in the same
 tests. After a change to a turn, record them again with
 `LGS_RECORD=1 go test -run TestEvals ./internal/workflows`; the recordings are
 the stand-in's, not a model's: `internal/fakehost` answers the turns.
+The evals of `build-unit` and `review` also hold a grant to run `/usr/bin/false`
+in `/var/empty`, which no case uses. An eval reads no list of what a run may be
+granted: the command names both, and the tests do
+(`centurion eval --allow-folder /var/empty --allow-program /usr/bin/false ...`;
+give the paths as they resolve). The folder is empty and only root writes it;
+where there is none, as on some Linux systems, an eval of the two is refused and
+names it.
 
 The live evals of the plugin's skill call models and cost money: run them only
 on the owner's go-ahead, with the telemetry endpoint set

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/locusipse/legatus/internal/service"
 )
 
 // Listing is the work that has not ended.
@@ -313,6 +315,35 @@ func page(ctx context.Context, dc *conn, args map[string]any) ([]engineRun, *str
 		return nil, nil, errUnknown
 	}
 	return p.Runs, p.Next, nil
+}
+
+// Unfinished asks the daemon that serves database for the runs that have not
+// ended, of the person at this terminal. It asks a daemon of any version that
+// lists runs, and starts none.
+func Unfinished(ctx context.Context, database string) ([]service.Run, error) {
+	dc, err := dial(ctx, (&daemon{database: database}).socket(), "lgs")
+	if err != nil {
+		return nil, err
+	}
+	defer dc.Close()
+	if !slices.Contains(dc.ops, "run.list") {
+		return nil, errors.New("it cannot list runs")
+	}
+	out := []service.Run{}
+	args := map[string]any{"status": "live", "limit": listPage}
+	for {
+		runs, next, err := page(ctx, dc, args)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range runs {
+			out = append(out, service.Run{ID: r.ID, Status: r.Status})
+		}
+		if next == nil || *next == args["after"] {
+			return out, nil
+		}
+		args["after"] = *next
+	}
 }
 
 // StartDaemon starts Centurion's daemon when none serves. A daemon goes on

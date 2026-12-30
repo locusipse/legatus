@@ -85,7 +85,7 @@ func usd(flag string, most float64) (float64, error) {
 var needForma = []run.Need{{Tool: "forma", Args: []string{"link", "list", "-h"}}}
 
 // needLinks is what a workflow on links needs.
-var needLinks = []run.Need{needForma[0], run.NeedsManifests}
+var needLinks = []run.Need{needForma[0], run.NeedsGrants}
 
 func (a *app) repair(ctx context.Context, args *repairArgs) error {
 	if args.All && args.Project != nil {

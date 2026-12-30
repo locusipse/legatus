@@ -41,6 +41,18 @@ end
 
 return {
   grants = {
+    -- The bundle needs to run programs, so a case has to hold that to start.
+    -- No case runs one: the grant is of a program that does nothing, in an
+    -- empty folder that only root writes. Centurion asks once for both.
+    {
+      capability = "process.exec",
+      limits = {
+        worktree = "/var/empty",
+        programs = { "/usr/bin/false" },
+        max_deadline_ms = 1000,
+        max_output_bytes = 1,
+      },
+    },
     {
       capability = "turn.call",
       limits = {

@@ -83,7 +83,7 @@ func TestListingFoldersWaitsForAnotherWriter(t *testing.T) {
 			}
 			in := f.installer(t.TempDir())
 			waits(t, filepath.Dir(file), file, func() error {
-				_, err := in.listFolders(map[string]bool{"forma": true})
+				_, err := in.listFolders(map[string]bool{"forma": true}, granted{})
 				return err
 			}, func() { add(t, file, setting) })
 			f.lists(t, "forma")
@@ -115,7 +115,7 @@ func TestUndoingAnInstallKeepsASettingMadeMeanwhile(t *testing.T) {
 				for _, tool := range tools {
 					ships[tool] = true
 				}
-				undo, err := in.listFolders(ships)
+				undo, err := in.listFolders(ships, granted{})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -137,11 +137,11 @@ func TestUndoingAnInstallLeavesATableChangedMeanwhile(t *testing.T) {
 	f := newFixture(t)
 	p := f.path("centurion/config.toml")
 	write(t, p, theirs+"\n")
-	undo, err := f.installer(t.TempDir()).listFolders(map[string]bool{"forma": true})
+	undo, err := f.installer(t.TempDir()).listFolders(map[string]bool{"forma": true}, granted{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed, err := folders.Set(f.config(t), folders.Label("forma"), "/opt/mine")
+	changed, err := folders.Set(f.config(t), folders.WorkflowFolder, folders.Label("forma"), "/opt/mine")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestALongWaitForTheLockIsSaid(t *testing.T) {
 	release := hold(t, filepath.Dir(p))
 	done := make(chan error, 1)
 	go func() {
-		_, err := in.listFolders(map[string]bool{"forma": true})
+		_, err := in.listFolders(map[string]bool{"forma": true}, granted{})
 		done <- err
 	}()
 	select {
@@ -219,7 +219,7 @@ func TestAShortWaitIsNotSaid(t *testing.T) {
 	write(t, f.path("centurion/config.toml"), theirs)
 	in := f.installer(t.TempDir())
 	said := heard(in)
-	if _, err := in.listFolders(map[string]bool{"forma": true}); err != nil {
+	if _, err := in.listFolders(map[string]bool{"forma": true}, granted{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(said) != 0 {
@@ -235,7 +235,7 @@ func TestUndoingAnInstallSaysWhichTableItLeaves(t *testing.T) {
 	write(t, p, bare)
 	in := f.installer(t.TempDir())
 	said := heard(in)
-	undo, err := in.listFolders(map[string]bool{"forma": true})
+	undo, err := in.listFolders(map[string]bool{"forma": true}, granted{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,11 +245,11 @@ func TestUndoingAnInstallSaysWhichTableItLeaves(t *testing.T) {
 	}
 	// A table another changed since.
 	write(t, p, theirs+"\n")
-	undo, err = in.listFolders(map[string]bool{"forma": true})
+	undo, err = in.listFolders(map[string]bool{"forma": true}, granted{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed, err := folders.Set(f.config(t), folders.Label("forma"), "/opt/mine")
+	changed, err := folders.Set(f.config(t), folders.WorkflowFolder, folders.Label("forma"), "/opt/mine")
 	if err != nil {
 		t.Fatal(err)
 	}

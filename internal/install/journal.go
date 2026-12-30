@@ -23,6 +23,8 @@ type journal struct {
 	Shares    map[string][]string `json:"shares"`    // share/ name to checksums of its content
 	Launchers map[string][]string `json:"launchers"` // bin/ name to checksums
 	Programs  []string            `json:"programs"`  // checksums of bin/lgs
+	// Centurions are the versions of Centurion the switches were to.
+	Centurions []string `json:"centurions,omitempty"`
 }
 
 // readJournal returns what interrupted switches left to take over; it is
@@ -47,7 +49,7 @@ func (in *Installer) readJournal() (journal, error) {
 // with returns j and what this switch will put in the home. The share/
 // entries are staged by then.
 func (j journal) with(p *plan, program string) (journal, error) {
-	out := journal{Shares: map[string][]string{}, Launchers: map[string][]string{}, Programs: slices.Clone(j.Programs)}
+	out := journal{Shares: map[string][]string{}, Launchers: map[string][]string{}, Programs: slices.Clone(j.Programs), Centurions: slices.Clone(j.Centurions)}
 	for n, sums := range j.Shares {
 		out.Shares[n] = slices.Clone(sums)
 	}
@@ -105,7 +107,7 @@ func plainName(n string) bool {
 }
 
 // ownFolders are the folders of the home whose contents are removed whole.
-var ownFolders = []string{"share", "versions"}
+var ownFolders = []string{"share", "versions", copiesDir}
 
 // foreignFolder says whether name in the home exists and is not a real
 // folder, such as a link to one. Nothing in it is the installer's.

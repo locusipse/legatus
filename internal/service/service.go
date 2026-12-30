@@ -45,6 +45,11 @@ type Set struct {
 	Sessions []string
 	// Follow says that the install has lgs, which answers and stops a run.
 	Follow bool
+	// Ask asks the daemon that serves database for the runs that have not
+	// ended, for when CLI cannot read them; nil asks nothing.
+	Ask func(ctx context.Context, database string) ([]Run, error)
+	// database is the one asked about when it is not the home's.
+	database string
 }
 
 // List returns the services that run. It changes nothing.

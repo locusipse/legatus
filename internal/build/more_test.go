@@ -169,11 +169,15 @@ func TestMoreUnitsThanARunHasChildren(t *testing.T) {
 	}
 }
 
-// rehearsalIn is what a rehearsal needs of an install, with the centurion
-// given.
-func rehearsalIn(t *testing.T, centurion string) job {
+// rehearsalIn is an install as a rehearsal needs it, with the centurion given.
+const rehearsalDigests = `{"format":"centurion.workflow-digests.v1","workflows":[{"name":"legatus/build","version":10,"content_sha256":"fb42b2fa394e08a94095e08ab1405d8fe86e975b5a82988c84c9b6865c2e67ff","children_sha256":"76501aa8c3f0f203e85fdb561550f30a165b127e53b31b4c702e2b2288eae455","missing":[]}]}`
+
+func rehearsalIn(t *testing.T, centurion string) Tools {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "centurion")
+	// Every one says the digest of the build's copy.
+	centurion = strings.Replace(centurion, "#!/bin/sh\n", "#!/bin/sh\n"+
+		"case \"$*\" in *\" workflow digest \"*) echo '"+rehearsalDigests+"'; exit 0 ;; esac\n", 1)
 	if err := os.WriteFile(path, []byte(centurion), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -181,19 +185,22 @@ func rehearsalIn(t *testing.T, centurion string) job {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return job{Centurion: path, Self: "/bin/false", Workflows: workflows}
-}
-
-// worker runs the rehearsal of j in this process and closes its input after
-// leave, when that is not nil.
-func worker(t *testing.T, j job, leave func()) Rehearsed {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "lgs-rehearsal-")
-	if err != nil {
+	home := t.TempDir()
+	listed := folders.Path(home, "legatus")
+	if err := os.MkdirAll(filepath.Dir(listed), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	j.Dir = dir
-	data, err := json.Marshal(j)
+	if err := os.Symlink(workflows, listed); err != nil {
+		t.Fatal(err)
+	}
+	return Tools{Centurion: path, Self: "/bin/false", Home: home}
+}
+
+// worker runs a rehearsal in this process and closes its input after leave,
+// when that is not nil.
+func worker(t *testing.T, tools Tools, leave func()) Rehearsed {
+	t.Helper()
+	data, err := json.Marshal(job{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +214,7 @@ func worker(t *testing.T, j job, leave func()) Rehearsed {
 	}()
 	defer alive.Close()
 	var out strings.Builder
-	if err := RehearsalWorker(context.Background(), in, &out); err != nil {
+	if err := tools.RehearsalWorker(context.Background(), in, &out); err != nil {
 		t.Fatal(err)
 	}
 	var tried Rehearsed
@@ -227,22 +234,17 @@ func leftIn(t *testing.T, dir string) {
 // A worker that is killed removes nothing: what started it does.
 func TestAKilledWorkerLeavesNoFolder(t *testing.T) {
 	// What it had started goes on writing for a while.
-	j := rehearsalIn(t, "#!/bin/sh\nkill -9 $PPID\nfor i in 1 2 3 4 5 6 7 8; do mkdir -p \"$CENTURION_HOME\"; : >\"$CENTURION_HOME/db\"; sleep 0.1; done\n")
+	tools := rehearsalIn(t, "#!/bin/sh\nkill -9 $PPID\nfor i in 1 2 3 4 5 6 7 8; do mkdir -p \"$CENTURION_HOME\"; : >\"$CENTURION_HOME/db\"; sleep 0.1; done\n")
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
+	tools.Self = self
+	t.Setenv(workerSelf, self)
+	t.Setenv(workerHome, tools.Home)
+	t.Setenv(workerCenturion, tools.Centurion)
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
-	home := t.TempDir()
-	listed := folders.Path(home, "legatus")
-	if err := os.MkdirAll(filepath.Dir(listed), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(j.Workflows, listed); err != nil {
-		t.Fatal(err)
-	}
-	tools := Tools{Centurion: j.Centurion, Self: self, Home: home}
 	tried := tools.rehearse(context.Background(), stepInput{Plan: `{}`})
 	if tried.OK || !strings.Contains(tried.Why, "ended without an answer") {
 		t.Fatal(tried)
@@ -251,21 +253,27 @@ func TestAKilledWorkerLeavesNoFolder(t *testing.T) {
 }
 
 func TestARehearsalThatFailsSaysWhichPartAndLeavesNothing(t *testing.T) {
-	j := rehearsalIn(t, "#!/bin/sh\necho 'error: no such folder' >&2\nexit 1\n")
+	tools := rehearsalIn(t, "#!/bin/sh\necho 'error: no such folder' >&2\nexit 1\n")
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
-	if tried := worker(t, j, nil); tried.OK || !strings.Contains(tried.Why, "loading the build in Centurion") || !strings.Contains(tried.Why, "no such folder") {
+	if tried := worker(t, tools, nil); tried.OK || !strings.Contains(tried.Why, "loading the build in Centurion") || !strings.Contains(tried.Why, "no such folder") {
 		t.Error(tried)
 	}
 	leftIn(t, tmp)
 
 	// When what started it is gone, it ends and removes its folder.
-	started := filepath.Join(filepath.Dir(j.Centurion), "started")
-	if err := os.WriteFile(j.Centurion, []byte("#!/bin/sh\n: >'"+started+"'\nexec sleep 30\n"), 0o755); err != nil {
+	started := filepath.Join(filepath.Dir(tools.Centurion), "started")
+	if err := os.WriteFile(tools.Centurion, []byte("#!/bin/sh\n: >'"+started+"'\nexec sleep 30\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// What made the folder it works in is gone too, so that one is removed.
+	outer := filepath.Join(tmp, rehearsalPrefix+"of-a-parent")
+	if err := os.Mkdir(outer, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", outer)
 	before := time.Now()
-	tried := worker(t, j, func() {
+	tried := worker(t, tools, func() {
 		for _, err := os.Stat(started); err != nil && time.Since(before) < 10*time.Second; _, err = os.Stat(started) {
 			time.Sleep(10 * time.Millisecond)
 		}

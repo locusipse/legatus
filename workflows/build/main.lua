@@ -29,8 +29,8 @@
 -- Every read, check and write is done by `lgs step`.
 local wf = require("centurion.workflow")
 
-local UNIT = "legatus/build-unit@6"
-local REVIEW = "legatus/review@4"
+local UNIT = "legatus/build-unit@7"
+local REVIEW = "legatus/review@5"
 local DRAFT = "legatus/build-draft@2"
 local LEAST_COST, MOST_COST = 0.05, 50
 local CHECK_MS = 14400000
@@ -359,6 +359,7 @@ for number, stage in ipairs(plan.stages or {}) do
       items[at] = { key = "b" .. at, input = json.encode({
         project = input.project, graph = plan.graph, branch = plan.branch, units = json.array(list),
         budget_usd = budgets[at], env = input.env, profiles = input.profiles, options = UNIT_OPTIONS,
+        lgs = input.lgs, work = input.work,
       }) }
     end
     local group = "stage-" .. number
@@ -507,7 +508,7 @@ local function review_branch(kept, again)
     workflow = REVIEW, items = { { key = "r", input = json.encode({
       project = input.project, graph = plan.graph, branch = branch, budget_usd = math.max(budget, LEAST_COST),
       env = input.env, recorded_tips = recorded.tips, prior = kept_of(kept), again = read, round = reviews,
-      did = json.array(did),
+      did = json.array(did), lgs = input.lgs, work = input.work,
     }) } }, concurrency = 1, on_failure = "collect_all", grants = { "process.exec", "turn.call" },
   })
   local status, body = workflow.child_result(group, "r")
@@ -626,7 +627,7 @@ local function round(number, waves, reserve, allowance, known)
         items[at] = { key = "b" .. at, input = json.encode({
           project = input.project, graph = plan.graph, branch = branch, fix = true, units = json.array(sent),
           changed = json.array(names), budget_usd = budgets[at], env = input.env, profiles = input.profiles,
-          options = UNIT_OPTIONS,
+          options = UNIT_OPTIONS, lgs = input.lgs, work = input.work,
         }) }
       end
       local key = "fix-" .. number .. "-" .. g

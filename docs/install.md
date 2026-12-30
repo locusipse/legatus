@@ -15,6 +15,7 @@
 | `config.toml` | What you set for `lgs` itself ([settings](settings.md)) | **no** |
 | `run/` | Control sockets of running viewers | yes |
 | `work/` | Which run does which piece of work, and under `work/builds/` the worktrees of builds that are under way or were cut off ([running work](running.md)) | yes |
+| `centurion-copies/` | Copies of Centurion's database and store, [for going back](#the-database-and-going-back) | **no** |
 | `.lock` | Held by install, update and uninstall | yes |
 | `.switch.json` | What a switch may put in `bin/` and `share/`; there only while one runs, or after one was killed | yes |
 | `forma/`, `planar/`, `centurion/` | Each tool's home: data and settings | **no** |
@@ -34,6 +35,9 @@ the plugin from a host with that host's own command.
 
 ## Workflow folders
 
+`install` writes tables of its own into Centurion's `config.toml`: the folders
+of workflows, and [what some workflows may be granted](#what-an-install-lists-as-allowed).
+
 Centurion reads workflows from the folders its `config.toml` lists
 ([workflow folders](https://github.com/locusipse/centurion/blob/main/docs/guides/workflow-folders.md)).
 `install` and `update` keep one table for each of Forma, Planar and Legatus
@@ -45,9 +49,12 @@ whose release holds `share/<tool>/workflows/workflows.json`:
 path = "/home/me/.legatus/share/legatus/workflows"
 ```
 
+- Forma also writes workflows into its own home. When `forma workflows` wrote
+  that folder, `install` lists it too, as `[workflow_folder."lgs-forma-home"]`,
+  unless a table of yours lists it already.
 - The path is the same for every release, so only the set of tables changes
   with a release. A release without a folder for a tool removes its table.
-- Only tables headed `lgs-<tool>` are written or removed. Every other byte of
+- Only these tables, headed `lgs-…`, are written or removed. Every other byte of
   the file stays, including the settings brought from `~/.centurion`.
 - A new table goes at the end of the file. A failed install puts back the
   tables it changed, and only those: what was written into the file meanwhile
@@ -62,11 +69,78 @@ path = "/home/me/.legatus/share/legatus/workflows"
   or a backslash.
 
 Legatus's folder is [workflows/](../workflows) of this repository, released as
-the `legatus` archive without the evals and the rehearsals. Centurion grants a program and a
-folder by absolute path, so the bundles name them `@LGS@` and `@WORK@`, and
-the install writes `bin/lgs` and `work/` of its home there as it unpacks the
-release. Every run of an install writes the same files, so nothing is
-generated when a command runs.
+the `legatus` archive without the evals and the rehearsals. Its bundles name no
+path: each start says which program is `lgs` and which folder it runs in, and
+Centurion fills the grants from that.
+
+## What an install lists as allowed
+
+Centurion lets a run work in a folder, or run a program, only when its
+`config.toml` lists it **for that exact workflow**; a start that needs another
+waits until you approve it at a terminal. An entry names a workflow, its
+version, the digest of its manifest and own files, and, when it starts other
+workflows, one digest over all of them. An install lists the workflows of its
+release that `lgs` and `forma` start themselves:
+
+| Workflows | Folder | Program |
+|---|---|---|
+| `legatus/assess`, `build`, `catch-up`, `onboard`, `repair` | `work/` | `bin/lgs` |
+| `forma/extract`, `queue`, `intake` | `forma/`, Forma's home | `bin/forma` |
+
+```toml
+# Written by lgs: the folder its workflows run in. lgs keeps this table.
+[grant_folder."lgs-2027.2.0 legatus/build folder"]
+path = "/home/me/.legatus/work"
+workflow = "legatus/build@10"
+digest = "<64 hex digits>"
+children = "<64 hex digits>"
+```
+
+- **What these entries allow** is those workflows, as released. A workflow of
+  yours that needs `work/` and `bin/lgs` gets nothing from them and asks, and so
+  does one of the release that you changed. `bin/lgs` can run any command, so
+  approve it for a workflow with the same care as a program you run yourself.
+- The workflows that one of them starts, such as `legatus/review` in a build,
+  are covered by its `children`. Started by itself, such a workflow asks.
+- The digests are Centurion's (`centurion workflow digest`), taken from the
+  checked copy of the release in `versions/`, not from `share/`. Forma's
+  workflows are written with this machine's paths, so `install` runs
+  `forma workflows --json`, which gives each file's SHA-256, copies the files
+  into a private folder, compares them with those sums and takes the digests
+  from that copy. A workflow with another byte or another file is allowed
+  nothing, and so are all of them with a Forma that gives no sums; the install
+  says so.
+- Where a digest cannot be read, the install goes on and says so, that workflow
+  asks, and `lgs check` names the missing table.
+- Only tables labelled `lgs-<release> <workflow> folder` or `… program` are
+  changed or removed; any other label is yours, whatever it starts with.
+- The entries of the release before stay, as its files do, so that its open
+  runs are not asked again. Older ones go, and `uninstall` removes all.
+- Each path is written as it resolves, without links. When the home is moved
+  behind another link, `lgs check` says so and `lgs install` writes it anew.
+- `centurion grant list` shows the list, and `centurion grant remove <label>`
+  takes an entry back; `install` writes these again.
+
+### What you approved, after an update
+
+When the release changes, `lgs` has Centurion carry over what you approved for
+a workflow of Legatus or Forma, to the workflow of the same name of the new
+release, for the same folder and program (`centurion grant carry`). `lgs`
+writes no approval of yours itself. It does this once: a repeated install does
+not bring back what you removed. What cannot be carried over is asked again. From
+a release whose Centurion keeps no approvals there is none to carry, and nothing
+is said.
+
+Going back to 2027.1.1 leaves in `centurion/config.toml` the approval tables of
+the newer release (`[grant_folder."lgs-…"]`, `[grant_program."lgs-…"]` and your
+own) and the table of Forma's folder, `[workflow_folder."lgs-forma-home"]`. The
+older Centurion ignores the approvals. Because of Forma's folder, `lgs check`
+and `centurion workflow list` may warn about the newer workflows that are still
+in `forma/workflows`; the install is sound, and you may remove that table, which
+an update writes again. What you approved is not carried from 2027.1.1 to a
+release after the one you left: its workflows ask again.
+
+## The bundles' versions
 
 Centurion freezes what it installed under a name and version, so a changed
 workflow has a new `version` in its `bundle.json`
@@ -82,18 +156,25 @@ second is refused. Forma's and Planar's releases hold no folder yet.
 2. Reads `release.txt`, checks it against `SHA256SUMS`, and checks the
    release's `lgs`. An installed `lgs` that differs is replaced first and
    runs the rest. A failure after that leaves the new `lgs` with the old
-   tools.
+   tools. Going back with [a copy to put back](#the-database-and-going-back),
+   the older `lgs` is run from a file beside `bin/`, and `bin/lgs` changes
+   only with the switch.
 3. Downloads, verifies and unpacks every archive, and checks every name it
    will write in `bin/` and `share/`. A file it did not write is never
    replaced.
-4. Switches `current`, the launchers, `share/` and `manifest.json`. If a step
+4. Copies Centurion's database when the release needs it, or checks that the
+   copy to put back is there ([below](#the-database-and-going-back)).
+5. Switches `current`, the launchers, `share/` and `manifest.json`. If a step
    fails, all of them are put back. If the run is killed, `.switch.json` lets
    the next one take over what was placed and finish.
+6. Going back, puts the database's copy in place.
 
 ## Updating
 
 `lgs update` moves every component together, so Centurion, Forma and `lgs`
-stay of one release. It stops no daemon: a Centurion daemon that is running goes
+stay of one release. It stops the daemon only to
+[copy the database](#the-database-and-going-back). An install of the same
+release stops none: a Centurion daemon that is running goes
 on as the earlier one, and `lgs` says to run `lgs stop centurion`, after an
 update and before it starts anything. A run that is open is still joined.
 `lgs stop centurion` refuses while a run is unfinished: answer it first with
@@ -109,12 +190,77 @@ before anything is paid, in either order:
 | Centurion and `lgs` | Forma | `lgs .` stops before it proposes projects: run `lgs update` |
 | Forma and `lgs` | Centurion | whatever runs a workflow stops before it starts it: run `lgs update` |
 
+## The database and going back
+
+An older Centurion refuses a database that a newer one has opened, and a newer
+one may change what is stored without changing its schema. So before a release
+with another Centurion than the one that last opened the database, `lgs` stops
+the daemon and copies the engine's database and Centurion's store into
+`centurion-copies/`, with what is still in their write-ahead logs. This also
+holds for an install after `uninstall`, which keeps the data.
+
+- The daemon is stopped only when it is not at work. Runs that wait, such as at
+  an approval, are in the database and stay. While Centurion is at work, or
+  when the copy cannot be made, such as for want of disk space, the update
+  stops and the databases and the installed release stay as they were.
+- **Going back** (`lgs update --release <name>`) to a release with the same
+  Centurion keeps the database as it is. To one with another Centurion, `lgs`
+  installs that release first, then copies what stands, and puts the copy made
+  for that Centurion in its place. Without such a copy of the same files
+  nothing is changed. If the release's own `lgs` is older, this `lgs` waits
+  for it and puts the database back afterwards, also when a signal such as
+  Ctrl-C arrives meanwhile.
+- What was run since the update is not shown in the older release. A run that
+  was open at the update is open again there, also one that has ended since:
+  look at what it did before you answer it, or it may do it again.
+- Going forward again takes up the database as it then stands. The runs that
+  were set aside are not merged; an install says which folders hold some.
+- A copy made after an earlier install was cut off while it switched to
+  another Centurion is kept, and going back does not take it; the update says
+  so.
+- No file of a database is replaced before what it holds is in a copy that was
+  checked and named to you, and `lgs` removes no copy. Each adds up to the size
+  of the database. Remove a folder of `centurion-copies/` yourself when you
+  need it no more: one named `set-aside` may hold runs that are nowhere else.
+- A journal says what is owed when putting a copy back is cut off or fails.
+  Where the installed `lgs` knows it, `lgs check` says so and the next
+  `lgs install` finishes it; an `lgs update` to the newer release instead
+  keeps or puts back what stood.
+- **If going back to a release with an older `lgs` is cut off** (killed
+  outright, or a power loss) after that release is installed, its `lgs` knows
+  nothing of the journal: `lgs check` calls the install sound, `lgs install`
+  changes nothing, and Centurion refuses the database, which is untouched. Run
+  `lgs update`, then go back again.
+- `CENTURION_DATABASE` and `CENTURION_STORE`, when set, say which files these
+  are. A copy records the files it is of, with links followed, and is put back
+  only there.
+
+### Taking up what was set aside
+
+A folder `centurion-copies/copy-…-set-aside-…` holds `engine.db` and
+`store.db` as they were. Only the Centurion that wrote them, or a newer one,
+opens them, so go forward first (`lgs update`). Then look at a copy of the
+folder, which leaves the kept one and your own database as they are:
+
+```sh
+cp -R ~/.legatus/centurion-copies/copy-…-set-aside-… ~/set-aside
+export CENTURION_DATABASE=~/set-aside/engine.db CENTURION_STORE=~/set-aside/store.db
+centurion --daemon never run list --all
+centurion --daemon never run show <run>
+centurion --daemon never run history <run>
+unset CENTURION_DATABASE CENTURION_STORE
+```
+
+Keep `--daemon never`: a daemon would take up the open runs of the copy, and
+they would act again.
+
 ## check
 
 Verifies every file of the unpacked release by checksum, the launchers,
 `share/`, `bin/lgs` and the three homes, and runs `forma --version`,
 `planar --version` and `centurion version`. It reports a workflow folder whose
-table is missing or points elsewhere, and, from `centurion workflow list
+table is missing or points elsewhere, a [grant](#what-an-install-lists-as-allowed)
+of its own that is missing or is not of the installed release, and, from `centurion workflow list
 --json`, a problem of a workflow or folder `lgs` listed. A problem in another
 folder is printed and is not a broken install. `centuriond` and the two web pages are
 not run. A release source it cannot reach is reported and is not an error.

@@ -3,6 +3,7 @@
 package workflows_test
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -27,17 +28,17 @@ var frozen = map[string]struct {
 	digest  string
 }{
 	"assess-draft":    {3, "e924366be9904ef38ed20a82bf97f15efb9d87238620d5b999aef9bd18ec4cd9"},
-	"assess":          {3, "dd1daad0189a650db3b0ac79316bf6f2f0e8aed21ae1acb07672586d75d79bf0"},
-	"build":           {9, "1cfcc6f420445bc51ab115fb7e81890d5ae06143011812364e343bebcd21f079"},
+	"assess":          {4, "827d4472938d298875419038d9a10facfa89090674e92ac779e47ba151a81aee"},
+	"build":           {10, "eeabd4e301b68d4190b525fe176c5b703f5abb32da729a063a34b1296480f0f1"},
 	"build-draft":     {2, "84461ab72139d043320c69959318264123ae28a79ca53f16dab6ed9c8c4a5643"},
-	"build-unit":      {6, "87afa658d4ba9d7e4a14648c748657c85d023ffa00834c7bf8705fb01b12cba8"},
-	"catch-up":        {4, "7f9101b84d098be83ba6a0c4c40462d5d5638c06f203f7358f274c706add2689"},
+	"build-unit":      {7, "bd173cf07fb8ac6ea6afce8bfe0866034ba39df13575acebe3f70940b7bff444"},
+	"catch-up":        {5, "e0e36b796cf75c82d1dabee3807a924d982538f66017a15323eb58e0ae8bd048"},
 	"catch-up-draft":  {2, "3374646600cc7aa1b69940c400bacbad82b928833cc5f16542a5f9cf16e3badb"},
-	"onboard":         {4, "b2ef79576dd9e13505870222fd2a672a7f429a3c8dbfea27a12776576203f3d1"},
+	"onboard":         {5, "5631ab96db7bcef1bef091ced24a64ad497b5014e4e7e87064956d3ef45f77cc"},
 	"onboard-propose": {2, "9536aeeec923537bc25ad8b6fa08b96719aa8d98f9f28e58414f66589fd23501"},
-	"repair":          {4, "63a695368fb076a1a06c9dfe2c90c9b3fa61a5411ff2d4758d9b318185cb9809"},
+	"repair":          {5, "818d69a362a9495ba10261de5810df7dcb70c5f3d2fbb56bce13436a5f209fc5"},
 	"repair-propose":  {2, "8e068dd3a2893b0f6e897c979663b20e2fee9b2ab844d0c789d4cf799ae1f663"},
-	"review":          {4, "75d3c68c116c4ebdee8631707a61291a6254a6d8d99a8f8e41544ddbac54de34"},
+	"review":          {5, "05bb9ed79e52fe0701827ce440f138745b5f4729f51f789fbbef6d18dfc77c10"},
 }
 
 func TestAChangedWorkflowHasAChangedVersion(t *testing.T) {
@@ -165,5 +166,58 @@ func TestTheHourOfAStepIsSaidAlike(t *testing.T) {
 		if !strings.Contains(string(data), "local CHECK_MS = "+ms+"\n") {
 			t.Error(name, "does not give a step that runs commands", step)
 		}
+	}
+}
+
+// What a workflow runs, and where, is what its start names: no manifest holds a
+// path of a machine, so that nothing is granted that the start did not say, and
+// a start cannot do without saying it. A run that starts one that runs commands
+// passes both on.
+func TestNeedsNameTheProgramAndFolderOfTheStart(t *testing.T) {
+	bundles, err := filepath.Glob(filepath.Join(root, "*", "bundle.json"))
+	if err != nil || len(bundles) == 0 {
+		t.Fatal(bundles, err)
+	}
+	runs := 0
+	for _, p := range bundles {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b struct {
+			Input struct{ Required map[string]string } `json:"input_contract"`
+			Needs []struct {
+				Capability string
+				Limits     map[string]json.RawMessage
+			}
+		}
+		if err := json.Unmarshal(data, &b); err != nil {
+			t.Fatal(p, err)
+		}
+		for _, n := range b.Needs {
+			if n.Capability != "process.exec" {
+				continue
+			}
+			runs++
+			for field, want := range map[string]string{"worktree": `{"from_input":"work"}`, "programs": `[{"from_input":"lgs"}]`} {
+				var got bytes.Buffer
+				if err := json.Compact(&got, n.Limits[field]); err != nil || got.String() != want {
+					t.Errorf("%s: %s is %s %v, not %s", p, field, got.String(), err, want)
+				}
+			}
+			if b.Input.Required["lgs"] != "string" || b.Input.Required["work"] != "string" {
+				t.Errorf("%s: does not require lgs and work: %v", p, b.Input.Required)
+			}
+		}
+	}
+	if runs != 7 {
+		t.Errorf("%d workflows run commands", runs)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "build", "main.lua"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(data), "lgs = input.lgs, work = input.work"); n != 3 {
+		t.Errorf("build passes them on at %d of its 3 starts of unit and review runs", n)
 	}
 }

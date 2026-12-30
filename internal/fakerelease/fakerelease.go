@@ -33,14 +33,74 @@ const listing = `if [ "${1:-} ${2:-} ${3:-}" = "workflow list --json" ]; then
 fi
 `
 
+// digesting answers `centurion workflow digest <folder> --json` with digests
+// that change with a workflow's files and with those of what it starts. With
+// $FAKE_NO_DIGEST set it is a Centurion that has no such command.
+const digesting = `sum() { printf '%064x' "$(cksum | cut -d' ' -f1)"; }
+if [ "${1:-} ${2:-}" = "workflow digest" ]; then
+  [ -z "${FAKE_NO_DIGEST:-}" ] || { echo "unknown command 'digest'" >&2; exit 2; }
+  dir=$3
+  prefix=$(sed -n 's/.*"prefix": *"\([^"]*\)".*/\1/p' "$dir/workflows.json")
+  one() { cat "$dir/$1/bundle.json" "$dir/$1/main.lua" | sum; }
+  version() { sed -n 's/.*"version": *\([0-9]*\).*/\1/p' "$dir/$1/bundle.json"; }
+  printf '{"format":"centurion.workflow-digests.v1","workflows":['
+  sep=
+  for f in "$dir"/*/bundle.json; do
+    [ -f "$f" ] || continue
+    w=${f%/bundle.json}; w=${w##*/}
+    printf '%s{"name":"%s/%s","version":%s,"content_sha256":"%s"' "$sep" "$prefix" "$w" "$(version "$w")" "$(one "$w")"
+    sep=,
+    lines= missing=
+    for c in $(sed -n 's/.*"children": *\[\(.*\)\].*/\1/p' "$f" | tr -d '"' | tr ',' ' '); do
+      n=${c%@*}; n=${n#*/}
+      if [ -f "$dir/$n/bundle.json" ]; then lines="$lines$c $(one "$n");"; else missing="$missing${missing:+,}\"$c\""; fi
+    done
+    below=
+    [ -z "$lines" ] || [ -n "$missing" ] || below=$(printf %s "$lines" | sum)
+    printf ',"children_sha256":"%s","missing":[%s]}' "$below" "$missing"
+  done
+  printf ']}\n'
+  exit 0
+fi
+`
+
+// carrying answers `centurion grant carry --from <folder> --to <folder>`, in
+// the words of Centurion: one added line, "not carried: $FAKE_NOT_CARRIED", and
+// for $FAKE_PROBLEM, a workflow it could not read, a warning on stderr. It
+// keeps the digests of both folders, as they were, in $CENTURION_HOME/carried.
+const carrying = `if [ "${1:-} ${2:-}" = "grant carry" ]; then
+  { echo "from $("$0" workflow digest "$4" --json)"; echo "to $("$0" workflow digest "$6" --json)"; } >>"$CENTURION_HOME/carried"
+  [ -z "${FAKE_NO_CARRY:-}" ] || { echo "carry refused" >&2; exit 1; }
+  [ -z "${FAKE_PROBLEM:-}" ] || echo "warning: $FAKE_PROBLEM" >&2
+  echo "added folder legatus/build work: /a/path/of/yours for legatus/build@1"
+  [ -z "${FAKE_NOT_CARRIED:-}" ] || echo "not carried: $FAKE_NOT_CARRIED"
+  exit 0
+fi
+`
+
+// helping answers `centurion grant carry --help`, which writes nothing, so it
+// is answered before a call is recorded. With $FAKE_OLD_CENTURION set it is a
+// Centurion without the command, which prints its general help; with
+// $FAKE_BROKEN_HELP one that fails to answer.
+const helping = `if [ "${1:-} ${2:-} ${3:-}" = "grant carry --help" ]; then
+  [ -z "${FAKE_BROKEN_HELP:-}" ] || { echo "cannot read config.toml" >&2; exit 1; }
+  if [ -n "${FAKE_OLD_CENTURION:-}" ]; then
+    echo 'Usage: centurion [OPTIONS] <command>'
+    exit 0
+  fi
+  echo 'Usage: centurion grant carry [OPTIONS]'
+  exit 0
+fi
+`
+
 // Script is a fake program. It answers --version and version, records any
 // other centurion command in $CENTURION_HOME/calls, prints its settings and
 // arguments, and exits with $FAKE_EXIT.
 func Script(name, rel string) string {
 	s := "#!/bin/sh\ncase \"${1:-}\" in --version|version) echo '" + name + " " + rel + "'; exit 0 ;; esac\n"
 	if name == "centurion" {
-		s += listing
-		s += `[ -z "${CENTURION_HOME:-}" ] || echo "$* database=${CENTURION_DATABASE:-}" >>"$CENTURION_HOME/calls"` + "\n"
+		s += listing + digesting + helping
+		s += `[ -z "${CENTURION_HOME:-}" ] || echo "$* database=${CENTURION_DATABASE:-}" >>"$CENTURION_HOME/calls"` + "\n" + carrying
 	}
 	s += "echo 'program=" + name + " release=" + rel + "'\n"
 	for _, v := range []string{"FORMA_HOME", "PLANAR_HOME", "CENTURION_HOME", "EXPLORER_DAEMON_COMMAND", "EXPLORER_CENTURION",
@@ -78,15 +138,71 @@ func WithoutPlanarExplorer(c Components) Components {
 	return c
 }
 
+// Own are the workflows of Legatus that lgs starts itself, and Children those
+// one of them starts.
+var (
+	Own      = []string{"assess", "build", "catch-up", "onboard", "repair"}
+	Children = []string{"build-unit", "review", "build-draft"}
+)
+
 // WithWorkflows adds to c a folder of workflows for each tool: Legatus's in a
-// component of its own, another tool's in that tool's component.
+// component of its own, another tool's in that tool's component. Legatus's
+// hold its workflows, whose files are those of c's release.
 func WithWorkflows(c Components, tools ...string) Components {
 	for _, tool := range tools {
 		if tool == release.Workflows {
 			c[tool] = map[string]string{}
 		}
-		c[tool]["share/"+tool+"/workflows/workflows.json"] = `{"schema_version":1,"prefix":"` + tool + `"}`
+		at := "share/" + tool + "/workflows/"
+		c[tool][at+"workflows.json"] = `{"schema_version":1,"prefix":"` + tool + `"}`
+		if tool != release.Workflows {
+			continue
+		}
+		of := c["centurion"]["share/centurion/plugin.json"]
+		for _, w := range append(append([]string{}, Own...), Children...) {
+			manifest := "{\n\"name\": \"" + w + "\",\n\"version\": 1,\n\"entry\": \"main.lua\"\n}\n"
+			if w == "build" {
+				manifest = strings.Replace(manifest, "\n}", ",\n\"children\": [\"legatus/build-unit@1\",\"legatus/review@1\",\"legatus/build-draft@1\"]\n}", 1)
+			}
+			c[tool][at+w+"/bundle.json"] = manifest
+			c[tool][at+w+"/main.lua"] = "-- " + w + " of " + of + "\n"
+		}
 	}
+	return c
+}
+
+// WithFormaLoops makes c's forma one that writes its folder of workflows into
+// its home with `forma workflows --json`, as Forma does.
+func WithFormaLoops(c Components) Components {
+	of := c["centurion"]["share/centurion/plugin.json"]
+	c["forma"]["bin/forma"] = strings.Replace(c["forma"]["bin/forma"], "#!/bin/sh\n", `#!/bin/sh
+if [ "${1:-}" = workflows ]; then
+  d=$FORMA_HOME/workflows
+  mkdir -p "$d"
+  echo '{"schema_version": 1, "prefix": "forma"}' >"$d/workflows.json"
+  sum() { { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -d' ' -f1; }
+  out=
+  for w in extract extract-draft queue queue-brief queue-group intake intake-draft; do
+    mkdir -p "$d/$w"
+    c=
+    case $w in
+      extract) c='"forma/extract-draft@1"' ;;
+      queue) c='"forma/queue-brief@1","forma/queue-group@1"' ;;
+      intake) c='"forma/intake-draft@1"' ;;
+    esac
+    printf '{\n"name": "%s",\n"version": 1,\n"entry": "main.lua",\n"children": [%s]\n}\n' "$w" "$c" >"$d/$w/bundle.json"
+    echo "-- $w of `+of+` for ${FORMA_LAUNCHER:-no launcher}" >"$d/$w/main.lua"
+    files=
+    if [ -z "${FAKE_NO_FILES:-}" ]; then
+      files=",\"files\":[{\"path\":\"bundle.json\",\"sha256\":\"$(sum "$d/$w/bundle.json")\"},{\"path\":\"main.lua\",\"sha256\":\"$(sum "$d/$w/main.lua")\"}]"
+    fi
+    if [ "${FAKE_WRONG_SUM:-}" = "$w" ]; then echo '-- changed since' >>"$d/$w/main.lua"; fi
+    out="$out${out:+,}{\"name\":\"forma/$w\",\"version\":1$files}"
+  done
+  printf '{"path":"%s","prefix":"forma","workflows":[%s]}\n' "$d" "$out"
+  exit 0
+fi
+`, 1)
 	return c
 }
 

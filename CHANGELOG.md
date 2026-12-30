@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+- **Every start that names a folder or a program Centurion's `config.toml` does
+  not list for that exact workflow waits for you to approve it.** `lgs install`
+  lists those of the release's workflows that `lgs` and `forma` start, so those
+  ask nothing; any other workflow asks, also one that needs the same folder and
+  program ([what an install
+  lists](docs/install.md#what-an-install-lists-as-allowed)). An update carries
+  what you approved for Legatus's and Forma's workflows over to the new release.
+  `lgs` needs a Centurion with `centurion grant carry`, and refuses an older one
+  before anything starts.
+- **An update keeps a copy of Centurion's database and store**, with the daemon
+  stopped, and going back to a release with another Centurion puts
+  that copy in place once the older release is installed. What stood is set
+  aside and named, also by the next install of the newer release; no file is
+  replaced before it is in a checked copy ([the database and going
+  back](docs/install.md#the-database-and-going-back)).
+- The evals of the workflows name the folder and program they may use on the
+  command line.
+- `lgs stop centurion` stops an idle daemon that an earlier version left
+  running: it asks that daemon for its unfinished runs.
+- Forma's launcher names itself to Forma, so that what Forma's workflows run
+  keeps one path through an update.
 - The workflows' manifests list what each needs, its steps, gates and child
   runs and what it answers, and `lgs` now needs a Centurion newer than 0.4.0.
   How many units a build works on at once, how often one is attempted and how
@@ -11,16 +32,19 @@
   release. `lgs .` refuses a Forma that writes the earlier form before anything
   is paid, and an older Centurion is refused before anything starts; both say
   to run `lgs update` ([updating](docs/install.md#updating)).
-- An update stops no daemon. `lgs` starts nothing on a Centurion daemon of
+- An update to a release with another Centurion, and going back to one, stops
+  an idle daemon to copy the database; no other install stops one. `lgs` starts nothing on a Centurion daemon of
   another version than the installed one, joins the runs that are open, and
   says to run `lgs stop centurion`; `lgs install` and `update` say it too. With an
   unfinished run, the refusal to stop says how to answer it, and that it goes
   on under the next daemon when this one is stopped anyway.
 - A build that is open can be joined and stopped whatever Centurion is
   installed.
-- The rehearsal of `lgs build` is refused, with "run 'lgs update'", for a
-  workflow that does not list its needs, where it could have run the real
-  program.
+- The rehearsal of `lgs build` lists, in a Centurion home of its own, only its
+  stand-in program and its folder, for its copy of the build alone, so another
+  workflow cannot run it there.
+- The step that rehearses a build removes only folders it made and runs only
+  the programs of its install, whatever it is given.
 - A plugin for Claude Code and Codex comes with an install: the skill
   `/legatus:settings` reads the machine, proposes settings and sets them through
   `lgs config`; a change that can widen what a run may do is left to you, as the

@@ -7,6 +7,8 @@
     "quote": "A book is never lost."
   },
   "input": {
+    "lgs": "/h/bin/lgs",
+    "work": "/h/work",
     "turn": {
       "task": "{\"task\":\"review\",\"last\":true,\"repositories\":[{\"name\":\"desk\",\"changed\":[\"model.txt\"],\"files\":[\"README.md\",\"model.txt\"],\"files_left_out\":0,\"diff\":\"diff --git a/model.txt b/model.txt\\nnew file mode 100644\\n--- /dev/null\\n+++ b/model.txt\\n@@ -0,0 +1 @@\\n+a book can be lost\\n\",\"diff_left_out\":[]}],\"units\":[{\"unit\":\"model\",\"repository\":\"desk\",\"path\":\"\",\"state\":\"built\",\"spec\":\"# model\\n\\n## Invariants\\n\\n- A book is never lost.\\n\",\"evals\":[{\"id\":\"DM-model:invariant:1\",\"text\":\"A book is never lost.\",\"status\":\"pass\"}]}],\"specs_left_out\":[],\"evals_left_out\":[],\"units_gone\":[],\"opened\":[{\"repository\":\"desk\",\"path\":\"README.md\",\"content\":\"desk\\n\"}]}",
       "budget_usd": 1

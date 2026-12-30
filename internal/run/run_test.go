@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,7 +33,8 @@ const listing = `{"format":"centurion.workflows.v1","folders":[],"workflows":[
  {"name":"legatus/repair","entry":"lgs-legatus","problems":[]},
  {"name":"legatus/part","entry":"lgs-legatus","problems":[]},
  {"name":"legatus/bad","entry":"lgs-legatus","problems":["its manifest does not parse"]},
- {"name":"other/x","entry":"other","problems":[]}]}`
+ {"name":"other/x","entry":"other","problems":[]},
+ {"name":"forma/queue","entry":"lgs-forma","problems":[]}]}`
 
 func (f *fixture) program(name, body string) {
 	f.t.Helper()
@@ -183,6 +185,31 @@ func TestStartFollowsToTheEnd(t *testing.T) {
 	}
 	if got := out.String(); !strings.HasPrefix(got, "run run-1\n") || !strings.Contains(got, "Repaired.") {
 		t.Fatal(got)
+	}
+	// Legatus's workflows are told the program they run and the folder they
+	// run it in, as both resolve: that is what Centurion compares.
+	self, err := filepath.EvalSymlinks(f.c.Self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, err := filepath.EvalSymlinks(filepath.Join(f.c.Home, "work"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.d.Input("run-1"); got != fmt.Sprintf(`{"lgs":%q,"project":"p1","work":%q}`, self, work) {
+		t.Fatal(got)
+	}
+}
+
+// Another tool's workflow is given its input as it is.
+func TestAnotherToolsInputIsLeftAsItIs(t *testing.T) {
+	f := newFixture(t)
+	f.d.OnStart = func(id string) { f.d.End(id, "completed", `"Done."`) }
+	f.c.In, f.c.Out = strings.NewReader(""), io.Discard
+	req := work
+	req.Workflow = "forma/queue"
+	if err := f.c.Start(t.Context(), req); err != nil {
+		t.Fatal(err)
 	}
 	if got := f.d.Input("run-1"); got != `{"project":"p1"}` {
 		t.Fatal(got)

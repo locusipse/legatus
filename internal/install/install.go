@@ -31,7 +31,6 @@ import (
 	"github.com/locusipse/legatus/internal/archive"
 	"github.com/locusipse/legatus/internal/atomicfile"
 	"github.com/locusipse/legatus/internal/fetch"
-	"github.com/locusipse/legatus/internal/folders"
 	"github.com/locusipse/legatus/internal/home"
 	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/release"
@@ -70,8 +69,11 @@ type Installer struct {
 	// Restarted says the running program is the one a previous step of this
 	// run put in bin/, so it does not replace bin/lgs and restart again.
 	Restarted bool
-	Log       func(format string, args ...any)
-	Now       func() time.Time
+	// DatabaseByCaller says that the lgs that runs this one sees to the
+	// database.
+	DatabaseByCaller bool
+	Log              func(format string, args ...any)
+	Now              func() time.Time
 	// Import, when set, brings an older install's data into the home as part
 	// of the transaction.
 	Import Import
@@ -91,6 +93,11 @@ type Import interface {
 type Result struct {
 	Before  string // the release installed before, or ""
 	Release string // the release installed now
+	// HandBack says, with ErrRestart, that the caller runs the older lgs, waits
+	// for it and calls Settle.
+	HandBack bool
+	// Program is then the older lgs to run.
+	Program string
 }
 
 func (in *Installer) say(format string, args ...any) {
@@ -125,6 +132,12 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	if err := in.cleanStaging(); err != nil {
 		return Result{}, err
 	}
+	// Left when a hand over was cut off. The older lgs may be running from it.
+	if !in.Restarted {
+		if err := ignoreMissing(os.Remove(in.path(olderName))); err != nil {
+			return Result{}, err
+		}
+	}
 	j, err := in.readJournal()
 	if err != nil {
 		return Result{}, err
@@ -149,6 +162,21 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	// An installed lgs is replaced first, so that a release can change how
 	// it is installed. A first install puts it in bin/ with everything else.
 	if old.Release != "" && !in.Restarted && !sameContent(program, in.Self) {
+		// An older lgs may know nothing of the database: whether it can be put
+		// back is found out before it takes over, and it is put back after.
+		handBack := false
+		if !in.DatabaseByCaller && older(m.Release, old.Release) {
+			if handBack, err = in.oweRestore(ctx, old, m); err != nil {
+				return Result{}, err
+			}
+		}
+		if handBack {
+			p := in.path(olderName)
+			if err := atomicfile.Copy(program, p, 0o755); err != nil {
+				return Result{}, err
+			}
+			return Result{HandBack: true, Program: p}, ErrRestart
+		}
 		if err := in.replaceProgram(program, old); err != nil {
 			return Result{}, err
 		}
@@ -204,6 +232,37 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 		}
 	}
 
+	// The database: copied before the programs that would open it change, or,
+	// going back, put in place once they have. No daemon starts in between.
+	var n need
+	if !in.DatabaseByCaller {
+		n, err = in.needs(ctx, old, m)
+	}
+	unquiet := func() {}
+	switch {
+	case err != nil:
+	case n.keep != nil:
+		unquiet, err = in.keepDatabase(ctx, n.databases, *n.keep)
+	case n.take != nil:
+		if unquiet, err = in.quiet(ctx, n.databases); err == nil {
+			err = in.writeJSON(restoreName, n.take)
+		} else {
+			err = fmt.Errorf("go back to release %s: %w; nothing was changed", m.Release, err)
+		}
+	}
+	if err != nil {
+		p.dropStagedShares()
+		return Result{}, err
+	}
+	switched := false
+	defer func() {
+		// A switch that failed leaves the databases to the release that stands.
+		if n.take != nil && !switched && n.take.Aside == "" && n.take.From.Release == old.Release {
+			in.remove(restoreName)
+		}
+		unquiet()
+	}()
+
 	// Nothing installed has changed up to here: only staging, and the
 	// share/.<name>.new copies beside their slots.
 	aside := in.path("versions", ".aside-"+m.Release)
@@ -232,9 +291,34 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 		}
 		newDir = true
 	}
-	previous, err := in.switchTo(m, assets, p, old, program, tmp)
+	// The installed Centurion is asked before it is replaced.
+	approved := in.keepsApprovals(ctx)
+	formaBefore := ""
+	if approved {
+		formaBefore = in.formaBefore(ctx, old, m.Release, tmp)
+	}
+	previous, err := in.switchTo(ctx, m, assets, p, old, program, tmp)
 	if err != nil {
 		return Result{}, errors.Join(err, undoDir())
+	}
+	switched = true
+	in.remove(openerName)
+	if n.take == nil && !in.DatabaseByCaller {
+		in.remove(restoreName)
+	}
+	if n.take != nil {
+		if err := in.put(ctx, n.take, n.take.Copy); err != nil {
+			return Result{}, fmt.Errorf("release %s is installed, but Centurion's database was not put back: %w; run this again, or 'lgs update' to return to the newer release", m.Release, err)
+		}
+		in.wentBack(n.take)
+	}
+	unquiet()
+	unquiet = func() {}
+	if approved {
+		in.carry(ctx, old, m.Release, formaBefore, filepath.Join(tmp, formaNow))
+	}
+	if now, err := manifest.Read(in.Home); err == nil && !in.DatabaseByCaller {
+		in.announce(now)
 	}
 	// The install has succeeded; what is left aside costs only space.
 	if err := os.RemoveAll(aside); err != nil {
@@ -412,6 +496,22 @@ func (in *Installer) fetchProgram(ctx context.Context, rel, tmp string) (string,
 	return p, nil
 }
 
+// oweRestore writes down, before an older lgs takes over, the copy that is to
+// be put in place once it has installed m, and says whether there is one.
+func (in *Installer) oweRestore(ctx context.Context, old manifest.Manifest, m release.Manifest) (bool, error) {
+	n, err := in.needs(ctx, old, m)
+	if err != nil || n.take == nil {
+		return false, err
+	}
+	// Centurion at work is refused now, not after the switch.
+	unlock, err := in.quiet(ctx, n.databases)
+	if err != nil {
+		return false, fmt.Errorf("go back to release %s: %w; nothing was changed", m.Release, err)
+	}
+	unlock()
+	return true, in.writeJSON(restoreName, n.take)
+}
+
 // replaceProgram puts program in bin/ and records it in manifest.json.
 func (in *Installer) replaceProgram(program string, old manifest.Manifest) error {
 	sum, err := fetch.SHA256(program)
@@ -496,9 +596,6 @@ func (in *Installer) stage(ctx context.Context, rel string, assets []release.Ass
 		}
 	}
 	if err := atomicfile.Copy(program, filepath.Join(staging, cachedName), 0o755); err != nil {
-		return "", err
-	}
-	if err := in.renderGrants(filepath.Join(staging, release.Workflows, "share", folders.Share(release.Workflows))); err != nil {
 		return "", err
 	}
 	if err := writeFiles(staging); err != nil {

@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "name": "build",
-  "version": 9,
+  "version": 10,
   "entry": "main.lua",
   "lua_version": "5.5",
   "engine_version": "lua-5.5-v12",
@@ -19,7 +19,9 @@
       "project": "string",
       "node": "string",
       "max_cost_usd": "number",
-      "env": "object"
+      "env": "object",
+      "lgs": "string",
+      "work": "string"
     }
   },
   "output_contract": {
@@ -51,9 +53,13 @@
     {
       "capability": "process.exec",
       "limits": {
-        "worktree": "@WORK@",
+        "worktree": {
+          "from_input": "work"
+        },
         "programs": [
-          "@LGS@"
+          {
+            "from_input": "lgs"
+          }
         ],
         "env": {
           "pass": [
@@ -169,19 +175,19 @@
       "id": "stage-*",
       "kind": "child",
       "repeats": "for each stage",
-      "bundle": "legatus/build-unit@6"
+      "bundle": "legatus/build-unit@7"
     },
     {
       "id": "fix-*",
       "kind": "child",
       "repeats": "for each wave of a round of fixing",
-      "bundle": "legatus/build-unit@6"
+      "bundle": "legatus/build-unit@7"
     },
     {
       "id": "review-*",
       "kind": "child",
       "repeats": "for each review",
-      "bundle": "legatus/review@4"
+      "bundle": "legatus/review@5"
     },
     {
       "id": "record",
@@ -218,8 +224,8 @@
     }
   ],
   "children": [
-    "legatus/build-unit@6",
-    "legatus/review@4",
+    "legatus/build-unit@7",
+    "legatus/review@5",
     "legatus/build-draft@2"
   ],
   "effects": {

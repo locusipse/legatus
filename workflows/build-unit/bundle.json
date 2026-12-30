@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "name": "build-unit",
-  "version": 6,
+  "version": 7,
   "entry": "main.lua",
   "lua_version": "5.5",
   "engine_version": "lua-5.5-v12",
@@ -13,7 +13,10 @@
   "input_contract": {
     "schema_version": 1,
     "additional_properties": true,
-    "required": {}
+    "required": {
+      "lgs": "string",
+      "work": "string"
+    }
   },
   "output_contract": {
     "required": {
@@ -27,9 +30,13 @@
     {
       "capability": "process.exec",
       "limits": {
-        "worktree": "@WORK@",
+        "worktree": {
+          "from_input": "work"
+        },
         "programs": [
-          "@LGS@"
+          {
+            "from_input": "lgs"
+          }
         ],
         "env": {
           "pass": [

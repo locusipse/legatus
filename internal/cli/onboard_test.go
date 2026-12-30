@@ -35,7 +35,7 @@ esac
 case "$1 $2" in
 "workflow list") echo '{"format":"centurion.workflows.v1","folders":[],"workflows":[{"name":"legatus/onboard","entry":"lgs-legatus","problems":[]}]}' ;;
 "workflow install") ;;
-"workflow rehearse") echo 'Usage: centurion workflow rehearse [OPTIONS] <folder>' ;;
+"grant carry") echo 'Usage: centurion grant carry [OPTIONS]' ;;
 *) exit 2 ;;
 esac
 `, 0o755)

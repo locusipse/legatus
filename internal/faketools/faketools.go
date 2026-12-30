@@ -31,6 +31,7 @@ type State struct {
 	Runs        []string // IDs of unfinished runs
 	StatusFails bool
 	IgnoreStop  bool // serve stop returns and the daemon stays
+	ListRefused bool // run list is refused, as beside a daemon of another version
 }
 
 // Main runs the fake the environment names and exits, or returns when it
@@ -159,6 +160,16 @@ func served(db string) int {
 	return pid
 }
 
+// locked reports whether a process holds the lock of path.
+func locked(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	return syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) != nil
+}
+
 // cli answers the commands lgs runs. It finds the database at
 // <home>/data/centurion.db.
 func cli(args []string) error {
@@ -200,6 +211,9 @@ func cli(args []string) error {
 		}
 		return out.Encode(map[string]any{"served": true, "daemon": d})
 	case "run list":
+		if s.ListRefused {
+			return fmt.Errorf("a daemon is serving %s; stop it (centurion serve stop --database %s), then run this again", db, db)
+		}
 		runs := []map[string]string{}
 		for _, id := range s.Runs {
 			runs = append(runs, map[string]string{"id": id, "status": "waiting"})
@@ -212,7 +226,9 @@ func cli(args []string) error {
 		if err := os.WriteFile(db+".stop", nil, 0o600); err != nil {
 			return err
 		}
-		for deadline := time.Now().Add(5 * time.Second); served(db) != 0; time.Sleep(10 * time.Millisecond) {
+		// Until the lock is free, not only the process ID gone from the file:
+		// a daemon empties that before it lets go.
+		for deadline := time.Now().Add(5 * time.Second); locked(db + ".serve.lock"); time.Sleep(10 * time.Millisecond) {
 			if time.Now().After(deadline) {
 				return errors.New("still stopping")
 			}

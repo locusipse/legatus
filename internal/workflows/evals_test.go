@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -120,8 +121,25 @@ func TestEvals(t *testing.T) {
 	}
 }
 
-// command is centurion in a home of its own, with host as the model's.
-func command(centurion, home, host string, args []string) *exec.Cmd {
+// command is centurion in a home of its own, with host as the model's. An eval
+// is given the folder and program its grants name on the command line: they
+// hold for that run alone, and nothing is stored.
+func command(t *testing.T, centurion, home, host string, args []string) *exec.Cmd {
+	t.Helper()
+	var allow []string
+	for _, p := range [][2]string{{"--allow-folder", "/var/empty"}, {"--allow-program", "/usr/bin/false"}} {
+		to, err := filepath.EvalSymlinks(p[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		allow = append(allow, p[0], to)
+	}
+	if err := os.MkdirAll(filepath.Join(home, "centurion"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.Index(args, "eval"); i >= 0 {
+		args = slices.Insert(slices.Clone(args), i+1, allow...)
+	}
 	cmd := exec.Command(centurion, args...)
 	cmd.Dir = root
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + home, "TMPDIR=" + home, "CENTURION_HOME=" + filepath.Join(home, "centurion"),
@@ -131,7 +149,7 @@ func command(centurion, home, host string, args []string) *exec.Cmd {
 
 func evaluate(t *testing.T, centurion, home, host string, args []string) {
 	t.Helper()
-	out, err := command(centurion, home, host, args).CombinedOutput()
+	out, err := command(t, centurion, home, host, args).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +171,7 @@ func TestTheChecksOfABuildsTurnsFailAFaultyReply(t *testing.T) {
 	}
 	tmp := t.TempDir()
 	out := filepath.Join(tmp, "out")
-	cmd := command(centurion, tmp, fakehost.Script(t, tmp, faulty), []string{"--daemon", "never", "--database", filepath.Join(tmp, "unused.db"),
+	cmd := command(t, centurion, tmp, fakehost.Script(t, tmp, faulty), []string{"--daemon", "never", "--database", filepath.Join(tmp, "unused.db"),
 		"eval", "--out", out, "--live", "--max-usd", "6", "./build-unit"})
 	said, err := cmd.CombinedOutput()
 	if err == nil {

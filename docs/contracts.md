@@ -1,11 +1,13 @@
 # Contracts between the tools
 
 What the code relies on. No tool's code names Legatus; a change to any of
-these in a tool needs the matching change here. Status (2026-12-24): taken from
+these in a tool needs the matching change here. Status (2026-12-29): taken from
 the tools' sources. The workflow folders, starting, following, link repair and
 catching up have been tried against builds of Forma, Planar and Centurion, with
 a stand-in for the model, and so have making projects from a folder and
-building a design; nothing else has been tried against a real tool.
+building a design. Releases 2027.1.0 and 2027.1.1 were installed and tried
+([cutting a release](release.md)). `workflow digest`, `grant carry` and the
+checksums of `forma workflows --json` have been tried only against stand-ins.
 
 ## Release archives
 
@@ -171,7 +173,7 @@ changes.
 | `PLANAR_HOME` names its home | launcher, the steps of a run | Tried against a build |
 | `planar project list --json` (optional): `projects` with `id`, `name`, `folder` and `requires` | `lgs repair --all`: a project Forma's list misses; `lgs .`: saying which new project the registry lacks | Tried against a build |
 | `planar --version` | check | |
-| `make dist` writes `dist/planar-aarch64-macos`, `-aarch64-linux-musl`, `-x86_64-linux-musl` and `dist/SHA256SUMS` | release | Needs a tag that has this target |
+| `make dist` writes `dist/planar-aarch64-macos`, `-aarch64-linux-musl`, `-x86_64-linux-musl` and `dist/SHA256SUMS` | release | In planar 0.2.0 |
 | `planar explorer` runs the program `PLANAR_EXPLORER`, its `explorer` setting or `PLANAR_INSTALLED_EXPLORER` names, in that order, and gives it `PLANAR_EXPLORER_PLANAR` | `lgs planar explorer` | Tried against a build |
 
 Planar runs no service of its own.
@@ -210,6 +212,13 @@ already set wins.
 | The daemon holds `flock` on `<database>.serve.lock` (its process ID inside) and `<database>.centuriond.lock` (`pid N (what)`); a run without a daemon holds the second | ps, stop, migration |
 | `centurion --daemon join --json serve status` prints `{"served":false}` or `{"served":true,"daemon":{"pid","mode","reason","retires_in_ms","holds":[]}}`; `mode` is `on_demand` or `long_running`; `reason` is `within_cooldown` or `none` when idle | ps, stop, migration |
 | `... run list` prints an array of the unfinished runs, each with `id` and `status` | stop, migration |
+| Beside a daemon of another version `run list` is refused; the daemon answers `run.list` with `status` `live` on its socket, as `list` above reads it | stop |
+| `config.toml` lists what a run may be granted as `[grant_folder."<label>"]` and `[grant_program."<label>"]` tables with an absolute `path`; a folder covers all below it, a program that file alone, both compared as the path resolves. A table also has `workflow` (`name@version`), `digest` and, when the workflow starts others, `children`, and holds only when all three match; a table without `workflow` and `digest` holds for nothing ([grants](https://github.com/locusipse/centurion/blob/main/docs/guides/grants.md)) | install, uninstall, check, starting work |
+| `centurion workflow digest <folder> --json` opens no database and prints `"format":"centurion.workflow-digests.v1"` with `workflows`: `name` with the folder's prefix, `version`, `content_sha256`, `children_sha256` (empty when it starts none, or misses one) and `missing`, an array. `lgs` reads an answer that does not give each digest as 64 hexadecimal digits as none | install, check, the rehearsal of a build |
+| `centurion grant carry --from <folder> --to <folder>` adds, for each approval of a workflow of exactly the first folder, the same path for the workflow of the same name in the second, prints `added …` for each approval added, `not carried: …` with the reason for each workflow it could not carry and `warning: …` on standard error for a workflow it could not read, all of which `lgs` shows, and exits 0 also when some or all were not carried. `centurion grant carry --help` prints a line of description and then `Usage: centurion grant carry `. An installed Centurion that answers without that line, as an older one does with its general help, is taken to hold no approval; one that fails to answer is not | update, starting work |
+| `forma workflows --json` writes Forma's folder of workflows into Forma's home and prints `path` and `workflows`, each with its `name` and `files`: `path`, relative to the workflow's folder `<path>/<name without forma/>`, and the `sha256` of what Forma wrote there | install, update |
+| A daemon holds an exclusive `flock` on `<database>.serve.lock`, a run without one on `<database>.centuriond.lock`; the store is `CENTURION_STORE`, else `<database stem>-store.db` | the copy of the database |
+| In the `limits` of a bundle's `needs`, `{"from_input": "<field>"}` is filled from the start's input, a required string of its contract; a run started by another is refused when it needs a capability it is not given | starting work |
 | `... serve stop` returns once the lock is free | stop, migration, uninstall |
 | `centurion version` | check |
 | A program that writes `config.toml` takes an exclusive `flock` on the folder that holds it, the folder of the file a link leads to, then reads, writes beside and renames; a link that leads nowhere is not written. `lgs` does so when it makes the file and when it lists or removes its tables, and Forma, Planar and `lgs` do so for their own settings files. A program or an editor that takes no lock can still overwrite a change | install, uninstall |

@@ -2,11 +2,14 @@ package build
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/locusipse/legatus/internal/folders"
 )
 
 // The files of testdata/contract are the same in forma's repository, where a
@@ -97,5 +100,45 @@ func TestTheAnswerOfGreenOfTheContract(t *testing.T) {
 	}
 	if got := no.Lacking(); !slices.Equal(got, want) {
 		t.Fatalf("got %q\nwant %q", got, want)
+	}
+}
+
+// The rehearsal of a build lists, in its own Centurion home, what the build's
+// workflows name of the machine: its own stand-in for lgs and its own folder,
+// and gives the run those two. So the run is asked for no permission, and what
+// is listed is nothing of the person's.
+func TestTheRehearsalListsItsOwnFolder(t *testing.T) {
+	seen := t.TempDir()
+	j := rehearsalIn(t, "#!/bin/sh\n"+
+		"cp \"$CENTURION_HOME/config.toml\" '"+seen+"/config.toml'\n"+
+		"while [ $# -gt 0 ]; do [ \"$1\" = --input ] && printf %s \"$2\" >'"+seen+"/input'; shift; done\n"+
+		"echo '{\"id\":\"r\",\"status\":\"completed\",\"result\":{\"result\":{\"state\":\"waiting\",\"review\":{\"reviewed\":true}}}}'\n")
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	if tried := worker(t, j, nil); !tried.OK {
+		t.Fatal(tried.Why)
+	}
+	config, err := os.ReadFile(filepath.Join(seen, "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(seen, "input"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input struct{ Lgs, Work string }
+	if err := json.Unmarshal(data, &input); err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(input.Lgs) != "lgs" || filepath.Base(input.Work) != "w" || filepath.Dir(input.Lgs) != filepath.Dir(input.Work) {
+		t.Fatalf("lgs %q, work %q", input.Lgs, input.Work)
+	}
+	want := []folders.Grant{}
+	for _, w := range [][3]string{{folders.GrantFolder, "folder", input.Work}, {folders.GrantProgram, "program", input.Lgs}} {
+		want = append(want, folders.Grant{Kind: w[0], Label: "lgs-rehearsal legatus/build " + w[1], Path: w[2],
+			Workflow: "legatus/build@10", Digest: "fb42b2fa394e08a94095e08ab1405d8fe86e975b5a82988c84c9b6865c2e67ff", Children: "76501aa8c3f0f203e85fdb561550f30a165b127e53b31b4c702e2b2288eae455"})
+	}
+	if got := folders.Grants(string(config)); !slices.Equal(got, want) {
+		t.Errorf("%+v, not %+v:\n%s", got, want, config)
 	}
 }

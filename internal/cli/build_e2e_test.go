@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -215,4 +216,124 @@ func TestABuildEndsACommandAtTheProfilesLimit(t *testing.T) {
 	approve(term)
 	term.Wait("no unit passed")
 	term.Exit()
+}
+
+// grantList is what `centurion grant list --json` prints.
+func (w *world) grantList() string {
+	w.t.Helper()
+	return w.run(w.root, filepath.Join(w.root, ".legatus", "bin", "centurion"), "grant", "list", "--json")
+}
+
+// listedByTheInstall fails unless each workflow the install lists has its
+// folder and its program in the list, and both hold.
+func (w *world) listedByTheInstall(list string) {
+	w.t.Helper()
+	var listed struct {
+		Grants []struct{ Kind, Path, Workflow, State string }
+	}
+	if err := json.Unmarshal([]byte(list), &listed); err != nil {
+		w.t.Fatal(err, list)
+	}
+	home := filepath.Join(w.root, ".legatus")
+	for tool, of := range map[string]struct {
+		folder, program string
+		workflows       []string
+	}{
+		"legatus": {"work", "lgs", []string{"assess", "build", "catch-up", "onboard", "repair"}},
+		"forma":   {"forma", "forma", []string{"extract", "queue", "intake"}},
+	} {
+		for _, name := range of.workflows {
+			for kind, path := range map[string]string{"folder": filepath.Join(home, of.folder), "program": filepath.Join(home, "bin", of.program)} {
+				found := false
+				for _, g := range listed.Grants {
+					workflow, _, _ := strings.Cut(g.Workflow, "@")
+					found = found || workflow == tool+"/"+name && g.Kind == kind && g.Path == path && g.State == "holds"
+				}
+				if !found {
+					w.t.Errorf("no %s entry that holds for %s/%s at %s:\n%s", kind, tool, name, path, list)
+				}
+			}
+		}
+	}
+}
+
+// A new install has listed what its own workflows name of the machine, so the
+// first build's questions are its own: the profile's and the build's. Neither
+// the draft of a profile, the rehearsal nor the build asks to be allowed the
+// program or the folder they run in.
+func TestTheFirstBuildAsksForNoPermission(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{Assess: map[string][]fakehost.Assess{"desk": {{
+		Commands: []map[string]any{{"argv": []string{"test"}, "heavy": false, "timeout_seconds": 60}}, Why: "A stand-in."}}}})
+	folder, repo := w.desk()
+	if err := os.Remove(profile.Path(folder)); err != nil {
+		t.Fatal(err)
+	}
+	installed := w.grantList()
+	w.listedByTheInstall(installed)
+	term := faketerm.Start(t, w.lgsIn(repo, "build"))
+	term.Wait("there is no profile of desk yet")
+	term.Wait("test: light, at most 1m0s")
+	if said := flat(term.Text()); strings.Contains(said, "asks to be allowed") {
+		t.Fatal(said)
+	}
+	approve(term)
+	term.Wait("Approve to start")
+	approve(term)
+	finished(t, term, "Built: shelf.model")
+	if said := flat(term.Text()); strings.Contains(said, "asks to be allowed") {
+		t.Error(said)
+	}
+	if got := w.grantList(); got != installed {
+		t.Errorf("the list grew:\n%s", got)
+	}
+}
+
+// A workflow that is not of the release is asked about, though it names the
+// folder and the program the install lists for its own.
+func TestAWorkflowOfAPersonsOwnIsAskedAbout(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	installed := w.grantList()
+	work, program := filepath.Join(w.root, ".legatus", "work"), filepath.Join(w.root, ".legatus", "bin", "lgs")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mine := filepath.Join(w.root, "tidy")
+	for name, content := range map[string]string{
+		"bundle.json": `{"schema_version": 2, "name": "tidy", "version": 1, "entry": "main.lua",
+ "lua_version": "5.5", "engine_version": "lua-5.5-v11", "purpose": "A workflow of a person's own.", "requires": [],
+ "input_contract": {"schema_version": 1, "additional_properties": false, "required": {"lgs": "string", "work": "string"}},
+ "output_contract": {"required": {}}, "authorized_principals": ["local"],
+ "needs": [{"capability": "process.exec", "limits": {"worktree": {"from_input": "work"},
+   "programs": [{"from_input": "lgs"}], "max_deadline_ms": 60000, "max_output_bytes": 4096}}],
+ "pools": {}, "options": {}, "steps": [], "gates": [], "children": [], "effects": {"writes": [], "never": []}, "slots": []}`,
+		"main.lua": "return function() return {} end\n",
+	} {
+		if err := os.MkdirAll(mine, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(mine, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	input, err := json.Marshal(map[string]string{"work": work, "lgs": program})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.run(w.root, w.lgs, "centurion", "bundle", "install", mine)
+	out := w.run(w.root, w.lgs, "centurion", "run", "start", "tidy", "--input", string(input))
+	if !strings.Contains(out, "waits for your approval before its first step") {
+		t.Fatal(out)
+	}
+	id, _, _ := strings.Cut(strings.TrimSpace(out), " ")
+	// A held run keeps the daemon from stopping.
+	t.Cleanup(func() { w.run(w.root, w.lgs, "centurion", "gate", "reject", id, "--reason", "the test is over") })
+	asked := w.run(w.root, w.lgs, "centurion", "gate", "list", id)
+	for _, want := range []string{"tidy@1", "asks to be allowed", work, program} {
+		if !strings.Contains(asked, want) {
+			t.Error("the question does not say", want, asked)
+		}
+	}
+	if got := w.grantList(); got != installed {
+		t.Errorf("the list changed:\n%s", got)
+	}
 }

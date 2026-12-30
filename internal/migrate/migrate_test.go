@@ -735,8 +735,13 @@ func TestCopyKeepsThePersonsWorkflowFolders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := folders.Set(theirs, folders.Label("legatus"), folders.Path(f.home, "legatus"))
-	if err != nil || string(config) != want {
-		t.Fatalf("config.toml:\n%s\nwant:\n%s\n%v", config, want, err)
+	// The release's tables: its workflows, after theirs, and what they may be
+	// granted, two tables to each workflow lgs starts.
+	want, err := folders.Set(theirs, folders.WorkflowFolder, folders.Label("legatus"), folders.Path(f.home, "legatus"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(config), want) || len(folders.Grants(string(config))) != 2*len(fake.Own) {
+		t.Fatalf("config.toml:\n%s\nwant it to start:\n%s", config, want)
 	}
 }
