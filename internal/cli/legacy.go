@@ -18,7 +18,6 @@ import (
 	"math"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/locusipse/legatus/internal/links"
@@ -29,6 +28,9 @@ import (
 
 const onboardWork = "legatus/onboard"
 
+// The most forma intake takes.
+const mostIntakeUSD = 50.0
+
 // step runs one step of a run: the workflows call it, and no person does.
 func (a *app) step(ctx context.Context, name string, in io.Reader) error {
 	t, err := tools()
@@ -38,32 +40,28 @@ func (a *app) step(ctx context.Context, name string, in io.Reader) error {
 	return t.Step(ctx, name, in, a.stdout)
 }
 
-// leftOnLinks puts back a change to a project that a step of an earlier lgs
-// left half made, which forma does not read, and comes back to a run of work
-// that is still open on the project. done is true when it did.
+// leftOnLinks puts back a change to the project asked about that a step of an
+// earlier lgs left half made, which forma does not read, and comes back to a
+// run of work that is still open on it, or stops it. done is true when there is
+// nothing for one forma to do.
 func (a *app) leftOnLinks(ctx context.Context, t links.Tools, work string, s short) (done bool, err error) {
-	ctx = a.tellPutBack(ctx)
-	notes, err := t.RecoverAll(ctx)
-	for _, n := range notes {
-		a.say("%s", n)
-	}
-	if err != nil || s.has("run") {
-		return false, err
+	if s.has("run") {
+		return false, nil
 	}
 	c, err := a.work()
-	if err != nil || !c.Recorded(work) {
+	if err != nil {
 		return false, err
 	}
-	var ids []string
-	if s.has("all") {
-		all, _, err := t.ListProjects(ctx)
-		if err != nil {
+	ctx = a.tellPutBack(ctx)
+	all := s.has("all")
+	var projects []links.Project
+	switch {
+	case all && s.has("stop"): // any run of the work
+	case all:
+		if projects, _, err = t.ListProjects(ctx); err != nil {
 			return false, nil // forma says what is wrong
 		}
-		for _, p := range all {
-			ids = append(ids, p.ID)
-		}
-	} else {
+	default:
 		ref := s.given["project"]
 		if ref == "" && len(s.words) > 0 {
 			ref = s.words[0]
@@ -72,34 +70,129 @@ func (a *app) leftOnLinks(ctx context.Context, t links.Tools, work string, s sho
 		if err != nil {
 			return false, nil // forma says what is wrong
 		}
-		ids = []string{p.ID}
+		projects = []links.Project{p}
 	}
-	return a.comeBack(ctx, c, work, s, func(of string, covers []string) bool {
-		return slices.ContainsFunc(ids, func(id string) bool { return of == "catch-up:"+id || slices.Contains(covers, id) })
-	})
+	of := func(ids []string) func(string, []string) bool {
+		return func(of string, covers []string) bool {
+			return slices.ContainsFunc(ids, func(id string) bool { return of == "catch-up:"+id || slices.Contains(covers, id) })
+		}
+	}
+	var sound, stuck []string
+	for _, p := range projects {
+		if s.has("stop") { // nothing is put back to stop a run
+			sound = append(sound, p.ID)
+			continue
+		}
+		note, err := t.Recover(ctx, p.ID)
+		switch {
+		case err != nil && !all:
+			return false, err
+		case err != nil: // the others are repaired
+			a.say("%v", err)
+			stuck = append(stuck, tool.Quoted(p.Name))
+			continue
+		case note != "":
+			a.say("%s", note)
+		}
+		sound = append(sound, p.ID)
+	}
+	if s.has("stop") {
+		picks := of(sound)
+		if all {
+			picks = func(string, []string) bool { return true }
+		}
+		return a.stopLeft(ctx, c, work, picks)
+	}
+	var left error
+	if len(stuck) > 0 {
+		if s.has("max-cost") {
+			return false, refused("repair", "%s cannot be put back, so the others are repaired one run each, and --max-cost would not hold over them together: leave it out, or give a project", strings.Join(stuck, ", "))
+		}
+		left = &run.Error{Code: run.ExitFailed, Message: fmt.Sprintf("%s was not repaired: a change to it cannot be put back", strings.Join(stuck, ", "))}
+	}
+	if c.Recorded(work) {
+		joined, err := a.comeBack(ctx, c, work, s, of(sound))
+		if err != nil {
+			return false, err
+		}
+		if joined {
+			if all {
+				a.say("this came back to that run alone; run the command again for the other projects")
+			}
+			return true, left
+		}
+	}
+	if left == nil {
+		return false, nil
+	}
+	return true, errors.Join(a.repairEach(ctx, sound), left)
 }
 
-// comeBack joins the open run of work that of picks. --stop is forma's, which
-// does not know the run, so how to stop it is said.
+// repairEach runs forma repair on one project after another, where --all would
+// take one that is left as it is.
+func (a *app) repairEach(ctx context.Context, ids []string) error {
+	forma, err := readyForma(ctx, []string{"repair"})
+	if err != nil {
+		return err
+	}
+	each, release := a.interrupts(forma)
+	defer release()
+	for _, id := range ids {
+		// forma says why one did not end well; the command fails in any case.
+		if _, err := each([]string{"repair", "--project", id}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// comeBack joins the open run of work that of picks.
 func (a *app) comeBack(ctx context.Context, c *run.Client, work string, s short, of func(string, []string) bool) (bool, error) {
 	req, id, err := c.Open(ctx, work, of)
 	if err != nil || id == "" {
 		return false, err
 	}
-	if s.has("stop") {
-		a.say("a run that an earlier lgs started is still open: 'lgs follow --stop %s' stops it", id)
-		return false, nil
-	}
 	a.say("this run was started before the update, and ends as it began")
+	if s.has("max-cost") {
+		a.say("it keeps the limit it was started with, whatever --max-cost says")
+	}
 	return c.Join(ctx, req)
 }
 
-// leftOnFolder comes back to an onboarding of folder that is still open, and
-// carries out what an approved plan left, which forma does not know of. done is
-// true when there is nothing for forma to do now.
+// stopLeft stops the open runs of work that of picks, which forma does not know,
+// and reports whether there was one.
+func (a *app) stopLeft(ctx context.Context, c *run.Client, work string, of func(string, []string) bool) (bool, error) {
+	seen := map[string]bool{}
+	for c.Recorded(work) {
+		req, id, err := c.Open(ctx, work, func(key string, covers []string) bool { return !seen[key] && of(key, covers) })
+		if err != nil {
+			return false, err
+		}
+		if id == "" {
+			break
+		}
+		seen[req.Work] = true
+		if err := c.Cancel(ctx, id); err != nil {
+			return false, err
+		}
+	}
+	if len(seen) > 0 {
+		a.say("stopped the run that was started before the update; run this again to stop one that Forma started")
+	}
+	return len(seen) > 0, nil
+}
+
+// leftOnFolder comes back to an onboarding of folder that is still open, or
+// stops it, and carries out what an approved plan left, which forma does not
+// know of. done is true when there is nothing for forma to do now.
 func (a *app) leftOnFolder(ctx context.Context, folder string, s short) (done bool, err error) {
-	if s.has("run") {
-		return false, nil
+	c, err := a.work()
+	if err != nil {
+		return false, err
+	}
+	of := func(of string, _ []string) bool { return of == "onboard:"+folder }
+	if s.has("stop") {
+		return a.stopLeft(ctx, c, onboardWork, of)
 	}
 	t, err := onboardTools()
 	if err != nil {
@@ -109,17 +202,13 @@ func (a *app) leftOnFolder(ctx context.Context, folder string, s short) (done bo
 	if err != nil {
 		return false, err
 	}
-	c, err := a.work()
-	if err != nil {
-		return false, err
-	}
 	var asked *float64
-	if v, err := strconv.ParseFloat(s.given["max-cost"], 64); err == nil && !math.IsNaN(v) && v >= leastUSD {
-		v = math.Min(v, onboard.MostMaxUSD)
+	if s.has("max-cost") {
+		v := math.Min(s.cost, onboard.MostMaxUSD)
 		asked = &v
 	}
 	if c.Recorded(onboardWork) {
-		joined, err := a.comeBack(ctx, c, onboardWork, s, func(of string, _ []string) bool { return of == "onboard:"+folder })
+		joined, err := a.comeBack(ctx, c, onboardWork, s, of)
 		if err != nil {
 			return false, err
 		}
@@ -134,10 +223,14 @@ func (a *app) leftOnFolder(ctx context.Context, folder string, s short) (done bo
 	}
 	pending := slices.ContainsFunc(before.Extract, func(e onboard.Extraction) bool { return e.State == onboard.Pending })
 	unfinished := before.Asked != "" && !before.Done
-	if s.has("stop") || !unfinished && !pending {
+	if !unfinished && !pending {
 		return false, nil
 	}
 	if unfinished {
+		// What is made is registered where lgs's planar keeps it.
+		if err := usePlanar(ctx, t.Forma, t.Planar); err != nil {
+			return false, err
+		}
 		a.say("carrying out the rest of the approved plan; a large one takes minutes")
 		record, did, err := t.Finish(ctx, folder)
 		if err != nil {

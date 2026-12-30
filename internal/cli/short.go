@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,18 +23,40 @@ import (
 	"github.com/locusipse/legatus/internal/tool"
 )
 
-// A short is a command of forma and the arguments typed for it: its flags, the
-// value of each with the flag, and the words that are no flag.
+// A short is what was typed after a short name: its flags by name, without
+// their dashes, the words that are no flag, and the limit --max-cost gave.
 type short struct {
-	command []string
-	flags   []string
-	words   []string
-	given   map[string]string // the flags by name, without their dashes
+	given map[string]string
+	words []string
+	cost  float64
+	help  bool
 }
 
-// parseShort reads args. values are the flags that take one.
-func parseShort(command []string, args []string, values ...string) short {
-	s := short{command: command, given: map[string]string{}}
+// A flagKind is what a flag takes.
+type flagKind int
+
+const (
+	isSet  flagKind = iota // nothing
+	isName                 // a project or the ID of a run
+	isCost                 // US dollars
+)
+
+var (
+	repairFlags  = map[string]flagKind{"project": isName, "run": isName, "max-cost": isCost, "stop": isSet, "all": isSet}
+	catchUpFlags = map[string]flagKind{"project": isName, "run": isName, "max-cost": isCost, "stop": isSet}
+	onboardFlags = map[string]flagKind{"run": isName, "max-cost": isCost, "stop": isSet}
+)
+
+// refused is an argument that lgs does not take, said before anything starts.
+func refused(name, format string, a ...any) error {
+	return fmt.Errorf("%w: lgs %s: "+format, append([]any{errUsage, name}, a...)...)
+}
+
+// readShort reads the arguments of the short name as forma reads its flags.
+// What the old work left is carried on before forma sees them, so they are all
+// read here first.
+func readShort(name string, args []string, kinds map[string]flagKind) (short, error) {
+	s := short{given: map[string]string{}}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -44,16 +67,49 @@ func parseShort(command []string, args []string, values ...string) short {
 			s.words = append(s.words, a)
 			continue
 		}
-		name, value, joined := strings.Cut(strings.TrimPrefix(a[1:], "-"), "=")
-		s.flags = append(s.flags, a)
-		if !joined && slices.Contains(values, name) && i+1 < len(args) {
+		flag, value, joined := strings.Cut(strings.TrimPrefix(a[1:], "-"), "=")
+		if flag == "h" || flag == "help" {
+			s.help = true
+			return s, nil
+		}
+		kind, ok := kinds[flag]
+		switch {
+		case !ok:
+			return s, refused(name, "it has no flag %s", tool.Quoted(a))
+		case kind == isSet:
+			on := true
+			if joined {
+				var err error
+				if on, err = strconv.ParseBool(value); err != nil {
+					return s, refused(name, "%s is true or false", tool.Quoted(a))
+				}
+			}
+			delete(s.given, flag)
+			if on {
+				s.given[flag] = ""
+			}
+			continue
+		case !joined && i+1 == len(args):
+			return s, refused(name, "%s needs a value", a)
+		case !joined:
 			i++
 			value = args[i]
-			s.flags = append(s.flags, value)
 		}
-		s.given[name] = value
+		switch kind {
+		case isName:
+			if value == "" || strings.HasPrefix(value, "-") {
+				return s, refused(name, "--%s needs a value, not %s", flag, tool.Quoted(value))
+			}
+		case isCost:
+			cost, err := usd(value, math.MaxFloat64)
+			if err != nil {
+				return s, err
+			}
+			s.cost = cost
+		}
+		s.given[flag] = value
 	}
-	return s
+	return s, nil
 }
 
 func (s short) has(name string) bool {
@@ -61,7 +117,34 @@ func (s short) has(name string) bool {
 	return ok
 }
 
-func (s short) help() bool { return s.has("h") || s.has("help") }
+// forLinks refuses what would do nothing where it is given, or what forma
+// would refuse after the old work was carried on.
+func (s short) forLinks(name string) error {
+	project := s.has("project") || len(s.words) > 0
+	switch {
+	case len(s.words) > 1 || s.has("project") && len(s.words) > 0:
+		return refused(name, "give one project")
+	case s.has("all") && project:
+		return refused(name, "give a project or --all, not both")
+	case s.has("run") && (project || s.has("all") || s.has("stop") || s.has("max-cost")):
+		return refused(name, "--run shows that run: give nothing else with it")
+	case s.has("stop") && s.has("max-cost"):
+		return refused(name, "--max-cost does nothing with --stop")
+	}
+	return nil
+}
+
+func (s short) forOnboard() error {
+	switch {
+	case len(s.words) > 1:
+		return refused(".", "give one folder")
+	case s.has("run") && (len(s.words) > 0 || s.has("stop") || s.has("max-cost")):
+		return refused(".", "--run shows that run: give nothing else with it")
+	case s.has("stop") && s.has("max-cost"):
+		return refused(".", "--max-cost does nothing with --stop")
+	}
+	return nil
+}
 
 // isShort says whether name is a short name of a command of forma.
 func isShort(name string) bool {
@@ -77,9 +160,9 @@ func (a *app) short(ctx context.Context, name string, args []string) int {
 	var err error
 	switch name {
 	case "repair":
-		err = a.links(ctx, "repair", repairWork, args)
+		err = a.links(ctx, "repair", repairWork, repairFlags, args)
 	case "catch-up":
-		err = a.links(ctx, "catch-up", catchUpWork, args)
+		err = a.links(ctx, "catch-up", catchUpWork, catchUpFlags, args)
 	case "new":
 		err = a.newProject(ctx, args)
 	default:
@@ -90,14 +173,20 @@ func (a *app) short(ctx context.Context, name string, args []string) int {
 
 // links runs `forma repair` or `forma catch-up`. The project is a word here and
 // a flag there.
-func (a *app) links(ctx context.Context, name, work string, args []string) error {
-	s := parseShort([]string{name}, args, "project", "run", "max-cost")
+func (a *app) links(ctx context.Context, name, work string, kinds map[string]flagKind, args []string) error {
+	s, err := readShort(name, args, kinds)
+	if err != nil {
+		return err
+	}
 	argv := append([]string{name}, args...)
 	if !s.has("project") && len(s.words) > 0 {
 		argv = append([]string{name}, translated(args, s.words[0])...)
 	}
-	if s.help() {
+	if s.help {
 		return a.forma(ctx, nil, argv)
+	}
+	if err := s.forLinks(name); err != nil {
+		return err
 	}
 	t, err := tools()
 	if err != nil {
@@ -134,9 +223,15 @@ func translated(args []string, word string) []string {
 // elsewhere.
 func (a *app) here(ctx context.Context, args []string) error {
 	command := []string{"project", "onboard"}
-	s := parseShort(command, args, "run", "max-cost")
-	if s.help() {
+	s, err := readShort(".", args, onboardFlags)
+	if err != nil {
+		return err
+	}
+	if s.help {
 		return a.forma(ctx, nil, append(command, args...))
+	}
+	if err := s.forOnboard(); err != nil {
+		return err
 	}
 	folder, err := os.Getwd()
 	if err == nil {
@@ -147,18 +242,24 @@ func (a *app) here(ctx context.Context, args []string) error {
 	}
 	if len(s.words) == 0 && !s.has("run") && !s.has("stop") {
 		if _, err := tool.GitRead(ctx, folder, nil, "rev-parse", "--git-dir"); err == nil {
-			// There is nothing to spend there.
-			argv := []string{"."}
-			for name := range s.given {
-				if name != "max-cost" {
-					argv = append(argv, args...)
-					break
-				}
+			if s.has("max-cost") {
+				return refused(".", "--max-cost does nothing in a repository: no model is called there")
 			}
-			return a.forma(ctx, nil, argv)
+			return a.forma(ctx, nil, []string{"."})
 		}
 	}
-	if len(s.words) == 0 {
+	if len(s.words) == 1 {
+		// The folder named, as it was recorded. forma says what is wrong with
+		// one that is not there.
+		folder, err = filepath.Abs(s.words[0])
+		if err == nil {
+			folder, err = filepath.EvalSymlinks(folder)
+		}
+		if err != nil {
+			folder = ""
+		}
+	}
+	if folder != "" && !s.has("run") {
 		if done, err := a.leftOnFolder(ctx, folder, s); done || err != nil {
 			return err
 		}
@@ -196,7 +297,7 @@ func (a *app) newProject(ctx context.Context, args []string) error {
 			words = append(words, x)
 			continue
 		}
-		name, _, joined := strings.Cut(strings.TrimPrefix(x[1:], "-"), "=")
+		name, value, joined := strings.Cut(strings.TrimPrefix(x[1:], "-"), "=")
 		switch name {
 		case "h", "help":
 			return a.forma(ctx, nil, append(command, "-h"))
@@ -212,7 +313,17 @@ func (a *app) newProject(ctx context.Context, args []string) error {
 				return fmt.Errorf("%w: %s needs a value", errUsage, x)
 			}
 			i++
-			flags = append(flags, args[i])
+			value = args[i]
+			flags = append(flags, value)
+		}
+		if value == "" {
+			return fmt.Errorf("%w: --%s needs a value", errUsage, name)
+		}
+		if name == "max-cost" {
+			// forma intake takes no more.
+			if cost, err := usd(value, math.MaxFloat64); err != nil || cost > mostIntakeUSD {
+				return refused("new", "--max-cost takes US dollars, from %.2f to %.0f", leastUSD, mostIntakeUSD)
+			}
 		}
 	}
 	switch {
@@ -263,29 +374,37 @@ func given(text string) (string, error) {
 // forma replaces lgs with forma and argv. When command is given, a forma that
 // does not have it is refused first.
 func (a *app) forma(ctx context.Context, command, argv []string) error {
-	self, dir, err := locate()
+	forma, err := readyForma(ctx, command)
 	if err != nil {
 		return err
 	}
+	return route.Exec(forma, "forma", argv)
+}
+
+// readyForma is the forma of lgs, told of its planar, and refused when it has
+// no such command. With no command it is only found.
+func readyForma(ctx context.Context, command []string) (string, error) {
+	self, dir, err := locate()
+	if err != nil {
+		return "", err
+	}
 	forma, err := route.Find(dir, self, "forma")
 	if errors.Is(err, route.ErrNotFound) {
-		return &run.Error{Code: run.ExitNoTool, Message: err.Error()}
+		return "", &run.Error{Code: run.ExitNoTool, Message: err.Error()}
 	} else if err != nil {
-		return err
+		return "", err
 	}
-	if command != nil {
-		if err := hasCommand(ctx, forma, command); err != nil {
-			return err
-		}
-		t, err := tools()
-		if err != nil {
-			return err
-		}
-		if err := usePlanar(ctx, forma, t.Planar); err != nil {
-			return err
-		}
+	if command == nil {
+		return forma, nil
 	}
-	return route.Exec(forma, "forma", argv)
+	if err := hasCommand(ctx, forma, command); err != nil {
+		return "", err
+	}
+	t, err := tools()
+	if err != nil {
+		return "", err
+	}
+	return forma, usePlanar(ctx, forma, t.Planar)
 }
 
 // hasCommand refuses a forma that has no such command: it then prints no usage

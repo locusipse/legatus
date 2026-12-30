@@ -141,7 +141,7 @@ Forma's (`forma repair -h`, and its
 | `lgs repair [project] [options]` | `forma repair [--project <project>] [options]` |
 | `lgs catch-up [project] [options]` | `forma catch-up [--project <project>] [options]` |
 | `lgs .` in a repository | `forma .` |
-| `lgs . [options]` elsewhere | `forma project onboard [options]`, with `--max-cost` from the `here.max_cost` setting when you set it and give none |
+| `lgs . [options] [folder]` elsewhere | `forma project onboard [options] [folder]`, with `--max-cost` from the `here.max_cost` setting when you set it and give none |
 | `lgs new [--name N] [--max-cost USD] [--file FILE \| words...]` | `forma project start` with the same options |
 
 The words of `lgs new` reach Forma in a file and not as arguments, so a prompt
@@ -151,6 +151,12 @@ for the questions. A `-` alone, or no words with a pipe, is standard input.
 `FORMA_PLANAR` is set to the install's Planar, unless you set it or Forma's
 settings file has a `planar` line. A Forma without the command is refused
 before anything is made (exit 4): run `lgs update`.
+
+`lgs` reads the arguments before anything starts. It refuses, with exit 2, a
+flag the command does not have, a value that cannot be read (`--max-cost` is at
+least 0.05, and at most 50 for `lgs new`), and a flag that would do nothing
+where it is given: `--max-cost` for `lgs .` in a repository, which calls no
+model, or with `--run` or `--stop`.
 
 What changed from an earlier `lgs`, for scripts:
 
@@ -175,13 +181,21 @@ What changed from an earlier `lgs`, for scripts:
 ### Runs started before the update
 
 For one release, what an earlier `lgs` left open ends as it began. `lgs
-repair`, `lgs catch-up` and `lgs .` come back to the open run of the same
-project or folder, and `lgs follow <run>` shows any of them. `--stop` is
-Forma's and does not know such a run: `lgs follow --stop <run>`, which the
-command says. A change that a killed step left half made is put back by the
-next `lgs repair` or `lgs catch-up`. A plan of projects that you approved and
-that was not carried out whole, or extractions you chose and did not start, are
-finished by `lgs .` before it runs Forma: Forma does not read that record.
+repair`, `lgs catch-up` and `lgs . [folder]` come back to the open run of the
+same project or folder, and `lgs follow <run>` shows any of them. Such a run
+keeps the limit it was started with. `--stop` stops it; run the command again
+to stop one that Forma started. `lgs repair --all` comes back to one open run
+at a time: run it again for the other projects.
+
+A change that a killed step left half made is put back by the next `lgs repair`
+or `lgs catch-up` of its project. When it cannot be put back, only that project
+is stopped: `lgs repair --all` then repairs the others one run at a time, names
+the one it left and ends with 1; it takes no `--max-cost` then, which would not
+hold over the runs together. `--stop` and `--run` always work.
+
+A plan of projects that you approved and that was not carried out whole, or
+extractions you chose and did not start, are finished by `lgs .` before it runs
+Forma: Forma does not read that record.
 
 ## Building a design
 

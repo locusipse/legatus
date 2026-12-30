@@ -124,8 +124,12 @@ func TestAnOnboardingLeftByAnEarlierLgsFinishes(t *testing.T) {
 
 	update()
 
-	term = faketerm.Start(t, w.lgsIn(folder, "."))
+	// From beside the folder, naming it: the same run.
+	term = faketerm.Start(t, w.lgsIn(w.root, ".", filepath.Base(folder)))
 	term.Wait("go into 1 projects")
+	if !strings.Contains(flat(term.Text()), "started before the update") {
+		t.Fatal(term.Text())
+	}
 	decide(term, false, "they ship apart")
 	term.Wait("go into 4 projects")
 	approve(term)
@@ -182,9 +186,61 @@ func TestAPlanApprovedUnderAnEarlierLgsIsCarriedOut(t *testing.T) {
 
 	update()
 
+	// A limit that is mistyped starts nothing of the old plan.
+	for _, bad := range [][]string{{".", "--max-cost", "0.o1"}, {".", "--max-cost", "0.01"}, {".", "--max-cots", "1"}} {
+		cmd := w.cmd(folder, w.lgs, bad...)
+		if out, err := cmd.CombinedOutput(); cmd.ProcessState.ExitCode() != ExitUsage || strings.Contains(string(out), "carrying out") {
+			t.Fatal(bad, err, string(out))
+		}
+	}
+
 	out := w.run(folder, w.lgs, ".")
 	if !strings.Contains(out, "carrying out the rest of the approved plan") || !strings.Contains(out, "already in a project; no model is called") {
 		t.Fatal(out)
 	}
 	w.made()
+}
+
+// --stop stops a run that an earlier lgs left open, and the next command starts
+// forma's.
+func TestARunLeftByAnEarlierLgsIsStopped(t *testing.T) {
+	replies := groupings()
+	replies.Repair = map[string][]fakehost.Repair{
+		"create_order": {{Items: []string{"place_order"}, Why: "it places the order"}},
+		"cancel_order": {{Why: "nothing cancels"}},
+	}
+	w, update := updated(t, replies)
+	folder := w.folder()
+	w.linkedProjects()
+	w.expose("changes",
+		[2]string{"place_order", "places an order from a cart"},
+		[2]string{"list_orders", "lists every order"},
+		[2]string{"price", "prices a cart in cents"})
+	term := w.start("repair")
+	term.Wait("it places the order")
+	term.Send("q")
+	term.Exit()
+	term = faketerm.Start(t, w.lgsIn(folder, "."))
+	term.Wait("go into 1 projects")
+	term.Send("q")
+	term.Exit()
+
+	update()
+
+	for _, c := range []struct {
+		dir  string
+		args []string
+	}{{w.repo, []string{"repair", "--stop"}}, {w.root, []string{".", "--stop", filepath.Base(folder)}}} {
+		out := w.run(c.dir, w.lgs, c.args...)
+		if !strings.Contains(out, "stopped the run that was started before the update") {
+			t.Fatal(c.args, out)
+		}
+	}
+	term = w.start("repair")
+	term.Wait("it places the order")
+	if said := flat(term.Text()); strings.Contains(said, "started before the update") {
+		t.Fatal(term.Text())
+	}
+	term.Send("q")
+	term.Exit()
 }

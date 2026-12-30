@@ -163,7 +163,6 @@ func (t Tools) project(ctx context.Context, id string) (Project, error) {
 	return Project{}, fmt.Errorf("forma does not list the project %s", id)
 }
 
-// All lists the projects of forma and of planar's registry that have a
 // Exposed is one name a project exposes now, with what it says of it.
 type Exposed struct {
 	Name     string   `json:"name"`

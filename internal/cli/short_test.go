@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/locusipse/legatus/internal/run"
+	"github.com/locusipse/legatus/internal/tool"
 )
 
 // newShort is the stand-ins of newLinked with a forma that answers the help of
@@ -22,7 +23,16 @@ func newShort(t *testing.T) *linked {
 	l.write("bin/forma", `#!/bin/sh
 R='`+l.root+`'
 [ "$1 $2" = "config list" ] && exit 2
+if [ "$1 $2" = "project list" ]; then
+	echo '[{"id":"PRJ-app","name":"app","folder":"'$R'/w/a"},{"id":"PRJ-shop","name":"shop","folder":"'$R'/w/a"},{"id":"PRJ-web","name":"web","folder":"'$R'/w/a"}]'
+	exit 0
+fi
 for last; do :; done
+if [ "$1 $2" = "link list" ] && [ "$last" != -h ]; then
+	case "$last" in --json) last=app ;; esac
+	echo '{"project":"PRJ-'${last#PRJ-}'"}'
+	exit 0
+fi
 if [ "$last" = -h ]; then
 	[ -e "$R/old" ] && { echo 'forma: unknown command' >&2; exit 2; }
 	words=; for a; do [ "$a" = -h ] || words="$words $a"; done
@@ -30,6 +40,7 @@ if [ "$last" = -h ]; then
 	exit 0
 fi
 printf '%s|' "$@" >"$R/argv"
+echo "$*" >>"$R/calls"
 printf '%s' "${FORMA_PLANAR-unset}" >"$R/planar"
 [ "$1 $2 $3" = "project start --file" ] && case "$4" in /dev/fd/*) cat "$4" >"$R/prompt" ;; esac
 [ "$1 $2 $#" = "project start 2" ] && cat >"$R/prompt"
@@ -79,7 +90,6 @@ func TestTheShortNamesCallForma(t *testing.T) {
 		{"empty", "repair app --max-cost=2", "repair|--project|app|--max-cost=2"},
 		{"empty", "repair --run run-7", "repair|--run|run-7"},
 		{"empty", "repair --stop --project app", "repair|--stop|--project|app"},
-		{"empty", "repair a b", "repair|--project|a|b"},
 		{"empty", "catch-up", "catch-up"},
 		{"empty", "catch-up -max-cost 1 app", "catch-up|-max-cost|1|--project|app"},
 		{"w", ".", "project|onboard"},
@@ -87,7 +97,6 @@ func TestTheShortNamesCallForma(t *testing.T) {
 		{"w", ". --max-cost 3", "project|onboard|--max-cost|3"},
 		{"w", ". --stop", "project|onboard|--stop"},
 		{"w/a", ".", "."},
-		{"w/a", ". --max-cost 3", "."},
 		{"empty", "new", "project|start"},
 		{"empty", "new -", "project|start|-"},
 		{"empty", "new --name desk --max-cost 3", "project|start|--name|desk|--max-cost|3"},
@@ -184,5 +193,76 @@ func TestHereTakesTheSetLimit(t *testing.T) {
 		if argv, _, errw, _ := l.call("w", "", strings.Fields(typed)...); argv != asked {
 			t.Errorf("lgs %s: %q %s", typed, argv, errw)
 		}
+	}
+}
+
+// What is typed wrong is refused before anything starts, and no flag is taken
+// that would do nothing where it is given.
+func TestTheShortNamesRefuseBadArguments(t *testing.T) {
+	l := newShort(t)
+	for dir, bad := range map[string][]string{
+		"empty": {
+			"repair --max-cost 0.o1", "repair --max-cost 0.04", "repair --max-cost=nan", "repair --max-cost -1", "repair --max-cost",
+			"repair --max-cost=", "repair --list", "repair ---all", "repair --project", "repair --project=", "repair --run",
+			"repair --run --stop", "repair --all=perhaps", "repair a b", "repair --all app", "repair --all --project app",
+			"repair --project app shop", "repair --run r --all", "repair --run r app", "repair --run r --stop",
+			"repair --run r --max-cost 2", "repair --stop --max-cost 2",
+			"catch-up --all", "catch-up --max-cost 1,5", "catch-up a b", "catch-up --run r app", "catch-up --stop --max-cost 2",
+			"new --max-cost 0.o1 a desk", "new --max-cost 0.01 a desk", "new --max-cost 51 a desk", "new --max-cost= a desk",
+			"new --name= a desk", "new --file=",
+		},
+		"w": {
+			". --max-cost 0.o1", ". --max-cost 0", ". --max-cost", ". --all", ". --project app", ". --run", ". a b",
+			". --run r --stop", ". --run r a", ". --run r --max-cost 2", ". --stop --max-cost 2", "here --max-cost x",
+		},
+		// There is nothing to spend in a repository.
+		"w/a": {". --max-cost 3", ". --max-cost=3"},
+	} {
+		for _, typed := range bad {
+			argv, out, errw, code := l.call(dir, "x", strings.Fields(typed)...)
+			if code != ExitUsage || argv != "" || out != "" || errw == "" {
+				t.Errorf("lgs %s in %s: exit %d, asked %q, %q %s", typed, dir, code, argv, out, errw)
+			}
+		}
+	}
+}
+
+// A change that cannot be put back stops the work on its own project only.
+func TestAStuckProjectStopsItsOwnWorkOnly(t *testing.T) {
+	l := newShort(t)
+	record := "l/work/applying/" + tool.Digest("PRJ-shop") + ".json"
+	l.write(record, "{", 0o600)
+	calls := func(typed string) (string, string, int) {
+		_ = os.Remove(l.root + "/calls")
+		_, _, errw, code := l.call("empty", "", strings.Fields(typed)...)
+		return strings.TrimSpace(l.note("calls")), errw, code
+	}
+	for _, c := range []struct{ typed, asked string }{
+		{"repair app", "repair --project app"},
+		{"catch-up web", "catch-up --project web"},
+		{"repair --stop", "repair --stop"},
+		{"repair --stop shop", "repair --stop --project shop"},
+		{"repair --run r", "repair --run r"},
+		{"catch-up --stop shop", "catch-up --stop --project shop"},
+	} {
+		if asked, errw, code := calls(c.typed); asked != c.asked || code != 0 {
+			t.Errorf("lgs %s: exit %d, asked %q: %s", c.typed, code, asked, errw)
+		}
+	}
+	for _, typed := range []string{"repair shop", "catch-up shop"} {
+		if asked, errw, code := calls(typed); code != ExitFailed || asked != "" || !strings.Contains(errw, "cannot") && !strings.Contains(errw, "unrecognized") {
+			t.Errorf("lgs %s: exit %d, asked %q: %s", typed, code, asked, errw)
+		}
+	}
+	asked, errw, code := calls("repair --all")
+	if code != ExitFailed || asked != "repair --project PRJ-app\nrepair --project PRJ-web" || !strings.Contains(errw, `"shop" was not repaired`) {
+		t.Errorf("exit %d, asked %q: %s", code, asked, errw)
+	}
+	// A limit on all cannot be held over one run a project.
+	if asked, errw, code := calls("repair --all --max-cost 3"); code != ExitUsage || asked != "" || !strings.Contains(errw, "--max-cost") {
+		t.Errorf("exit %d, asked %q: %s", code, asked, errw)
+	}
+	if data, err := os.ReadFile(l.root + "/" + record); err != nil || string(data) != "{" {
+		t.Error("the record was touched", err, string(data))
 	}
 }

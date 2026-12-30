@@ -73,13 +73,28 @@ If you have an install under `~/.centurion`, read
 | `lgs config list`, `set`, `unset`, `check` | Lists, sets, unsets and checks the settings of `lgs`, Forma and Planar, through the tool that owns each ([settings](docs/settings.md)). The skill `/legatus:settings` of Legatus's [plugin](plugins/legatus/README.md) proposes values for this machine |
 | `lgs follow <run>` | Shows work that was started and takes your answers; `--stop` stops it ([running work](docs/running.md)) |
 
-Exit codes: 0 done; 1 failed, a broken install,
-nothing installed for the screen to show, or a service left running, work that failed or was stopped, or nothing that could
-be done now; 2 bad arguments; 3 another run holds the home; 4 a tool is too
-old; 5 Centurion does not list what the work needs, or cannot list it; 6 Centurion's daemon does not start or answer; 7 an agent
-host is missing; 8 only a person at a terminal may set this; 127 the tool is
-not installed. A command passed to a tool
-exits with the tool's own code.
+Exit codes of the commands of `lgs` itself: 0 done;
+1 failed, a broken install, nothing installed for the screen to show, or a
+service left running, work that failed or was stopped, or nothing that could be
+done now; 2 bad arguments; 3 another run holds the home; 4 a tool is too old; 5
+Centurion does not list what the work needs, or cannot list it; 6 Centurion's
+daemon does not start or answer; 7 an agent host is missing; 8 only a person at
+a terminal may set this; 127 the tool is not installed. A command passed to a
+tool exits with the tool's own code.
+
+The short names `lgs .`, `lgs new`, `lgs repair` and `lgs catch-up` end with
+Forma's exit status, as Forma is what runs: 0 done or left; 1 failed or
+stopped; 2 usage or I/O error; 3 Centurion or Claude Code cannot be used; 4
+waits for an answer and there is no terminal. Before Forma runs, `lgs` itself
+ends with 2 for an argument it refuses, 4 for a Forma that is too old and 127
+for a missing one (1 for `lgs new` and `lgs .` in a repository). So 4 means
+either of two things; the message says which. A run that an earlier `lgs`
+started ends with the codes of `lgs`, and waits for its answer without a
+terminal too ([runs started before the
+update](docs/running.md#runs-started-before-the-update)).
+
+`lgs repair --stop`, `lgs catch-up --stop` and `lgs . --stop` also stop a run
+that an earlier `lgs` left open.
 
 ## Each tool's home
 
