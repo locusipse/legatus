@@ -69,15 +69,21 @@ fi
 // for $FAKE_PROBLEM, a workflow it could not read, a warning on stderr. It
 // keeps the digests of both folders, as they were, in $CENTURION_HOME/carried.
 const carrying = `if [ "${1:-} ${2:-}" = "grant carry" ]; then
-  if [ "${3:-}" = --help ]; then
-    [ -z "${FAKE_OLD_CENTURION:-}" ] || { echo "unknown command 'grant'" >&2; exit 2; }
-    echo 'Usage: centurion grant carry [OPTIONS]'; exit 0
-  fi
   { echo "from $("$0" workflow digest "$4" --json)"; echo "to $("$0" workflow digest "$6" --json)"; } >>"$CENTURION_HOME/carried"
   [ -z "${FAKE_NO_CARRY:-}" ] || { echo "carry refused" >&2; exit 1; }
   [ -z "${FAKE_PROBLEM:-}" ] || echo "warning: $FAKE_PROBLEM" >&2
   echo "added folder legatus/build work: /a/path/of/yours for legatus/build@1"
   [ -z "${FAKE_NOT_CARRIED:-}" ] || echo "not carried: $FAKE_NOT_CARRIED"
+  exit 0
+fi
+`
+
+// helping answers `centurion grant carry --help`, which writes nothing, so it
+// is answered before a call is recorded. With $FAKE_OLD_CENTURION set it is a
+// Centurion without the command.
+const helping = `if [ "${1:-} ${2:-} ${3:-}" = "grant carry --help" ]; then
+  [ -z "${FAKE_OLD_CENTURION:-}" ] || { echo "unknown command 'grant'" >&2; exit 2; }
+  echo 'Usage: centurion grant carry [OPTIONS]'
   exit 0
 fi
 `
@@ -88,7 +94,7 @@ fi
 func Script(name, rel string) string {
 	s := "#!/bin/sh\ncase \"${1:-}\" in --version|version) echo '" + name + " " + rel + "'; exit 0 ;; esac\n"
 	if name == "centurion" {
-		s += listing + digesting
+		s += listing + digesting + helping
 		s += `[ -z "${CENTURION_HOME:-}" ] || echo "$* database=${CENTURION_DATABASE:-}" >>"$CENTURION_HOME/calls"` + "\n" + carrying
 	}
 	s += "echo 'program=" + name + " release=" + rel + "'\n"
