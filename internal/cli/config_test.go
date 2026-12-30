@@ -248,9 +248,6 @@ func TestConfigOwnSettings(t *testing.T) {
 	if v, err := configured(config.BuildMaxCost, 10); v != 25 || err != nil {
 		t.Errorf("build: %v %v", v, err)
 	}
-	if v, err := totalCost(nil); v != 20 || err != nil {
-		t.Errorf("here: %v %v", v, err)
-	}
 }
 
 // The tool refuses a bad value of a widening setting and says why, also with

@@ -84,8 +84,8 @@ release that `lgs` and `forma` start themselves:
 
 | Workflows | Folder | Program |
 |---|---|---|
-| `legatus/assess`, `build`, `catch-up`, `onboard`, `repair` | `work/` | `bin/lgs` |
-| `forma/extract`, `queue`, `intake` | `forma/`, Forma's home | `bin/forma` |
+| `legatus/assess`, `build` | `work/` | `bin/lgs` |
+| `forma/catch-up`, `extract`, `intake`, `onboard`, `queue`, `repair` | `forma/`, Forma's home | `bin/forma` |
 
 ```toml
 # Written by lgs: the folder its workflows run in. lgs keeps this table.
@@ -187,7 +187,7 @@ before anything is paid, in either order:
 
 | Updated | Not updated | What happens |
 |---|---|---|
-| Centurion and `lgs` | Forma | `lgs .` stops before it proposes projects: run `lgs update` |
+| Centurion and `lgs` | Forma | a short name of a command that Forma lacks stops before anything is made: run `lgs update` |
 | Forma and `lgs` | Centurion | whatever runs a workflow stops before it starts it: run `lgs update` |
 
 ## The database and going back

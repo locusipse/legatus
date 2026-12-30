@@ -71,7 +71,7 @@ func grouping(projects string) fakehost.Onboard {
 }
 
 // evalled are the workflows with an eval beside their model steps.
-var evalled = []string{"repair-propose", "catch-up-draft", "onboard-propose", "assess-draft", "build-unit", "review", "build-draft"}
+var evalled = []string{"assess-draft", "build-unit", "review", "build-draft"}
 
 // unrecorded says that an eval has no recordings, or "".
 func unrecorded(folder string) string {

@@ -1,5 +1,7 @@
 package links
 
+// For runs that an earlier lgs left open: see internal/cli/legacy.go.
+
 import (
 	"context"
 	"encoding/json"

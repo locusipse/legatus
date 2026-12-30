@@ -525,6 +525,27 @@ func (c *Client) Active(ctx context.Context, req Request) (string, error) {
 	return r.Run, err
 }
 
+// Recorded reports whether this home holds a record of work of workflow.
+func (c *Client) Recorded(workflow string) bool {
+	return slices.ContainsFunc(c.records(), func(r record) bool { return r.Workflow == workflow && r.Run != "" })
+}
+
+// Open is a run of workflow that this home recorded and that has not ended,
+// among those of picks by their work and what it covers: the request to join it
+// and its ID, or "".
+func (c *Client) Open(ctx context.Context, workflow string, of func(work string, covers []string) bool) (Request, string, error) {
+	for _, r := range c.records() {
+		if r.Workflow != workflow || r.Run == "" || !of(r.Work, r.Covers) {
+			continue
+		}
+		req := Request{Workflow: workflow, Work: r.Work, Covers: r.Covers}
+		if id, err := c.Active(ctx, req); err != nil || id != "" {
+			return req, id, err
+		}
+	}
+	return Request{}, "", nil
+}
+
 // active is Active with the daemon that has the run and its record.
 func (c *Client) active(ctx context.Context, req Request) (*daemon, bool, record, error) {
 	_, r, unlock, err := c.claim(req)

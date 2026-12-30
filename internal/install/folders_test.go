@@ -166,8 +166,8 @@ func wanted(rel string, workflows ...string) []string {
 }
 
 var (
-	legatusNames = []string{"legatus/assess", "legatus/build", "legatus/catch-up", "legatus/onboard", "legatus/repair"}
-	formaNames   = []string{"forma/extract", "forma/intake", "forma/queue"}
+	legatusNames = []string{"legatus/assess", "legatus/build"}
+	formaNames   = []string{"forma/catch-up", "forma/extract", "forma/intake", "forma/onboard", "forma/queue", "forma/repair"}
 	allNames     = append(append([]string{}, legatusNames...), formaNames...)
 )
 

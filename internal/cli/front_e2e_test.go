@@ -39,7 +39,7 @@ func TestTheScreenWithTheRealPrograms(t *testing.T) {
 	at = seen(t, screen, at, `"app"`)
 	// The daemon that served the run is still up.
 	screen.Send("\t")
-	seen(t, screen, at, "legatus repair")
+	seen(t, screen, at, "forma repair")
 	screen.Send("q")
 	if code := screen.Exit(); code != ExitOK {
 		t.Fatal(code, screen.Text())
@@ -54,7 +54,7 @@ func TestTheScreenWithTheRealPrograms(t *testing.T) {
 	screen = w.start()
 	seen(t, screen, 0, `"app"`)
 	screen.Send("\t")
-	at = seen(t, screen, 0, "legatus repair")
+	at = seen(t, screen, 0, "forma repair")
 	seen(t, screen, 0, id) // in the detail, which the list's line may cut
 	if out := w.run(w.repo, w.lgs, "ps"); !strings.Contains(out, "No services are running.") {
 		t.Fatal("looking started a service:\n" + out)

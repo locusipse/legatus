@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -230,93 +229,6 @@ func TestHereWithTheRealPrograms(t *testing.T) {
 	finished(t, term, "1 projects made.")
 	if all := w.projects(); len(all) != 4 || len(all["shop"].Repositories) != 3 {
 		t.Fatal(all)
-	}
-}
-
-// Without a terminal the printed commands answer, a second start joins, and
-// the commands of the chosen extractions are said.
-func TestHereWithoutATerminal(t *testing.T) {
-	w := newInstall(t, groupings())
-	folder := w.folder()
-	// The first grouping is skipped: the four are proposed at once.
-	replies := groupings()
-	replies.Onboard["billing"] = replies.Onboard["billing"][1:]
-	w.setenv("CENTURION_CLAUDE", fakehost.Script(t, w.root, replies))
-
-	start := func() (*exec.Cmd, *syncBuffer) {
-		var out syncBuffer
-		cmd := w.lgsIn(folder, ".")
-		cmd.Stdout, cmd.Stderr = &out, &out
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		// A failure below leaves no command of this test running.
-		t.Cleanup(func() { _ = cmd.Process.Kill() })
-		return cmd, &out
-	}
-	first, one := start()
-	one.wait(t, "lgs centurion gate reject ")
-	second, two := start()
-	two.wait(t, "already under way")
-	two.wait(t, "lgs centurion gate reject ")
-	gate := regexp.MustCompile(`lgs centurion gate approve (\S+)`).FindStringSubmatch(one.String())[1]
-	w.run(folder, w.lgs, "centurion", "gate", "approve", gate)
-	one.wait(t, "lgs centurion gate answer ")
-	gate = regexp.MustCompile(`lgs centurion gate answer (\S+)`).FindStringSubmatch(one.String())[1]
-	w.run(folder, w.lgs, "centurion", "gate", "answer", gate, "billing limit 3")
-	for cmd, out := range map[*exec.Cmd]*syncBuffer{first: one, second: two} {
-		if err := cmd.Wait(); err != nil {
-			t.Fatal(err, out.String())
-		}
-		text := out.String()
-		if !strings.Contains(text, "4 projects made.") || !regexp.MustCompile(`lgs forma extract --max-cost [0-9.]+ PRJ-`).MatchString(text) ||
-			strings.Contains(strings.ToLower(text), "workflow") {
-			t.Fatal(text)
-		}
-	}
-	w.made()
-}
-
-// A step killed while it makes the projects leaves some made: the run says
-// so, and 'lgs .' again goes on with no model turn and no duplicate.
-func TestHereAfterAStepThatDies(t *testing.T) {
-	replies := groupings()
-	replies.Onboard["billing"] = replies.Onboard["billing"][1:]
-	w := newInstall(t, replies)
-	folder := w.folder()
-	before := w.state(folder)
-
-	term := faketerm.Start(t, w.lgsIn(folder, "."))
-	term.Wait("go into 4 projects")
-	approve(term)
-	term.Wait("Which projects should be extracted")
-	if err := os.WriteFile(filepath.Join(w.root, "slownew"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	answer(term, "none")
-	w.killStep(w.applying(term))
-	if code := term.Exit(); code != ExitFailed || !strings.Contains(flat(term.Text()), "was cut short") {
-		t.Fatalf("exit %d\n%s", code, term.Text())
-	}
-	turns, err := fakehost.Budgets(w.root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	term = faketerm.Start(t, w.lgsIn(folder, "."))
-	// The killed step's forma may have made its project by now, or not: what
-	// is left is shown again.
-	term.Wait("go into")
-	approve(term)
-	term.Wait("Which projects should be extracted")
-	answer(term, "none")
-	finished(t, term, "projects made.")
-	w.made()
-	again, err := fakehost.Budgets(w.root)
-	if err != nil || len(again) != len(turns) {
-		t.Fatal("a model was called again", err, turns, again)
-	}
-	if !slices.Equal(w.state(folder), before) {
-		t.Fatal("a repository was written")
 	}
 }
 

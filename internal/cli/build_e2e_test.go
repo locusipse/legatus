@@ -239,7 +239,7 @@ func (w *world) listedByTheInstall(list string) {
 		folder, program string
 		workflows       []string
 	}{
-		"legatus": {"work", "lgs", []string{"assess", "build", "catch-up", "onboard", "repair"}},
+		"legatus": {"work", "lgs", []string{"assess", "build"}},
 		"forma":   {"forma", "forma", []string{"extract", "queue", "intake"}},
 	} {
 		for _, name := range of.workflows {

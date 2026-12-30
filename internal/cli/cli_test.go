@@ -31,8 +31,6 @@ func TestRunExitCodes(t *testing.T) {
 		{"version", "--version", ExitOK, "lgs test", ""},
 		{"unknown command", "frobnicate", ExitUsage, "", "unknown subcommand"},
 		{"repair without forma", "repair", ExitNoTool, "", "run 'lgs install'"},
-		{"catch-up with a bad limit", "catch-up --max-cost none", ExitUsage, "", "--max-cost takes US dollars"},
-		{"a project and all", "repair app --all", ExitUsage, "", "not both"},
 		{"a step without forma", "step repair-read", ExitFailed, "", "run 'lgs install'"},
 		{"unknown flag", "install --home /x", ExitUsage, "", "unknown flag"},
 		{"extra argument", "uninstall now", ExitUsage, "", "error"},

@@ -32,12 +32,6 @@ var frozen = map[string]struct {
 	"build":           {11, "c5682bab69e1e5fc0e5bf96734adb8668011d4e4a87570614dc615a93291d793"},
 	"build-draft":     {2, "84461ab72139d043320c69959318264123ae28a79ca53f16dab6ed9c8c4a5643"},
 	"build-unit":      {7, "bd173cf07fb8ac6ea6afce8bfe0866034ba39df13575acebe3f70940b7bff444"},
-	"catch-up":        {5, "e0e36b796cf75c82d1dabee3807a924d982538f66017a15323eb58e0ae8bd048"},
-	"catch-up-draft":  {2, "3374646600cc7aa1b69940c400bacbad82b928833cc5f16542a5f9cf16e3badb"},
-	"onboard":         {5, "5631ab96db7bcef1bef091ced24a64ad497b5014e4e7e87064956d3ef45f77cc"},
-	"onboard-propose": {2, "9536aeeec923537bc25ad8b6fa08b96719aa8d98f9f28e58414f66589fd23501"},
-	"repair":          {5, "818d69a362a9495ba10261de5810df7dcb70c5f3d2fbb56bce13436a5f209fc5"},
-	"repair-propose":  {2, "8e068dd3a2893b0f6e897c979663b20e2fee9b2ab844d0c789d4cf799ae1f663"},
 	"review":          {5, "05bb9ed79e52fe0701827ce440f138745b5f4729f51f789fbbef6d18dfc77c10"},
 }
 
@@ -75,10 +69,8 @@ func TestAChangedWorkflowHasAChangedVersion(t *testing.T) {
 
 // A command of a step gets PATH only when the grant passes it from the daemon,
 // or allows it and whoever starts the run puts it in the input. lgs does not
-// put it in the input of an assessment, a build or a review; that it does for
-// the others is tested where their runs are started, in internal/cli.
+// put it in the input of an assessment, a build or a review.
 func TestAStepIsGivenPATH(t *testing.T) {
-	sent := map[string]bool{"catch-up": true, "onboard": true, "repair": true}
 	runs := 0
 	bundles, err := filepath.Glob(filepath.Join(root, "*", "bundle.json"))
 	if err != nil {
@@ -106,7 +98,7 @@ func TestAStepIsGivenPATH(t *testing.T) {
 			if g.Capability == "process.exec" {
 				runs++
 			}
-			if g.Capability == "process.exec" && !slices.Contains(env.Pass, "PATH") && !(sent[name] && slices.Contains(env.Allow, "PATH")) {
+			if g.Capability == "process.exec" && !slices.Contains(env.Pass, "PATH") {
 				t.Errorf("%s: the steps get no PATH", name)
 			}
 		}
@@ -210,7 +202,7 @@ func TestNeedsNameTheProgramAndFolderOfTheStart(t *testing.T) {
 			}
 		}
 	}
-	if runs != 7 {
+	if runs != 4 {
 		t.Errorf("%d workflows run commands", runs)
 	}
 	data, err := os.ReadFile(filepath.Join(root, "build", "main.lua"))

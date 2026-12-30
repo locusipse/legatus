@@ -53,9 +53,9 @@ changes nothing:
 | 6 | Centurion's daemon does not start or answer |
 | 7 | An agent host (`claude` or `codex`) is not found |
 
-A repair, a catch-up and `lgs .` also commit. With no identity for git to
-commit with, they exit 1 before the run starts and before any model is paid
-for. So does `lgs build`.
+`lgs build` also commits. With no identity for git to commit with, it exits 1
+before the run starts and before any model is paid for. What Forma's commands
+exit with is theirs ([short names](#short-names-for-formas-commands)).
 
 ## What you are asked to allow
 
@@ -86,7 +86,6 @@ type reads what the steps need and puts it in the run's input:
   `init.defaultBranch`. It also holds `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`,
   `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL` when you set them; a step's
   git takes them over a repository's own settings, as yours does.
-- For `lgs .`, `FORMA_PLANAR` when you set it.
 
 A step writes `LGS_GIT` to a temporary file and names it as git's global
 configuration, so a repository's own settings still win over it. Your other
@@ -129,158 +128,55 @@ The daemon is started when none runs and is held while a command follows. A
 dropped connection or a restarted daemon loses no event. An answer whose reply
 is lost is sent again and counted once.
 
-## Repairing a link
+## Short names for Forma's commands
 
-A link of a Forma project points at nothing when the other project no longer
-exposes the item: it was removed, replaced or split.
+Repairing links, bringing pinned links forward and making projects of
+repositories are Forma's work. `lgs` keeps its names for them and replaces
+itself with `forma`, so what you see, the options and the exit status are
+Forma's (`forma repair -h`, and its
+[documents](https://github.com/locusipse/forma)).
 
-```sh
-lgs repair              # the project of the current directory
-lgs repair shop         # a project by name or ID
-lgs repair --all        # every project
-```
-
-With no broken link it says so and starts nothing. A repair of projects that
-a run already covers joins it. When a run covers only some of them, the command
-names that run, starts nothing and exits 1.
-
-Otherwise, for each one:
-
-1. A model is given what the requiring node says of itself, the old name and
-   what the other project exposes now, and proposes what replaces it: one item,
-   several, or none.
-2. Code checks that every proposed name is exposed now. A name that is not one
-   plain line, such as one with a line break or a doubled space, cannot be
-   proposed.
-3. You see the old item, the proposed ones as they are at a named commit of
-   the other project, why, and exactly what will change.
-   Approve, reject, or reject with a reason to have another proposal.
-4. Approved, a link is added for each proposed item, pinned if the old one
-   was, and the old link is removed. All of it is committed in your project's
-   folder, or none of it. The other project is not changed.
-
-Each link is read again after an earlier one of the same run, so a repair that
-commits in one project does not stop the repair of a project that requires it.
-A commit made in the other project while the question is open stops the
-repair. Forma does not show what an item takes, gives or fails, or what it
-said before: look at the named commit for those.
-
-The removal is a change set of Forma's, so the graph keeps a drop and an
-accepted proposal that say what was done.
-
-## Bringing a pinned project forward
-
-```sh
-lgs catch-up            # the project of the current directory
-lgs catch-up shop       # a project by name or ID
-```
-
-With no pinned link behind it says so and starts nothing. When links are
-behind or cannot be read, and none can be moved, it says why and exits 1.
-Otherwise you see the other project's commit, the versions between, which of them change what the project uses, and one question
-that covers everything: the fixes, when a model drafted some, and the links'
-new records. Every new value is shown whole; a long old value is cut and says
-so, and a draft too long to show whole is refused. As for a repair, a commit in
-the other project stops it. Forma checks a draft on a copy before you see it. Approved, the
-records move and the fixes are accepted, all or nothing.
-
-When nothing the project uses has changed, no model is called. A link moves to
-the other project's latest commit: there is no choice of an earlier version.
-
-A draft may write a node's `intent`, `invariants`, `accept` and prose, and
-only of a node whose link is touched.
-
-## Projects from a folder of repositories
-
-```sh
-cd ~/src            # a folder that holds repositories and is in none
-lgs .              # read them, propose projects, make what you approve
-lgs . --max-cost 8 # spend at most 8 USD, extractions included (default here.max_cost, else 20)
-```
-
-Inside a repository `lgs .` is `forma .`; a repository that holds others opens
-its own project, and says so. A folder with no repository to look at is an
-error. When every repository is already in a project, no run starts, nothing is
-spent, and the projects are listed.
-
-1. The repositories are found and read, with no model: at most 4 folders down,
-   no symbolic link followed, without worktrees, submodules, bare repositories
-   and vendored or build folders. A repository inside another, such as a clone
-   in a folder that the outer one ignores, is not taken: it is named as
-   skipped. What is skipped is said. Build files are read at each repository's
-   last commit and parsed, never run; one over 512 KB, or past the first 100 of
-   a repository, is named and not read. A dependency of one repository on
-   another is taken from them; one on anything outside the folder is not, and
-   neither is one by a package name that several repositories have, which is
-   said. A build file that cannot be parsed is named. No repository is
-   written. [The forms read](#the-dependencies-that-are-read) are listed below.
-2. A model proposes which of the repositories that are in no project form one,
-   their names, and requirements no file states. Code checks the proposal: each
-   repository once, no unknown name, no stated dependency dropped or turned
-   round. An existing project may gain a repository. A turn takes only so much:
-   in a large folder READMEs are shortened first, then some of each
-   repository's dependencies and other facts are left out of what the model is
-   given. The plan says what was left out and still keeps every dependency.
-3. The plan is shown for approval: each project with its repositories, each
-   requirement with the file it was read from or the reason it was judged,
-   what will be written, an estimate of what extracting would cost and how it
-   was made, and the limit. A long plan is shown in parts, each approved.
-   Rejecting with a reason asks for another proposal, at most 3 in all.
-4. You say which projects to extract now: `all`, `none`, numbers or names, with
-   an optional `limit N` that lowers the limit. The rest are only registered.
-   Nothing is written before this answer.
-5. The projects are made with `forma project new` and `add`. A requirement is
-   kept as a note (a drop) committed in the requiring project: Forma links to
-   an item the other project exposes, and before an extraction there is none.
-6. Each chosen project is extracted with `forma extract`, one after another, in
-   the same terminal, with Forma's own approvals. Each is given its share of
-   the limit as `--max-cost`. Outside a terminal, and after `lgs follow`, run
-   the printed commands or `lgs .` again.
-
-Forma's first extraction may ask you to add its workflow folder to Centurion's
-`config.toml`; it prints the lines, and the extraction stays chosen until
-`lgs .` can start it.
-
-A project that cannot be made does not stop the others: it is listed with the
-reason. `lgs .` again goes on from what is there, after a stop or a kill too,
-with no project or note made twice; what was approved and not made is shown
-again with no model turn. Before it reads, it waits for what still changes
-projects, such as a command a killed step left, a few minutes at most. A plan starts each extraction once; a later plan that
-chooses the project again starts it again. What was chosen and has not started
-stays chosen, also when making the projects was cut short or its project could
-not be made yet: the next question names it, and whatever you answer it keeps
-its share, within the limit of the latest plan;
-`--max-cost` lowers the shares so that together they are within it, and says so.
-An extraction you ran yourself with a printed command stays chosen too: the
-next `lgs .` in a terminal starts Forma again, and rejecting Forma's approval
-takes it off. Two `lgs .` on one folder join one
-run. One run takes at most 300 repositories, fewer when their paths are very
-long; run `lgs .` again for the rest.
-Forma makes a project more slowly the more projects there are, so a folder of
-hundreds of repositories can take an hour or more. The plan is carried out in
-steps of a few minutes, and each goes on where the one before it came; the run
-screen says how many projects are made and at how many requirements the notes
-were looked at. After a stop, `lgs .` goes on from there.
-The record is in `work/onboard/` of the Legatus home.
-
-### The dependencies that are read
-
-Check the plan for any dependency that is stated in another way. A model may
-propose it, marked as judged.
-
-| File | Read |
+| You type | Runs |
 |---|---|
-| `go.mod`, `go.work` | `module`; `require` (not `// indirect`), `replace` and `use` |
-| `package.json` | `name`; `dependencies`, `devDependencies`, `peerDependencies` and `optionalDependencies` by name, folder (`file:`, `link:`, `portal:`, `./`, `../`), Git URL, `owner/repository`, `npm:` alias or archive address; `resolutions` with a folder or address; `workspaces` |
-| `Cargo.toml` | the package name; `workspace.members`; each table of dependencies with `path`, `git` and `package`; `patch` |
-| `pyproject.toml` | the project name; `project.dependencies`, `project.optional-dependencies` and `dependency-groups`; the Poetry dependency tables; `tool.uv.sources` |
-| `CMakeLists.txt`, `*.cmake` | `project`, `find_package`, `add_subdirectory`, and `GIT_REPOSITORY`, `URL` and `SOURCE_DIR` of `FetchContent_Declare` and `ExternalProject_Add` |
-| `.gitmodules` at the root | each `url` |
-| `build.zig.zon` | the name; each dependency's `.path` or `.url` |
+| `lgs repair [project] [options]` | `forma repair [--project <project>] [options]` |
+| `lgs catch-up [project] [options]` | `forma catch-up [--project <project>] [options]` |
+| `lgs .` in a repository | `forma .` |
+| `lgs . [options]` elsewhere | `forma project onboard [options]`, with `--max-cost` from the `here.max_cost` setting when you set it and give none |
+| `lgs new [--name N] [--max-cost USD] [--file FILE \| words...]` | `forma project start` with the same options |
 
-Among what is not read are `overrides` in `package.json`, Cargo's `[replace]`
-and a top-level `dependencies.name.path` key, and `build-system.requires` in
-`pyproject.toml`.
+The words of `lgs new` reach Forma in a file and not as arguments, so a prompt
+that starts with a dash is safe (put `--` before it); the terminal stays yours
+for the questions. A `-` alone, or no words with a pipe, is standard input.
+
+`FORMA_PLANAR` is set to the install's Planar, unless you set it or Forma's
+settings file has a `planar` line. A Forma without the command is refused
+before anything is made (exit 4): run `lgs update`.
+
+What changed from an earlier `lgs`, for scripts:
+
+- The names and arguments are taken as before. Messages and exit codes are now
+  Forma's: 0 done or left, 1 failed or stopped, 2 usage or I/O error, 3
+  Centurion or Claude Code cannot be used, 4 waits for an answer and there is no
+  terminal. Before, `lgs` used 4 to 7 for a tool that was too old or a host that
+  was missing.
+- `lgs .` no longer says that a repository holds others.
+- The runs are of `forma/repair`, `forma/catch-up` and `forma/onboard`. A yes
+  you gave to `legatus/repair`, `legatus/catch-up` or `legatus/onboard` does not
+  carry to them: they are other workflows. An install allows them for the folder
+  and program it installs, so there they ask nothing
+  ([what you are asked to allow](#what-you-are-asked-to-allow)); with programs
+  of your own they ask once.
+
+### Runs started before the update
+
+For one release, what an earlier `lgs` left open ends as it began. `lgs
+repair`, `lgs catch-up` and `lgs .` come back to the open run of the same
+project or folder, and `lgs follow <run>` shows any of them. `--stop` is
+Forma's and does not know such a run: `lgs follow --stop <run>`, which the
+command says. A change that a killed step left half made is put back by the
+next `lgs repair` or `lgs catch-up`. A plan of projects that you approved and
+that was not carried out whole, or extractions you chose and did not start, are
+finished by `lgs .` before it runs Forma: Forma does not read that record.
 
 ## Building a design
 

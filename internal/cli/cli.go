@@ -80,7 +80,6 @@ type followArgs struct {
 // tree is the command tree.
 func (a *app) tree() etcli.Cmd {
 	releaseFlag := etcli.Flag{Long: "--release", ValueName: "NAME", Desc: "Install release NAME (tag vNAME) instead of the latest"}
-	maxCostFlag := etcli.Flag{Long: "--max-cost", ValueName: "USD", Desc: "The most the model calls may cost in all"}
 	root := etcli.Cmd{
 		Name: "lgs",
 		LongDesc: "lgs installs Forma, Planar and Centurion, with the web pages Planar Explorer\n" +
@@ -102,30 +101,10 @@ func (a *app) tree() etcli.Cmd {
 			{Name: "update", Desc: "Update lgs and the tools", Flags: []etcli.Flag{releaseFlag}, Run: etcli.Handle(a.update)},
 			{Name: "check", Desc: "Verify the install and look for another release", Run: etcli.Handle(a.check)},
 			{Name: "uninstall", Desc: "Remove the programs; keep data and settings", Run: etcli.Handle(a.uninstall)},
-			{
-				Name: "here", Desc: "Also 'lgs .': open this repository's project, or make projects of a folder's repositories",
-				LongDesc: "lgs . opens the project of the repository you are in, as forma . does. In a folder\n" +
-					"that holds repositories, it reads what their build files state, has a model propose\n" +
-					"which form projects, shows the plan and what extracting would cost, and makes what\n" +
-					"you approve. The repositories are not written.",
-				Flags: []etcli.Flag{{Long: "--max-cost", ValueName: "USD", Desc: "The most it may spend in all, extractions included (default the here.max_cost setting, else 20)"}},
-				Run:   etcli.Handle(a.here),
-			},
-			{
-				Name: "repair", Desc: "Repair links of a project that point at nothing",
-				Flags: []etcli.Flag{
-					{Long: "--all", Kind: etcli.Bool, Default: false, Desc: "Look at every project"},
-					maxCostFlag,
-				},
-				Positionals: []etcli.Positional{{Name: "project", Optional: true, Desc: "Its name or ID (default: that of the current directory)"}},
-				Run:         etcli.Handle(a.repair),
-			},
-			{
-				Name: "catch-up", Desc: "Bring a project's pinned links forward",
-				Flags:       []etcli.Flag{maxCostFlag},
-				Positionals: []etcli.Positional{{Name: "project", Optional: true, Desc: "Its name or ID (default: that of the current directory)"}},
-				Run:         etcli.Handle(a.catchUp),
-			},
+			{Name: "here", Desc: "Also 'lgs .': forma . in a repository, else forma project onboard"},
+			{Name: "new", Desc: "forma project start: make a project of this folder from a prompt"},
+			{Name: "repair", Desc: "forma repair: repair links of a project that point at nothing"},
+			{Name: "catch-up", Desc: "forma catch-up: bring a project's pinned links forward"},
 			{
 				Name: "build", Desc: "Build the units of a project's design that are not built, review them and fix them",
 				LongDesc: "lgs build builds the units of the project, or of a node of its design and what it\n" +
@@ -189,6 +168,10 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version s
 			return a.pass(args[0], args[1:])
 		}
 	}
+	// Some names are short for a command of forma, which reads its own flags.
+	if len(args) > 0 && isShort(args[0]) {
+		return a.short(ctx, args[0], args[1:])
+	}
 	// The steps of a run are not commands a person uses, so the tree does not
 	// list them.
 	if len(args) == 2 && args[0] == "step" {
@@ -237,29 +220,31 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer, version s
 	if len(args) == 0 && onTerminal(stdout) {
 		return a.front(ctx)
 	}
-	// "." is no name a command tree takes: the command is "here" there.
-	if len(args) > 0 && args[0] == "." {
-		args = append([]string{"here"}, args[1:]...)
-	}
 	return etcli.Run(ctx, a.tree(), etcli.Options{
-		Args:    append([]string{"lgs"}, args...),
-		Stdout:  stdout,
-		Stderr:  stderr,
-		Version: "lgs " + version,
-		OnHandlerError: func(err error, w io.Writer) (int, bool) {
-			fmt.Fprintf(w, "lgs: error: %v\n", err)
-			var work *run.Error
-			switch {
-			case errors.As(err, &work):
-				return work.Code, true
-			case errors.Is(err, errUsage):
-				return ExitUsage, true
-			case errors.Is(err, install.ErrLocked):
-				return ExitLocked, true
-			}
-			return ExitFailed, true
-		},
+		Args:           append([]string{"lgs"}, args...),
+		Stdout:         stdout,
+		Stderr:         stderr,
+		Version:        "lgs " + version,
+		OnHandlerError: func(err error, w io.Writer) (int, bool) { return a.ended(err, w), true },
 	})
+}
+
+// ended words the error a command ended with, and returns the exit code.
+func (a *app) ended(err error, w io.Writer) int {
+	if err == nil {
+		return ExitOK
+	}
+	fmt.Fprintf(w, "lgs: error: %v\n", err)
+	var work *run.Error
+	switch {
+	case errors.As(err, &work):
+		return work.Code
+	case errors.Is(err, errUsage):
+		return ExitUsage
+	case errors.Is(err, install.ErrLocked):
+		return ExitLocked
+	}
+	return ExitFailed
 }
 
 func (a *app) say(format string, args ...any) {

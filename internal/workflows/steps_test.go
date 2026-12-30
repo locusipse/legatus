@@ -16,9 +16,6 @@ var steps = []string{
 	"build-answers", "build-check", "build-clean", "build-commit", "build-draft", "build-follow",
 	"build-gives", "build-look", "build-plan", "build-prepare", "build-record", "build-rehearse", "build-say",
 	"build-settle", "build-steer", "build-take", "build-unit", "build-write",
-	"catch-up-apply", "catch-up-check", "catch-up-read",
-	"onboard-apply", "onboard-check", "onboard-read", "onboard-select",
-	"repair-apply", "repair-check", "repair-read",
 	"review-check", "review-look", "review-scope", "review-settle", "review-sort",
 }
 
@@ -28,7 +25,7 @@ var (
 	stepArgs = regexp.MustCompile(`"lgs",\s*"step",\s*(?:"([a-z-]+-)"\s*\.\.\s*)?name\b`)
 	// A call of that function: step("key", "name", ...) where the script names
 	// the whole step, step("name", ...) where it adds its prefix.
-	whole    = regexp.MustCompile(`\bstep\(\s*[^\n]*?,\s*"((?:assess|catch-up|onboard|repair)-[a-z-]+)"`)
+	whole    = regexp.MustCompile(`\bstep\(\s*[^\n]*?,\s*"(assess-[a-z-]+)"`)
 	prefixed = regexp.MustCompile(`\bstep\(\s*"([a-z-]+)"`)
 	// Every command line that starts with lgs.
 	anyLgs = regexp.MustCompile(`"lgs",`)
