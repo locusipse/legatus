@@ -194,6 +194,10 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	if err := c.Check(ctx, needBuild); err != nil {
 		return err
 	}
+	// What an earlier build changed is not said when this one is stopped.
+	if err := t.ForgetMade(p.ID); err != nil {
+		return err
+	}
 	// What an earlier build left when it was stopped with nobody looking.
 	a.tidy(ctx, c, t, req, p.ID)
 	switch note, err := t.Recover(ctx, p.ID); {
@@ -561,21 +565,13 @@ func (a *app) tidy(ctx context.Context, c *run.Client, t build.Tools, req run.Re
 }
 
 func (a *app) stopBuild(ctx context.Context, c *run.Client, t build.Tools, req run.Request, p links.Project) error {
-	// A change of the design that the person approved is finished though the
-	// build is stopped: what is committed from here on is said.
-	from, unread := t.Head(ctx, p)
-	finishing := func() {
-		if unread == nil {
-			a.sayMade(ctx, t, p, from)
-		}
-	}
 	id, err := c.Active(ctx, req)
 	if err != nil {
 		return err
 	}
 	if id == "" {
 		a.say("no build of %s is under way", p.Name)
-		finishing()
+		a.sayMade(ctx, t, p, false)
 		a.tidy(ctx, c, t, req, p.ID)
 		return nil
 	}
@@ -588,7 +584,7 @@ func (a *app) stopBuild(ctx context.Context, c *run.Client, t build.Tools, req r
 			break
 		}
 	}
-	finishing()
+	a.sayMade(ctx, t, p, true)
 	if on, err := c.Active(ctx, req); err != nil || on != "" {
 		a.say("the build has not ended yet: it may still be running a command. Its worktrees stay; 'lgs build --stop' again removes them once it has ended")
 		return nil
@@ -598,13 +594,17 @@ func (a *app) stopBuild(ctx context.Context, c *run.Client, t build.Tools, req r
 	return nil
 }
 
-// sayMade waits for a change that is being made and says which were.
-func (a *app) sayMade(ctx context.Context, t build.Tools, p links.Project, from string) {
-	commits, on, err := t.MadeSince(ctx, p, from, time.Minute, func() {
+// sayMade waits for a change of the design that is being made and names those
+// that the build made: the person approved them, and a stop does not undo them.
+// With no build under way, it says them only when it had one to wait for.
+func (a *app) sayMade(ctx context.Context, t build.Tools, p links.Project, underWay bool) {
+	commits, waited, on, err := t.Made(ctx, p, time.Minute, func() {
 		a.say("a change of the design is still being made: waiting for it")
 	})
 	for _, commit := range commits {
-		a.say("the change of the design that you approved, which follows your answers, was made while the build was being stopped: commit %s in %s", commit, p.Folder)
+		if underWay || waited {
+			a.say("the change of the design that you approved, which follows your answers, is made and stays: commit %s in %s", commit, p.Folder)
+		}
 	}
 	switch {
 	case on:

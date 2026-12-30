@@ -166,6 +166,15 @@ func (t Tools) copied(ctx context.Context, p Project, f func(folder string) erro
 	if _, err := run(ctx, nil, "git", "clone", "--quiet", "--no-hardlinks", p.Folder, folder); err != nil {
 		return fmt.Errorf("copy %s: %w", p.Folder, err)
 	}
+	// A clone has none of the repository's own settings, and a change made in
+	// the copy is committed as one in the project is.
+	for _, key := range []string{"user.name", "user.email"} {
+		if value, err := git(ctx, p.Folder, "config", "--get", key); err == nil && value != "" {
+			if _, err := git(ctx, folder, "config", key, value); err != nil {
+				return fmt.Errorf("copy %s: %w", p.Folder, err)
+			}
+		}
+	}
 	return f(folder)
 }
 

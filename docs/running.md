@@ -302,8 +302,9 @@ Only units that are stale or were never built are built, and the branch is then
 accept the node, or all of the design with no node: when it does not, `lgs`
 says what is open and starts nothing. An open question is decided in Forma's
 queue, which `forma` on the project shows; a missing or stale spec is written
-with `forma spec`. With nothing to build it says so and starts no run, unless
-something is left to do:
+with `forma spec`, which writes over the specs: while one holds what is not
+committed, `lgs` names it and asks you to commit it or put it back instead. With
+nothing to build it says so and starts no run, unless something is left to do:
 
 - an answer of yours changes the design and the change is not made: it is
   [drafted](#what-you-decide) first;
@@ -725,7 +726,9 @@ The run then ends **waiting**: it names each decision and the commands that make
 it, and the branch is not ready to merge. The command exits 0, and the result's
 `state` is `waiting`. Decide in Forma's queue, which `lgs forma` on the project
 shows, or with the commands. Forma does not commit an answer: commit it. After
-you accept a change, run `lgs forma spec` and commit the specs. Until all are
+you accept a change, commit or put back what you changed under
+`generated/specs`, which the next command writes over, then run `lgs forma spec`
+and commit the specs. Until all are
 decided the design is not green, and `lgs build` lists them; a node that they
 are not about, and that requires none of their units, still builds. The screen
 says when a project waits for you and when it can go on.
@@ -753,7 +756,8 @@ Then run `lgs build` again:
   holds something else than it would write, stops it: commit or restore it. What
   the decisions themselves write is looked at before a model drafts, the rest
   with the draft. A stop that comes while Forma makes the change does not undo
-  it: `lgs build --stop` waits for it and names the commit. A reason with a
+  it: `lgs build --stop` waits for it, and names the commit of each such change
+  that the build made, also one made just before. A reason with a
   rejection asks for another draft. A draft that Forma refuses for its edits is
   drafted again; any other refusal ends the run with Forma's words. When you do
   not accept one, nothing is
@@ -777,7 +781,8 @@ question's ID:
   option there. The one that leaves the design turns the finding down.
 - **No draft is good**: change the design yourself. Add a decision about the
   units whose `cites` holds `{"ref": "<question's ID>"}`, edit what else needs it,
-  run `lgs forma spec` and commit it all. The question then counts as followed.
+  run `lgs forma spec`, which writes over the specs, and commit it all. The
+  question then counts as followed.
 
 ### What runs on your machine
 

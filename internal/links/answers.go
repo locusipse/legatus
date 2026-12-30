@@ -273,8 +273,9 @@ func (t Tools) theirs(ctx context.Context, p Project, change designChange, files
 	var other []string
 	err := t.copied(ctx, p, func(folder string) error {
 		if _, err := t.designIn(ctx, homeOf(folder), "apply", p, change); err != nil {
-			other = left // not known to be what would be written
-			return nil
+			return fmt.Errorf("a change of the design writes %s in %s, and what is there is not committed: whether it is what the change writes "+
+				"cannot be seen, as the change could not be made in a copy (%s): commit or restore it, then run the command again",
+				line(strings.Join(left, ", "), 1000), p.Folder, line(err.Error(), 600))
 		}
 		for _, file := range left {
 			wrote, gone := os.ReadFile(filepath.Join(folder, file))
@@ -364,6 +365,9 @@ func (t Tools) followAnswers(ctx context.Context, x AnswerDraft) (out Applied, _
 			err = atomicfile.Write(t.followFile(x), data, 0o600)
 		}
 	}
+	if err == nil {
+		err = t.since(ctx, a.Project)
+	}
 	if err != nil {
 		return Applied{Why: "nothing was changed: " + line(err.Error(), 2000)}, nil
 	}
@@ -413,32 +417,78 @@ func (t Tools) follows(ctx context.Context, f follow) bool {
 	return err == nil && len(f.Cites) > 0 && !slices.ContainsFunc(f.Cites, func(id string) bool { return !cited[id] })
 }
 
-// Head is the last commit of a project's folder.
-func (t Tools) Head(ctx context.Context, p Project) (string, error) { return head(ctx, p) }
+// sinceFile holds where a project's design stood before the first change that
+// the current build of it applied.
+func (t Tools) sinceFile(project string) string {
+	return filepath.Join(t.Home, "work", "followed", "since", digest(project)+".json")
+}
 
-// MadeSince waits, at most limit, for what is being written into a design, and
-// gives the commits of p since from that follow answers. waiting is called when
-// there is something to wait for, and on reports that it has not ended.
-func (t Tools) MadeSince(ctx context.Context, p Project, from string, limit time.Duration, waiting func()) (commits []string, on bool, _ error) {
+// since writes that down, once: before the change, so that a stop knows it
+// however far forma is with the change.
+func (t Tools) since(ctx context.Context, p Project) error {
+	file := t.sinceFile(p.ID)
+	if _, err := os.Stat(file); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	from, err := head(ctx, p)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(from)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	return atomicfile.Write(file, data, 0o600)
+}
+
+// ForgetMade is for a new build of the project: what an earlier one changed is
+// not its own.
+func (t Tools) ForgetMade(project string) error {
+	if err := os.Remove(t.sinceFile(project)); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// Made waits, at most limit, for what is being written into a design, and gives
+// the commits with which the current build of p followed answers. waiting is
+// called when there is something to wait for, waited says there was, and on
+// that it has not ended.
+func (t Tools) Made(ctx context.Context, p Project, limit time.Duration, waiting func()) (commits []string, waited, on bool, _ error) {
 	lock := t.lockFile()
 	err := tool.WaitFree(ctx, lock, 0)
-	if errors.Is(err, tool.ErrLocked) {
+	if waited = errors.Is(err, tool.ErrLocked); waited {
 		waiting()
 		err = tool.WaitFree(ctx, lock, limit)
 	}
 	if on = errors.Is(err, tool.ErrLocked); !on && err != nil {
-		return nil, false, err
+		return nil, waited, false, err
+	}
+	// Read after the wait: what was waited for may have written it.
+	var from string
+	data, err := os.ReadFile(t.sinceFile(p.ID))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, waited, on, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &from)
+	}
+	if err != nil {
+		return nil, waited, on, err
 	}
 	list, err := git(ctx, p.Folder, "log", "--format=%h %s", "--grep=^Forma-Change: ", from+"..HEAD")
 	if err != nil {
-		return nil, on, err
+		return nil, waited, on, err
 	}
 	for _, commit := range strings.Split(list, "\n") {
 		if hash, subject, _ := strings.Cut(commit, " "); subject == answersMessage {
 			commits = append(commits, hash)
 		}
 	}
-	return commits, on, nil
+	return commits, waited, on, nil
 }
 
 // generated is the folder of the specs in a project's.

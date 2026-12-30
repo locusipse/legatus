@@ -322,6 +322,70 @@ func TestAChangeThatIsCutShortInTheMiddle(t *testing.T) {
 	}
 }
 
+// Forma is committing the change when the build is stopped: every command of
+// forma's waits for it, and the stop names the commit.
+func TestAStopWhileFormaCommits(t *testing.T) {
+	w, folder, repo, _ := answered(t, saysSo())
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// forma is held inside its commit, with the change half made.
+	w.write("held/git", "#!/bin/sh\ncase \" $* \" in *' commit '*) echo $PPID >'"+w.root+"/applying'; "+
+		"while [ -e '"+w.root+"/hold' ]; do sleep 0.1; done ;; esac\nexec '"+git+"' \"$@\"\n")
+	if err := os.Chmod(filepath.Join(w.root, "held", "git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w.write("hold", "")
+	w.write("holding", "")
+	term := w.begin(repo)
+	says(t, term, "Decided: "+sayIt)
+	// Only now: the start of a build asks for the help of this command.
+	w.write("hook-forma", "if [ \"$1 $2\" = 'change apply' ] && rm '"+w.root+"/holding' 2>/dev/null; then PATH='"+w.root+"/held':$PATH; export PATH; fi\n")
+	head := w.head(folder)
+	approve(term)
+	w.applying(term)
+	term.Send("q")
+	term.Exit()
+	released := make(chan error, 1)
+	go func() {
+		time.Sleep(5 * time.Second)
+		released <- os.Remove(filepath.Join(w.root, "hold"))
+	}()
+	out := flat(w.run(repo, w.lgs, "build", "--stop"))
+	if err := <-released; err != nil {
+		t.Fatal(err)
+	}
+	made := strings.TrimSpace(w.run(folder, "git", "log", "--format=%h", head+"..HEAD"))
+	if made == "" {
+		t.Fatal("no change was made")
+	}
+	holds(t, out, "is made and stays: commit "+made+" in "+folder)
+}
+
+// A spec that the person edited before the build is stale: they are not told to
+// write the specs, which would write over the edit, until it is committed.
+func TestAnEditedSpecIsNotAdvisedOver(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	folder, repo := w.shelf(part{name: "model"})
+	spec := filepath.Join(folder, "generated", "specs", "shelf.model.md")
+	was, err := os.ReadFile(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(spec, append(was, "MY EDIT\n"...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, ok := w.tries(repo)
+	holds(t, out, "spec stale: generated/specs/shelf.model.md", "holds changes that are not committed: commit them or put them back")
+	if ok || strings.Contains(out, "forma spec") {
+		t.Error("advised to write over the edit:", out)
+	}
+	w.run(folder, "git", "commit", "-q", "-a", "-m", "mine")
+	out, _ = w.tries(repo)
+	holds(t, out, "Write the specs with 'forma spec', and commit them.")
+}
+
 // A spec that the person changes once the run is under way is found before a
 // model drafts anything.
 func TestASpecEditedBeforeTheDraft(t *testing.T) {

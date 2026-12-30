@@ -717,15 +717,13 @@ func (t Tools) HalfMade(ctx context.Context, p links.Project) error {
 	return t.links().HalfMade(ctx, p)
 }
 
-// Head is the last commit of a project's folder.
-func (t Tools) Head(ctx context.Context, p links.Project) (string, error) {
-	return t.links().Head(ctx, p)
-}
+// ForgetMade is for a new build of the project.
+func (t Tools) ForgetMade(project string) error { return t.links().ForgetMade(project) }
 
-// MadeSince waits for what is being written into a design and gives the commits
-// of p since from that follow answers, as links.Tools.MadeSince does.
-func (t Tools) MadeSince(ctx context.Context, p links.Project, from string, limit time.Duration, waiting func()) ([]string, bool, error) {
-	return t.links().MadeSince(ctx, p, from, limit, waiting)
+// Made waits for what is being written into a design and gives the commits with
+// which the current build of p followed answers, as links.Tools.Made does.
+func (t Tools) Made(ctx context.Context, p links.Project, limit time.Duration, waiting func()) ([]string, bool, bool, error) {
+	return t.links().Made(ctx, p, limit, waiting)
 }
 
 // Recover puts back what a change to the design left half made when it was cut

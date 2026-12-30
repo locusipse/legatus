@@ -12,7 +12,10 @@
   what the change writes, where possible before a model drafts. `lgs build`
   shows Forma's words for a change that it cannot put back, and says when Forma
   put one back; a draft is paid for again only when its edits were refused; and
-  `lgs build --stop` names an approved change that landed while it stopped.
+  `lgs build --stop` names the commit of each answer's change that the build
+  made, also one that is being made or was just made.
+- `lgs build` no longer advises `forma spec` while a spec holds changes that are
+  not committed, which that command writes over: it names the files.
 - **Every start that names a folder or a program Centurion's `config.toml` does
   not list for that exact workflow waits for you to approve it.** `lgs install`
   lists those of the release's workflows that `lgs` and `forma` start, so those

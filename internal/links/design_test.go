@@ -415,12 +415,13 @@ func TestAReplayThatFailsFindsTheChangeMade(t *testing.T) {
 	}
 }
 
-// A spec that is not committed and holds what the change writes stops nothing:
-// the person ran forma spec after a change of another unit that was committed
-// without its spec.
-func TestASpecThatIsWhatWouldBeWrittenStopsNothing(t *testing.T) {
+// specOfAnotherUnit gives the draft that follows an answer, with a spec left
+// uncommitted that holds what the change writes: that of a unit whose change
+// was committed without it. It names that spec.
+func (d *designed) specOfAnotherUnit() (AnswerDraft, string) {
+	t := d.t
+	t.Helper()
 	ctx := context.Background()
-	d := newDesigned(t)
 	clock := "LIB-019a0000-0000-7000-8000-000000000002"
 	of := func(intent string) map[string]any {
 		return map[string]any{"intent": intent, "pattern": map[string]any{"name": "plain", "version": "1"},
@@ -443,6 +444,20 @@ func TestASpecThatIsWhatWouldBeWrittenStopsNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	x.Digest = a.Digest
+	return x, "generated/specs/shelf.clock.md"
+}
+
+// A spec that is not committed and holds what the change writes stops nothing:
+// the person ran forma spec after a change of another unit that was committed
+// without its spec.
+func TestASpecThatIsWhatWouldBeWrittenStopsNothing(t *testing.T) {
+	ctx := context.Background()
+	d := newDesigned(t)
+	x, _ := d.specOfAnotherUnit()
+	a, err := d.tools.Answers(ctx, d.p.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := d.tools.Blocked(ctx, a); err != nil {
 		t.Fatal(err)
 	}
@@ -572,6 +587,42 @@ func TestADraftOfAnOlderLgsIsStillTaken(t *testing.T) {
 		t.Fatal(got, err)
 	}
 	if got, err := d.tools.FollowAnswers(ctx, x); err != nil || !got.Applied {
+		t.Fatal(got, err)
+	}
+}
+
+// The copy a change is tried in commits as the project does, also with an
+// identity that only the project's repository holds.
+func TestACopyCommitsAsTheProjectDoes(t *testing.T) {
+	ctx := context.Background()
+	d := newDesigned(t)
+	x, dirty := d.specOfAnotherUnit()
+	// Nothing but the repository says who commits, and git guesses nothing.
+	config := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(config, []byte("[user]\n\tuseConfigOnly = true\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", config)
+	for _, name := range []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"} {
+		t.Setenv(name, "")
+		os.Unsetenv(name)
+	}
+	d.git("config", "user.name", "t")
+	d.git("config", "user.email", "t@example.invalid")
+	got, err := d.tools.CheckAnswers(ctx, x)
+	if err != nil || !got.OK {
+		t.Fatal(dirty, got, err)
+	}
+}
+
+// A copy in which the change cannot be made says why the specs are not compared.
+func TestASpecThatCannotBeComparedSaysWhy(t *testing.T) {
+	d := newDesigned(t)
+	x, dirty := d.specOfAnotherUnit()
+	d.answering("apply", refusing("other-changed"), 1)
+	got, err := d.tools.CheckAnswers(context.Background(), x)
+	if err != nil || got.OK || !got.Stale || !strings.Contains(got.Refused, dirty) ||
+		!strings.Contains(got.Refused, "could not be made in a copy (an earlier change was cut short in DIR)") {
 		t.Fatal(got, err)
 	}
 }
