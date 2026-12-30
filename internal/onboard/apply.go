@@ -91,6 +91,38 @@ func (t Tools) Load(folder string) (Record, error) {
 	return r, nil
 }
 
+// left says that something of an approved plan is still to be done.
+func (r Record) left() bool {
+	return r.Asked != "" && !r.Done || slices.ContainsFunc(r.Extract, func(e Extraction) bool { return e.State == Pending })
+}
+
+// RecordedAs is the path under which something is left to do for folder: folder
+// itself, or other text that names the same one, as another letter case does on
+// a disk that ignores it.
+func (t Tools) RecordedAs(folder string) (string, error) {
+	r, err := t.Load(folder)
+	if err != nil || r.left() {
+		return folder, err
+	}
+	dir := filepath.Dir(t.file(folder))
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return folder, nil
+	} else if err != nil {
+		return folder, fmt.Errorf("read what was done: %w", err)
+	}
+	for _, e := range entries {
+		var other Record
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		// One that cannot be read says nothing of which folder it is for.
+		if filepath.Ext(e.Name()) == ".json" && err == nil && json.Unmarshal(data, &other) == nil &&
+			other.left() && tool.SameFile(other.Folder, folder) {
+			return other.Folder, nil
+		}
+	}
+	return folder, nil
+}
+
 // Save writes the record.
 func (t Tools) Save(r Record) error {
 	data, err := json.Marshal(r)
