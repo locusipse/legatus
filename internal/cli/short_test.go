@@ -213,6 +213,20 @@ func TestAnEmptyWordIsRefused(t *testing.T) {
 	}
 }
 
+// No command takes a limit that is no number of dollars.
+func TestALimitThatIsNoAmountIsRefused(t *testing.T) {
+	l := newShort(t)
+	for _, command := range []string{"repair", "catch-up", ".", "build"} {
+		for _, limit := range []string{"inf", "+Inf", "-inf", "Infinity", "nan", "-1", "0", "1e999"} {
+			for _, args := range [][]string{{command, "--max-cost", limit}, {command, "--max-cost=" + limit}} {
+				if argv, _, errw, code := l.call("w", "", args...); code != ExitUsage || argv != "" || errw == "" {
+					t.Errorf("%q: exit %d, asked %q: %s", args, code, argv, errw)
+				}
+			}
+		}
+	}
+}
+
 // A change that cannot be put back stops the work on its own project only.
 func TestAStuckProjectStopsItsOwnWorkOnly(t *testing.T) {
 	l := newShort(t)
