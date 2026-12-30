@@ -1,5 +1,5 @@
-// Package onboard does the work of `lgs .` in a folder that holds
-// repositories: it reads what they state, checks a proposal of projects made
+// Package onboard finishes, for one release, what an earlier lgs began in a
+// folder of repositories (internal/cli/legacy.go): it reads what they state, checks a proposal of projects made
 // from that, and makes the approved projects with forma's commands.
 //
 // A repository is only read, at its HEAD, through git. Nothing of it is run
@@ -224,21 +224,4 @@ func isBare(dir string) bool {
 		}
 	}
 	return true
-}
-
-// Inside reports whether dir is in a Git repository.
-func Inside(ctx context.Context, dir string) bool {
-	_, err := tool.GitRead(ctx, dir, nil, "rev-parse", "--git-dir")
-	return err == nil
-}
-
-// Top reports whether dir is the root of a working tree.
-func Top(ctx context.Context, dir string) bool {
-	out, err := tool.GitRead(ctx, dir, nil, "rev-parse", "--show-toplevel")
-	if err != nil {
-		return false
-	}
-	a, errA := os.Stat(strings.TrimSpace(string(out)))
-	b, errB := os.Stat(dir)
-	return errA == nil && errB == nil && os.SameFile(a, b)
 }

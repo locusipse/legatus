@@ -70,7 +70,7 @@ Centurion for Forma (`FORMA_INSTALLED_CENTURION`) and its Planar Explorer for
 Planar (`PLANAR_INSTALLED_EXPLORER`). These are installed defaults, which your
 `centurion` and `explorer` settings override. A Forma from before
 `config` is given `CENTURION` instead, and a Planar from before it finds the
-page on `PATH`. The steps of `lgs .` give Forma the install's Planar as
+page on `PATH`. The short names of Forma's commands give it the install's Planar as
 `FORMA_PLANAR`, but not where Forma's file has a `planar` line, such as
 `planar = "off"`.
 

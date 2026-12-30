@@ -17,10 +17,6 @@ import (
 	"github.com/locusipse/legatus/internal/tool"
 )
 
-// stepEnv are the settings a step of a run is given. The workflows' grants
-// list the same names.
-var stepEnv = []string{"PATH", "TMPDIR", "LEGATUS_HOME", "FORMA_HOME", "PLANAR_HOME", tool.GitSettingsVar}
-
 // environment is the settings a run's steps are given: those of names that are
 // set here, the homes, and what git says for the folders they commit in.
 func environment(ctx context.Context, dir string, names []string, folders ...string) (map[string]string, error) {

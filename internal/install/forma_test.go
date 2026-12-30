@@ -60,7 +60,7 @@ func TestAFormaWorkflowIsAllowedOnlyAsFormaWroteIt(t *testing.T) {
 		env, value, says string
 		allowed          []string
 	}{
-		"changed after": {"FAKE_WRONG_SUM", "extract", "extract is not allowed anything", []string{"forma/intake", "forma/queue"}},
+		"changed after": {"FAKE_WRONG_SUM", "extract", "extract is not allowed anything", []string{"forma/catch-up", "forma/intake", "forma/onboard", "forma/queue", "forma/repair"}},
 		"no checksums":  {"FAKE_NO_FILES", "1", "does not give the checksums", nil},
 	} {
 		t.Run(name, func(t *testing.T) {

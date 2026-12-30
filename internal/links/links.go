@@ -1,5 +1,7 @@
-// Package links does the work that joins two projects: repairing a link that
-// points at nothing, and bringing a pinned project forward. It reads and
+// Package links holds what a build keeps of a project: its questions, the
+// answers and the change of the design that follows. It also holds, for one
+// release, the repair of a link that points at nothing and the catch-up of a
+// pinned project, for runs an earlier lgs left open. It reads and
 // changes projects with forma's commands, and asks planar which projects
 // there are. It opens no file of theirs.
 //
@@ -14,7 +16,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/locusipse/legatus/internal/tool"
@@ -160,31 +161,6 @@ func (t Tools) project(ctx context.Context, id string) (Project, error) {
 		}
 	}
 	return Project{}, fmt.Errorf("forma does not list the project %s", id)
-}
-
-// All lists the projects of forma and of planar's registry that have a
-// folder. What planar cannot say is left out.
-func (t Tools) All(ctx context.Context) ([]Project, error) {
-	list, err := t.Projects(ctx)
-	if err != nil || t.Planar == "" {
-		return list, err
-	}
-	var registry struct {
-		Projects []struct {
-			Project
-			Requires []json.RawMessage `json:"requires"`
-		} `json:"projects"`
-	}
-	out, err := run(ctx, nil, t.Planar, "project", "list", "--json")
-	if err != nil || json.Unmarshal(out, &registry) != nil {
-		return list, nil
-	}
-	for _, p := range registry.Projects {
-		if len(p.Requires) > 0 && !slices.ContainsFunc(list, func(have Project) bool { return have.ID == p.ID }) {
-			list = append(list, p.Project)
-		}
-	}
-	return list, nil
 }
 
 // Exposed is one name a project exposes now, with what it says of it.

@@ -29,6 +29,9 @@ func launcher(dir, component, name string) []byte {
 	// on PATH, which is not where this install's Centurion is.
 	if component == "forma" {
 		set("CENTURION_HOME", filepath.Join(dir, "centurion"))
+		// Forma tells the steps of its workflows where Planar keeps its
+		// registry, and takes ~/.planar when nothing says.
+		set("PLANAR_HOME", filepath.Join(dir, "planar"))
 		centurion := filepath.Join(dir, "bin", "centurion")
 		set("FORMA_INSTALLED_CENTURION", centurion)
 		// What Forma's workflows name as the program they run: the launcher,

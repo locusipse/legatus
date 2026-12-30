@@ -30,7 +30,8 @@ Offered by each component; relied on by `lgs install`
 
 ### Links between projects
 
-Used by `lgs repair` and `lgs catch-up` ([internal/links](../internal/links)).
+Used by `lgs build`, and for one release by the steps of a repair or catch-up
+that an earlier `lgs` started ([internal/links](../internal/links)).
 `lgs` opens no file of a project but the specs, which Forma generates: before it
 commits the ones a change of the design makes, it compares what is there and not
 committed with what Forma writes, to leave the person's work alone.
@@ -76,7 +77,13 @@ Forma writes its view in `.forma/` of a folder it is asked about, which its
 
 ### Projects from a folder of repositories
 
-Used by `lgs .` ([internal/onboard](../internal/onboard)).
+Used by the short names ([what they run](running.md#short-names-for-formas-commands)):
+`forma repair`, `catch-up`, `project onboard`, `project start` and `.`, each of
+the first four asked for with `-h`, which exits 0 and prints `Usage: forma
+<command>`; `project onboard` takes the folder of the current directory;
+`project start --file` opens the file named. For one release, the rest of this
+section is used by the steps of an onboarding that an earlier `lgs` started
+([internal/onboard](../internal/onboard)).
 
 | Relied on | Used for |
 |---|---|

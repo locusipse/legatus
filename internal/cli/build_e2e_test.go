@@ -239,8 +239,8 @@ func (w *world) listedByTheInstall(list string) {
 		folder, program string
 		workflows       []string
 	}{
-		"legatus": {"work", "lgs", []string{"assess", "build", "catch-up", "onboard", "repair"}},
-		"forma":   {"forma", "forma", []string{"extract", "queue", "intake"}},
+		"legatus": {"work", "lgs", []string{"assess", "build"}},
+		"forma":   {"forma", "forma", []string{"catch-up", "extract", "intake", "onboard", "queue", "repair"}},
 	} {
 		for _, name := range of.workflows {
 			for kind, path := range map[string]string{"folder": filepath.Join(home, of.folder), "program": filepath.Join(home, "bin", of.program)} {

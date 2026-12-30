@@ -18,6 +18,7 @@ import (
 	"github.com/locusipse/legatus/internal/fakeforma"
 	"github.com/locusipse/legatus/internal/fakehost"
 	"github.com/locusipse/legatus/internal/faketerm"
+	"github.com/locusipse/legatus/internal/testenv"
 )
 
 // commandEnv makes the test binary run as lgs.
@@ -33,6 +34,7 @@ func TestMain(m *testing.M) {
 	if os.Getenv(commandEnv) != "" {
 		os.Exit(Run(context.Background(), os.Args[1:], os.Stdout, os.Stderr, "test"))
 	}
+	testenv.Clear()
 	os.Exit(m.Run())
 }
 

@@ -898,23 +898,3 @@ func TestAnOpenBuildIsStoppedWithAnOlderCenturion(t *testing.T) {
 		t.Fatal(code, out)
 	}
 }
-
-// Repair and catch-up read a design with forma's change commands too, and an
-// older Forma is refused as for a build.
-func TestAFormaWithoutChangeStopsRepairAndCatchUp(t *testing.T) {
-	for _, command := range []string{"repair", "catch-up"} {
-		t.Run(command, func(t *testing.T) {
-			b := newBuilds(t)
-			if err := os.Rename(b.root+"/bin/forma", b.root+"/bin/forma-new"); err != nil {
-				t.Fatal(err)
-			}
-			b.write("bin/forma", "#!/bin/sh\n[ \"$1\" = change ] && { echo 'forma: unknown command \"change\"' >&2; exit 2; }\nexec '"+b.root+"/bin/forma-new' \"$@\"\n", 0o755)
-			b.linked.link("pinned", "changed", 1)
-			code, out := b.run(b.code, command, "app")
-			if code != run.ExitOld || !strings.Contains(out, "forma is too old for this: it has no 'forma change apply'") ||
-				!strings.Contains(out, "lgs update") || len(b.linked.d.Runs()) != 0 {
-				t.Fatal(code, out, b.linked.d.Runs())
-			}
-		})
-	}
-}

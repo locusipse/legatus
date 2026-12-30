@@ -18,10 +18,12 @@ import (
 	"github.com/locusipse/legatus/internal/fetch"
 	"github.com/locusipse/legatus/internal/folders"
 	"github.com/locusipse/legatus/internal/install"
+	"github.com/locusipse/legatus/internal/testenv"
 )
 
 func TestMain(m *testing.M) {
 	services.Main()
+	testenv.Clear()
 	os.Exit(m.Run())
 }
 

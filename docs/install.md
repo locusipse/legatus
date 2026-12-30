@@ -7,7 +7,7 @@
 | Path | Holds | Removed by uninstall |
 |---|---|---|
 | `bin/lgs` | The program | yes |
-| `bin/<name>` | One launcher per program: a shell script that sets the tool's home (Forma's and Planar's also name the install's Centurion and Planar Explorer as installed defaults, which their settings override; Planar Explorer's names the programs it runs) and runs the program of the current release | yes, if unchanged |
+| `bin/<name>` | One launcher per program: a shell script that sets the tool's home (Forma's also Planar's and Centurion's; Forma's and Planar's also name the install's Centurion and Planar Explorer as installed defaults, which their settings override; Planar Explorer's names the programs it runs) and runs the program of the current release | yes, if unchanged |
 | `share/<name>/` | Copies of the components' `share/` entries, such as Centurion's plugin, and Legatus's workflows, its [plugin](../plugins/legatus/README.md) and the licences of the third-party code in `lgs` | yes |
 | `current` | Link to `versions/<release>` | yes |
 | `versions/` | The current release and the one before it, so going back needs no download | yes |
@@ -84,8 +84,8 @@ release that `lgs` and `forma` start themselves:
 
 | Workflows | Folder | Program |
 |---|---|---|
-| `legatus/assess`, `build`, `catch-up`, `onboard`, `repair` | `work/` | `bin/lgs` |
-| `forma/extract`, `queue`, `intake` | `forma/`, Forma's home | `bin/forma` |
+| `legatus/assess`, `build` | `work/` | `bin/lgs` |
+| `forma/catch-up`, `extract`, `intake`, `onboard`, `queue`, `repair` | `forma/`, Forma's home | `bin/forma` |
 
 ```toml
 # Written by lgs: the folder its workflows run in. lgs keeps this table.
@@ -187,7 +187,7 @@ before anything is paid, in either order:
 
 | Updated | Not updated | What happens |
 |---|---|---|
-| Centurion and `lgs` | Forma | `lgs .` stops before it proposes projects: run `lgs update` |
+| Centurion and `lgs` | Forma | a short name of a command that Forma lacks stops before anything is made: run `lgs update` |
 | Forma and `lgs` | Centurion | whatever runs a workflow stops before it starts it: run `lgs update` |
 
 ## The database and going back

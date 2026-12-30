@@ -206,8 +206,9 @@ func (t Tools) Green(ctx context.Context, folder, node string) (Green, error) {
 	return g, err
 }
 
-// uncommitted are the files under the folders of a project that no commit holds
-// as they are, also those that git ignores.
+// uncommitted are the .md files directly in the folders of a project, which
+// 'forma spec' writes and removes, that no commit holds as they are, also those
+// that git ignores.
 func uncommitted(ctx context.Context, folder string, dirs []string) ([]string, error) {
 	args := []string{"status", "--porcelain", "-z", "--no-renames", "--ignored", "--untracked-files=all", "--"}
 	for _, dir := range dirs {
@@ -219,8 +220,11 @@ func uncommitted(ctx context.Context, folder string, dirs []string) ([]string, e
 	}
 	var files []string
 	for _, entry := range strings.Split(string(out), "\x00") {
-		if len(entry) > 3 {
-			files = append(files, entry[3:])
+		if len(entry) <= 3 {
+			continue
+		}
+		if file := entry[3:]; path.Ext(file) == ".md" && slices.Contains(dirs, path.Dir(file)) {
+			files = append(files, file)
 		}
 	}
 	return files, nil

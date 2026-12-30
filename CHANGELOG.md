@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- **`lgs repair`, `lgs catch-up` and `lgs .` are now short names of Forma's
+  `forma repair`, `forma catch-up` and `forma project onboard`**, and `lgs new`
+  of `forma project start`. Options and exit status are Forma's, so scripts that
+  read them see other messages and codes, and a yes given to a `legatus/...`
+  workflow does not carry to `forma/...`. A run that was open goes on for one
+  release ([short names](docs/running.md#short-names-for-formas-commands)).
+- `lgs repair`, `lgs catch-up` and `lgs .` refuse an argument before anything
+  starts: an unknown flag, a value that cannot be read, an empty word and a flag
+  that would do nothing where it is given, such as `--max-cost` for `lgs .` in a
+  repository. `--stop` also stops a run that an earlier `lgs` left open.
+- The `forma` launcher names the install's Planar home too, so the steps of
+  Forma's workflows record projects in the install's registry.
+- `lgs build` counts only the `.md` files of a specs folder as specs that are
+  not committed.
 - `lgs build` changes a design with Forma's own commands. `lgs build`, `lgs
   repair` and `lgs catch-up` need a Forma with `forma change`, and refuse an
   older one before anything starts. A followed answer is one commit, with its

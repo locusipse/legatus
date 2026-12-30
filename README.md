@@ -44,7 +44,7 @@ The install needs `curl` or a signed-in GitHub CLI, and `sha256sum` or
 
 - `git`, with a name and an email to commit with;
 - an agent host, Claude Code or Codex (0.180.0 or later), signed in: `lgs .`,
-  `repair`, `catch-up` and `build` call models, which cost money;
+  `new`, `repair`, `catch-up` and `build` call models, which cost money;
 - on Linux, the system's libcurl, 7.85.0 or later with HTTPS, which Centurion
   links.
 
@@ -65,20 +65,36 @@ If you have an install under `~/.centurion`, read
 | `lgs uninstall` | Removes the programs and keeps each tool's data and settings |
 | `lgs ps` | Lists the running local services |
 | `lgs stop [tool]` | Stops the viewers, open or not, and the daemon if it is idle |
-| `lgs .` | In a repository, opens its project as `forma .` does. In a folder of repositories, makes projects of them: a model proposes, you approve ([running work](docs/running.md#projects-from-a-folder-of-repositories)) |
-| `lgs repair [project]` | Repairs links that point at nothing: a model proposes, you approve. `--all` looks at every project ([running work](docs/running.md#repairing-a-link)) |
-| `lgs catch-up [project]` | Brings a project's pinned links forward, with the fixes it needs, on one approval |
+| `lgs .` | In a repository, `forma .`; in a folder of repositories, `forma project onboard` ([short names](docs/running.md#short-names-for-formas-commands)) |
+| `lgs new [words...]` | `forma project start`: makes a project of this folder from a prompt |
+| `lgs repair [project]` | `forma repair`: repairs links that point at nothing. `--all` looks at every project |
+| `lgs catch-up [project]` | `forma catch-up`: brings a project's pinned links forward |
 | `lgs build [node] [project]` | Builds what of a project's design is not built: plans it, rehearses it, asks you before it starts, commits one unit at a time to a new branch, then has a reviewer that wrote none of it read the branch, patches the units whose code breaks their spec and reviews again, at most twice. What the design has to say is asked in Forma, and the next build first drafts the change that follows from your answer, for you to accept. Runs the evals' commands as you, with no sandbox ([running work](docs/running.md#building-a-design)). A [profile](docs/running.md#the-profile) of each repository, drafted by a model and approved by you, says how long each may take and which are heavy and wait their turn |
 | `lgs config list`, `set`, `unset`, `check` | Lists, sets, unsets and checks the settings of `lgs`, Forma and Planar, through the tool that owns each ([settings](docs/settings.md)). The skill `/legatus:settings` of Legatus's [plugin](plugins/legatus/README.md) proposes values for this machine |
 | `lgs follow <run>` | Shows work that was started and takes your answers; `--stop` stops it ([running work](docs/running.md)) |
 
-Exit codes: 0 done; 1 failed, a broken install,
-nothing installed for the screen to show, or a service left running, work that failed or was stopped, or nothing that could
-be done now; 2 bad arguments; 3 another run holds the home; 4 a tool is too
-old; 5 Centurion does not list what the work needs, or cannot list it; 6 Centurion's daemon does not start or answer; 7 an agent
-host is missing; 8 only a person at a terminal may set this; 127 the tool is
-not installed. A command passed to a tool
-exits with the tool's own code.
+Exit codes of the commands of `lgs` itself: 0 done;
+1 failed, a broken install, nothing installed for the screen to show, or a
+service left running, work that failed or was stopped, or nothing that could be
+done now; 2 bad arguments; 3 another run holds the home; 4 a tool is too old; 5
+Centurion does not list what the work needs, or cannot list it; 6 Centurion's
+daemon does not start or answer; 7 an agent host is missing; 8 only a person at
+a terminal may set this; 127 the tool is not installed. A command passed to a
+tool exits with the tool's own code.
+
+The short names `lgs .`, `lgs new`, `lgs repair` and `lgs catch-up` end with
+Forma's exit status, as Forma is what runs: 0 done or left; 1 failed or
+stopped; 2 usage or I/O error; 3 Centurion or Claude Code cannot be used; 4
+waits for an answer and there is no terminal. Before Forma runs, `lgs` itself
+ends with 2 for an argument it refuses, 4 for a Forma that is too old and 127
+for a missing one (1 for `lgs new` and `lgs .` in a repository). So 4 means
+either of two things; the message says which. A run that an earlier `lgs`
+started ends with the codes of `lgs`, and waits for its answer without a
+terminal too ([runs started before the
+update](docs/running.md#runs-started-before-the-update)).
+
+`lgs repair --stop`, `lgs catch-up --stop` and `lgs . --stop` also stop a run
+that an earlier `lgs` left open.
 
 ## Each tool's home
 

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/locusipse/legatus/internal/testenv"
 	"github.com/locusipse/legatus/internal/tool"
 )
 
@@ -28,6 +29,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	testenv.Clear()
 	os.Exit(m.Run())
 }
 

@@ -21,8 +21,8 @@ import (
 // asked about: those lgs starts itself, and those a forma command starts. A
 // workflow one of them starts is covered by its entry.
 var (
-	legatusOwn = []string{"assess", "build", "catch-up", "onboard", "repair"}
-	formaOwn   = []string{"extract", "queue", "intake"}
+	legatusOwn = []string{"assess", "build"}
+	formaOwn   = []string{"catch-up", "extract", "intake", "onboard", "queue", "repair"}
 )
 
 // An allowing is a tool whose workflows an install allows, the folder and the

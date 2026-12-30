@@ -21,8 +21,7 @@ It depends on the tools; none of them depends on it or names it. It holds work t
 | The plugin for Claude Code and Codex: the skill that proposes settings, its evals | [plugins/legatus](plugins/legatus/README.md), [evals/settings](evals/settings), [docs/contracts.md](docs/contracts.md#legatuss-plugin) |
 | Passing commands to a tool | [internal/route](internal/route) |
 | Starting, following and answering work on Centurion | [docs/running.md](docs/running.md), [internal/run](internal/run) |
-| Link repair and catching up | [docs/running.md](docs/running.md#repairing-a-link), [internal/links](internal/links), [workflows/](workflows) |
-| Projects from a folder of repositories, `lgs .` | [docs/running.md](docs/running.md#projects-from-a-folder-of-repositories), [docs/contracts.md](docs/contracts.md#projects-from-a-folder-of-repositories), [internal/onboard](internal/onboard), [internal/cli/onboard.go](internal/cli/onboard.go) |
+| Forma's commands under lgs's names (`repair`, `catch-up`, `.`, `new`), and runs left from before | [docs/running.md](docs/running.md#short-names-for-formas-commands), [internal/cli/short.go](internal/cli/short.go), [internal/cli/legacy.go](internal/cli/legacy.go), [internal/onboard](internal/onboard), [internal/links](internal/links), [workflows/](workflows) |
 | Building, reviewing and fixing a design, `lgs build`, its workflows and rehearsal | [docs/running.md](docs/running.md#building-a-design), [docs/contracts.md](docs/contracts.md#what-a-build-reads-and-writes), [internal/build](internal/build) (fixing: [fix.go](internal/build/fix.go); what a person decides: [steer.go](internal/build/steer.go), [asked.go](internal/links/asked.go), [answers.go](internal/links/answers.go)), [internal/cli/build.go](internal/cli/build.go), [workflows/build](workflows/build), [workflows/build-unit](workflows/build-unit), [workflows/build-draft](workflows/build-draft), [workflows/review](workflows/review), [internal/standin](internal/standin) |
 | A project's profile and the step that drafts it | [docs/running.md](docs/running.md#the-profile), [internal/profile](internal/profile), [internal/cli/profile.go](internal/cli/profile.go), [workflows/assess](workflows/assess), [workflows/assess-draft](workflows/assess-draft) |
 | Running a tool's command, git, and wording a project's text | [internal/tool](internal/tool) |
@@ -64,8 +63,8 @@ With `LGS_E2E_CENTURION` and `LGS_E2E_CENTURIOND` naming a built
 Centurion's programs, `go test` also installs, starts and follows runs against
 them, in temporary homes; `LGS_E2E_CENTURION` alone runs every workflow's
 rehearsal. With `LGS_E2E_FORMA` and `LGS_E2E_PLANAR` too,
-`lgs repair` and `lgs catch-up` run on two linked projects, `lgs .` on a
-folder of repositories, and `lgs build` through to a built branch, with a
+`lgs repair`, `lgs catch-up` and `lgs .` run on two linked projects and a
+folder of repositories, also for runs an earlier `lgs` left open, and `lgs build` through to a built branch, with a
 stand-in for the model. With the last two alone, `internal/onboard` runs its apply tests
 on them. With `LGS_E2E_PAGE` naming a checkout of Planar Explorer,
 `LGS_E2E_PLANAR` and a `LGS_E2E_FORMA` built with its viewer,

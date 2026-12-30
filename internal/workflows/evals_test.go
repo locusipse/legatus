@@ -10,12 +10,14 @@ import (
 	"testing"
 
 	"github.com/locusipse/legatus/internal/fakehost"
+	"github.com/locusipse/legatus/internal/testenv"
 )
 
 func TestMain(m *testing.M) {
 	if os.Getenv(fakehost.Env) != "" {
 		os.Exit(fakehost.Main())
 	}
+	testenv.Clear()
 	os.Exit(m.Run())
 }
 
@@ -71,7 +73,7 @@ func grouping(projects string) fakehost.Onboard {
 }
 
 // evalled are the workflows with an eval beside their model steps.
-var evalled = []string{"repair-propose", "catch-up-draft", "onboard-propose", "assess-draft", "build-unit", "review", "build-draft"}
+var evalled = []string{"assess-draft", "build-unit", "review", "build-draft"}
 
 // unrecorded says that an eval has no recordings, or "".
 func unrecorded(folder string) string {

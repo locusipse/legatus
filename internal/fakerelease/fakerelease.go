@@ -141,7 +141,7 @@ func WithoutPlanarExplorer(c Components) Components {
 // Own are the workflows of Legatus that lgs starts itself, and Children those
 // one of them starts.
 var (
-	Own      = []string{"assess", "build", "catch-up", "onboard", "repair"}
+	Own      = []string{"assess", "build"}
 	Children = []string{"build-unit", "review", "build-draft"}
 )
 
@@ -182,13 +182,16 @@ if [ "${1:-}" = workflows ]; then
   echo '{"schema_version": 1, "prefix": "forma"}' >"$d/workflows.json"
   sum() { { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -d' ' -f1; }
   out=
-  for w in extract extract-draft queue queue-brief queue-group intake intake-draft; do
+  for w in extract extract-draft queue queue-brief queue-group intake intake-draft repair repair-propose catch-up catch-up-draft onboard onboard-propose; do
     mkdir -p "$d/$w"
     c=
     case $w in
       extract) c='"forma/extract-draft@1"' ;;
       queue) c='"forma/queue-brief@1","forma/queue-group@1"' ;;
       intake) c='"forma/intake-draft@1"' ;;
+      repair) c='"forma/repair-propose@1"' ;;
+      catch-up) c='"forma/catch-up-draft@1"' ;;
+      onboard) c='"forma/onboard-propose@1"' ;;
     esac
     printf '{\n"name": "%s",\n"version": 1,\n"entry": "main.lua",\n"children": [%s]\n}\n' "$w" "$c" >"$d/$w/bundle.json"
     echo "-- $w of `+of+` for ${FORMA_LAUNCHER:-no launcher}" >"$d/$w/main.lua"
