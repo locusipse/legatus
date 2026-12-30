@@ -66,14 +66,32 @@ func refusedBy(out []byte) *refusal {
 	return &refusal{r.Refused, r.Why}
 }
 
+// The kinds of refusal of forma's that lgs tells apart: edits that cannot be
+// made, which other edits may, and a change that is half made.
+const (
+	refusedEdits    = "edits"
+	refusedCutShort = "cut-short"
+)
+
 // design runs forma change try, apply or propose on the project.
 func (t Tools) design(ctx context.Context, verb string, p Project, c designChange) (designAnswer, error) {
+	return t.designIn(ctx, nil, verb, p, c)
+}
+
+// designIn is design with env as forma's environment; nil is this process's.
+func (t Tools) designIn(ctx context.Context, env []string, verb string, p Project, c designChange) (designAnswer, error) {
 	var a designAnswer
 	data, err := json.Marshal(c)
 	if err != nil {
 		return a, err
 	}
-	out, err := run(ctx, data, t.Forma, "change", verb, "--project", p.ID, "-")
+	args := []string{"change", verb, "--project", p.ID, "-"}
+	var out []byte
+	if env == nil {
+		out, err = run(ctx, data, t.Forma, args...)
+	} else {
+		out, err = tool.RunEnv(ctx, env, data, t.Forma, args...)
+	}
 	if no := refusedBy(out); no != nil {
 		return a, no
 	}
@@ -86,6 +104,29 @@ func (t Tools) design(ctx context.Context, verb string, p Project, c designChang
 	return a, nil
 }
 
+// HalfMade fails, in forma's words, when a change of the design is half made
+// and forma does not put it back, as when the person has since edited what it
+// wrote. It asks forma to try no change, which writes nothing.
+func (t Tools) HalfMade(ctx context.Context, p Project) error {
+	out, err := run(ctx, []byte("{}"), t.Forma, "change", "try", "--project", p.ID, "-")
+	no := refusedBy(out)
+	switch {
+	case no == nil && err != nil:
+		return fmt.Errorf("forma change try: %w", err)
+	case no == nil || no.Kind != refusedCutShort:
+		return nil // it refuses to try nothing
+	}
+	// What it says as it tries to put it back names the files in the way.
+	if err != nil {
+		for line := range strings.Lines(err.Error()) {
+			if why, forma := strings.CutPrefix(strings.TrimSpace(line), "forma: "); forma && strings.Contains(why, " is not put back (") {
+				return errors.New(why)
+			}
+		}
+	}
+	return no
+}
+
 // A readNode is a node of a design as forma change read gives it.
 type readNode struct {
 	ID       string          `json:"id"`
@@ -96,10 +137,11 @@ type readNode struct {
 }
 
 // homeOf is the environment in which forma knows the copy in folder as the only
-// project of its home, with no repository.
+// project of its home, with no repository, and tells planar nothing of it.
 func homeOf(folder string) []string {
-	return append(slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, "FORMA_HOME=") }),
-		"FORMA_HOME="+filepath.Dir(filepath.Dir(folder)))
+	return append(slices.DeleteFunc(os.Environ(), func(v string) bool {
+		return strings.HasPrefix(v, "FORMA_HOME=") || strings.HasPrefix(v, "FORMA_PLANAR=")
+	}), "FORMA_HOME="+filepath.Dir(filepath.Dir(folder)), "FORMA_PLANAR=off")
 }
 
 // nodes reads the design of a copy of p: what is committed there.

@@ -717,7 +717,9 @@ A question always has the option "Leave the design as it is: the finding is
 turned down." Its text names the finding, the units and the commit it was found
 at. Each is a commit of its own in the project's folder, which Forma makes; what
 you have not committed there stays as it is, also what you wrote into an open
-question. A run that is cut short asks nothing twice.
+question. A run that is cut short asks nothing twice. What such a run wrote and
+did not commit, when it is asked now in other words, stays as it is: the run says
+so beside the decision, and you commit it.
 
 The run then ends **waiting**: it names each decision and the commands that make
 it, and the branch is not ready to merge. The command exits 0, and the result's
@@ -747,10 +749,14 @@ Then run `lgs build` again:
 - **Any other answer**: before anything is planned, a model with no tool drafts
   the change of the design that follows. Forma tries it, and you see it and
   accept it. Forma then makes it in one commit, with a decision that cites the
-  question and with the specs. A spec it would write that is not committed stops
-  it: commit or restore it. A stop that comes while Forma makes the change does
-  not undo it. A reason with a
-  rejection asks for another draft. When you do not accept one, nothing is
+  question and with the specs. A spec it would write that is not committed, and
+  holds something else than it would write, stops it: commit or restore it. What
+  the decisions themselves write is looked at before a model drafts, the rest
+  with the draft. A stop that comes while Forma makes the change does not undo
+  it: `lgs build --stop` waits for it and names the commit. A reason with a
+  rejection asks for another draft. A draft that Forma refuses for its edits is
+  drafted again; any other refusal ends the run with Forma's words. When you do
+  not accept one, nothing is
   built, and the next `lgs build` drafts again. After it the run plans and asks
   its own question. Drafting takes at most three turns of 0.50 USD, inside the
   limit; what it typically costs is printed before the run starts. A node over
@@ -837,7 +843,10 @@ fails without saying its cost is charged its whole limit.
 
 The change of the design that follows from an answer in a build is Forma's,
 which makes it whole or not at all: the next `forma` command ends one that was
-cut short. What follows is of the applies of `lgs repair` and `lgs catch-up`,
+cut short. `lgs build`, `lgs repair` and `lgs catch-up` say when Forma has put
+one back on the way. When Forma cannot, as when you have edited a file of it
+since, `lgs build` starts nothing and shows Forma's words, which say the way out:
+do not write the specs over your edit before you have followed it. What follows is of the applies of `lgs repair` and `lgs catch-up`,
 and of what an earlier `lgs build` left half made.
 
 An apply writes down in `work/applying/` of the Legatus home what it is about to

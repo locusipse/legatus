@@ -50,6 +50,9 @@ func RunEnv(ctx context.Context, env []string, stdin []byte, program string, arg
 	var errw bytes.Buffer
 	cmd.Stderr = &errw
 	out, err := cmd.Output()
+	if err == nil {
+		Tell(ctx, errw.String())
+	}
 	if err != nil {
 		said := strings.TrimSpace(errw.String())
 		if said == "" {
@@ -58,6 +61,24 @@ func RunEnv(ctx context.Context, env []string, stdin []byte, program string, arg
 		return out, errors.New(said)
 	}
 	return out, nil
+}
+
+type tellingKey struct{}
+
+// Telling has each command run under ctx that succeeds give tell the lines it
+// wrote on stderr, which are otherwise dropped.
+func Telling(ctx context.Context, tell func(line string)) context.Context {
+	return context.WithValue(ctx, tellingKey{}, tell)
+}
+
+// Tell gives what Telling asked for the lines of stderr, for a command that is
+// not run here.
+func Tell(ctx context.Context, stderr string) {
+	if tell, ok := ctx.Value(tellingKey{}).(func(string)); ok {
+		for line := range strings.Lines(stderr) {
+			tell(strings.TrimSpace(line))
+		}
+	}
 }
 
 // GitEnv is this process's environment without the GIT_ variables, which can

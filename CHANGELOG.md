@@ -8,6 +8,11 @@
   specs, instead of up to three; a stop while Forma makes it no longer undoes
   it; and a question that is open is no longer committed with what you wrote
   into it. A build that waits at its question goes on after the update.
+  A followed answer now also stops at a spec that is not committed and is not
+  what the change writes, where possible before a model drafts. `lgs build`
+  shows Forma's words for a change that it cannot put back, and says when Forma
+  put one back; a draft is paid for again only when its edits were refused; and
+  `lgs build --stop` names an approved change that landed while it stopped.
 - **Every start that names a folder or a program Centurion's `config.toml` does
   not list for that exact workflow waits for you to approve it.** `lgs install`
   lists those of the release's workflows that `lgs` and `forma` start, so those

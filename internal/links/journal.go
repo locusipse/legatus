@@ -24,8 +24,12 @@ import (
 
 // exclusive runs change while no other lgs changes a project.
 func (t Tools) exclusive(ctx context.Context, change func(context.Context) error) error {
-	return tool.Exclusive(ctx, filepath.Join(t.Home, "work", "apply.lock"), change)
+	return tool.Exclusive(ctx, t.lockFile(), change)
 }
+
+// lockFile is held while anything is written into a design, also by a forma
+// that outlives the step that started it.
+func (t Tools) lockFile() string { return filepath.Join(t.Home, "work", "apply.lock") }
 
 // A journal is what is known of a change that has not ended.
 type journal struct {

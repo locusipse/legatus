@@ -128,6 +128,7 @@ func named(ctx context.Context, t build.Tools, node, project *string) (links.Pro
 }
 
 func (a *app) build(ctx context.Context, args *buildArgs) error {
+	ctx = a.tellPutBack(ctx)
 	max := build.DefaultUSD
 	if args.MaxCost == nil && !args.Stop {
 		var err error
@@ -202,6 +203,11 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		a.say("%s", note)
 	}
 
+	// Before what a half made change lacks is said: its advice may write over
+	// what the person has edited since.
+	if err := t.HalfMade(ctx, p); err != nil {
+		return fmt.Errorf("%w; nothing was started", err)
+	}
 	g, err := t.Green(ctx, p.Folder, node)
 	if err != nil {
 		return err
@@ -555,12 +561,21 @@ func (a *app) tidy(ctx context.Context, c *run.Client, t build.Tools, req run.Re
 }
 
 func (a *app) stopBuild(ctx context.Context, c *run.Client, t build.Tools, req run.Request, p links.Project) error {
+	// A change of the design that the person approved is finished though the
+	// build is stopped: what is committed from here on is said.
+	from, unread := t.Head(ctx, p)
+	finishing := func() {
+		if unread == nil {
+			a.sayMade(ctx, t, p, from)
+		}
+	}
 	id, err := c.Active(ctx, req)
 	if err != nil {
 		return err
 	}
 	if id == "" {
 		a.say("no build of %s is under way", p.Name)
+		finishing()
 		a.tidy(ctx, c, t, req, p.ID)
 		return nil
 	}
@@ -573,6 +588,7 @@ func (a *app) stopBuild(ctx context.Context, c *run.Client, t build.Tools, req r
 			break
 		}
 	}
+	finishing()
 	if on, err := c.Active(ctx, req); err != nil || on != "" {
 		a.say("the build has not ended yet: it may still be running a command. Its worktrees stay; 'lgs build --stop' again removes them once it has ended")
 		return nil
@@ -580,6 +596,22 @@ func (a *app) stopBuild(ctx context.Context, c *run.Client, t build.Tools, req r
 	a.tidy(ctx, c, t, req, p.ID)
 	a.say("what it committed stays on its branch; lgs build goes on from it")
 	return nil
+}
+
+// sayMade waits for a change that is being made and says which were.
+func (a *app) sayMade(ctx context.Context, t build.Tools, p links.Project, from string) {
+	commits, on, err := t.MadeSince(ctx, p, from, time.Minute, func() {
+		a.say("a change of the design is still being made: waiting for it")
+	})
+	for _, commit := range commits {
+		a.say("the change of the design that you approved, which follows your answers, was made while the build was being stopped: commit %s in %s", commit, p.Folder)
+	}
+	switch {
+	case on:
+		a.say("a change of the design is still being made in %s: it is not stopped", p.Folder)
+	case err != nil:
+		a.say("whether a change of the design was made cannot be read: %v", err)
+	}
 }
 
 // toolCaches are the folders of compilers and their downloads, which an eval's

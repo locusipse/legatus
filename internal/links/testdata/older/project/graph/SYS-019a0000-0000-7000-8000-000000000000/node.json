@@ -1,0 +1,13 @@
+{
+  "files": [],
+  "forma": "node",
+  "id": "SYS-019a0000-0000-7000-8000-000000000000",
+  "intent": "It is a shelf.",
+  "invariants": [
+    "A book is never lost."
+  ],
+  "kind": "system",
+  "name": "shelf",
+  "parent": "PROD-01a2c77a-59b8-7083-a1a3-39a426a348a9",
+  "version": 1
+}

@@ -6,6 +6,7 @@
 package run
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -31,6 +32,7 @@ import (
 	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/route"
 	"github.com/locusipse/legatus/internal/service"
+	"github.com/locusipse/legatus/internal/tool"
 )
 
 // Exit codes of what can be known before anything is started.
@@ -173,10 +175,15 @@ func (c *Client) command(ctx context.Context, program string, args ...string) ([
 	defer cancel()
 	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.WaitDelay = time.Second
+	var errw bytes.Buffer
+	cmd.Stderr = &errw
 	out, err := cmd.Output()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		return out, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exit.Stderr)))
+		return out, fmt.Errorf("%w: %s", err, strings.TrimSpace(errw.String()))
+	}
+	if err == nil {
+		tool.Tell(ctx, errw.String())
 	}
 	return out, err
 }

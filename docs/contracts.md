@@ -109,7 +109,7 @@ Used by `lgs build` ([internal/build](../internal/build)). `lgs` reads no file
 of Forma's. It imports none of Forma's code.
 
 What a build reads was built and tested against Forma
-`1e37dad1`. An older Forma has no `forma change`, and `lgs build`, `lgs repair`
+`2eb7f779`. An older Forma has no `forma change`, and `lgs build`, `lgs repair`
 and `lgs catch-up` refuse one without it, before anything is paid.
 
 | Relied on | Used for |
@@ -127,7 +127,9 @@ and `lgs catch-up` refuse one without it, before anything is paid.
 | `key` of a unit changes when its spec says something else, or that of a unit it requires, or when the placement gives it another repository, path or language, and not when a node's file has another form | whether a decision still holds. The name of a question also ends in the digest of these keys and that of the finding's title and detail, so what is asked of other specs has another name |
 | `forma units` with `FORMA_HOME` naming a folder whose `projects/` holds a copy of the project: `id` and `key` of each unit, with no repository there | whether the specs of what was asked about say something else since it was decided, or asked while it is open: the keys at the commit that first holds the question or proposal with the status and `answer` it has now, against those of the last commit |
 | A decision that `cites` a question (`ref`), as `forma change read` shows a decision's manifest | whether the change that follows from an answer was made, also of a question that `forma record <folder> <id> answered` closed without `--answer` |
-| `forma change try` and `apply --project P -` with `edits`, `from` (`text`, `statements`), `text`, `undo`, `specs`, and for `try` `green`: the answer has `graph`, `specs` and `green`, and `apply` takes that `graph`, makes one commit and answers `applied`; the same request again answers `before`, with `changed_since` when a file it wrote changed since; exit 1 with `refused` and `why` when nothing is written | drafting and making that change. A spec that `try` names and that is not committed stops it |
+| `forma change try` and `apply --project P -` with `edits`, `from` (`text`, `statements`), `text`, `undo`, `specs`, and for `try` `green`: the answer has `graph`, `specs` and `green`, and `apply` takes that `graph`, makes one commit and answers `applied`; the same request again answers `before`, with `changed_since` when a file it wrote changed since; exit 1 with `refused` and `why` when nothing is written | drafting and making that change. A spec that `try` names, that is not committed and is not what `apply` writes in a copy of the project stops it. Of the refusals, `edits` alone is answered with another draft, and `cut-short` alone may have written something |
+| `forma change try` with `{}` answers `refused` `cut-short` while a change is half made and is not put back, else another refusal; a command that puts one back writes `forma: a change in <folder> was cut short: …` on stderr | stopping a build with Forma's words; telling the person |
+| `forma ask --commit` and `change propose` commit what stands under the name in the same words, and refuse or leave it in other words | saying that a question is left uncommitted |
 | `-h` of `units`, `green`, `results`, `ask` and `change apply` succeeds | refusing an older Forma |
 | A project folder may hold files Forma does not know, in `legatus/`: Forma neither reads nor commits them, and `committed` of `forma units` is of `graph/` alone. Tried against a build of Forma with `project list`, `units`, `green`, `query`, `link list`, `lint`, `fmt`, `spec`, `drop` and `ask -h` | the [profile](running.md#the-profile), `legatus/profile.json` |
 

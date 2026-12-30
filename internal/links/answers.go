@@ -16,8 +16,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/locusipse/legatus/internal/atomicfile"
+	"github.com/locusipse/legatus/internal/tool"
 )
 
 // maxAnswers is how many answers one draft follows; the others are the next
@@ -136,6 +138,29 @@ func (a Answers) summary(x AnswerDraft, rows []string) string {
 	return s.String()
 }
 
+// Blocked fails when no draft for the answers could be made a change of the
+// project as it is, so that none is paid for. It tries the decisions alone, so
+// a spec that only the edits of a draft touch is looked at with the draft.
+func (t Tools) Blocked(ctx context.Context, a Answers) error {
+	change, err := t.answering(ctx, a, AnswerDraft{}, nil)
+	if err != nil {
+		return err
+	}
+	change.Green = nil
+	tried, err := t.design(ctx, "try", a.Project, change)
+	var no *refusal
+	switch {
+	case errors.As(err, &no) && no.Kind == refusedEdits:
+		return nil // the edits of a draft may mend it
+	case errors.As(err, &no):
+		return errors.New("forma refuses it: " + line(no.Why, 2000))
+	case err != nil:
+		return err
+	}
+	change.Graph = tried.Graph
+	return t.theirs(ctx, a.Project, change, tried.Specs)
+}
+
 // checkAnswers is what code and forma say of a draft before a person sees it.
 // change is what forma is then asked to apply.
 func (t Tools) checkAnswers(ctx context.Context, x AnswerDraft) (a Answers, change designChange, _ Checked, _ error) {
@@ -157,7 +182,8 @@ func (t Tools) checkAnswers(ctx context.Context, x AnswerDraft) (a Answers, chan
 	tried, err := t.design(ctx, "try", a.Project, change)
 	var no *refusal
 	if errors.As(err, &no) {
-		return a, change, Checked{Refused: "forma refuses it: " + line(no.Why, 2000)}, nil
+		// Only the edits are the draft's: the next would be refused too.
+		return a, change, Checked{Refused: "forma refuses it: " + line(no.Why, 2000), Stale: no.Kind != refusedEdits}, nil
 	}
 	if err != nil {
 		return a, change, Checked{}, err
@@ -167,7 +193,7 @@ func (t Tools) checkAnswers(ctx context.Context, x AnswerDraft) (a Answers, chan
 		return a, change, Checked{Refused: "forma refuses it: " + line(err.Error(), 2000)}, nil
 	}
 	// Applied, it writes these specs: one that the person changed is theirs.
-	if err := theirs(ctx, a.Project, tried.Specs); err != nil {
+	if err := t.theirs(ctx, a.Project, change, tried.Specs); err != nil {
 		return a, change, Checked{Refused: err.Error(), Stale: true}, nil
 	}
 	summary := a.summary(x, rows)
@@ -226,18 +252,41 @@ func buildable(green []byte) error {
 	return nil
 }
 
-// theirs fails when one of the files differs in the project's folder from its
-// last commit: it is the person's work.
-func theirs(ctx context.Context, p Project, files []string) error {
-	var other []string
+// theirs fails when one of the files that the change writes differs in the
+// project's folder from its last commit and from what the change writes: it is
+// the person's work. forma apply takes a file that holds what it writes.
+func (t Tools) theirs(ctx context.Context, p Project, change designChange, files []string) error {
+	var left []string
 	for _, file := range files {
-		left, err := git(ctx, p.Folder, append([]string{"status", "--porcelain", "--ignored", "--untracked-files=all", "--"}, literal([]string{file})...)...)
+		status, err := git(ctx, p.Folder, append([]string{"status", "--porcelain", "--ignored", "--untracked-files=all", "--"}, literal([]string{file})...)...)
 		if err != nil {
 			return err
 		}
-		if left != "" {
-			other = append(other, file)
+		if status != "" {
+			left = append(left, file)
 		}
+	}
+	if len(left) == 0 {
+		return nil
+	}
+	// What it writes is seen by making it in a copy of what is committed.
+	var other []string
+	err := t.copied(ctx, p, func(folder string) error {
+		if _, err := t.designIn(ctx, homeOf(folder), "apply", p, change); err != nil {
+			other = left // not known to be what would be written
+			return nil
+		}
+		for _, file := range left {
+			wrote, gone := os.ReadFile(filepath.Join(folder, file))
+			there, none := os.ReadFile(filepath.Join(p.Folder, file))
+			if (gone == nil) != (none == nil) || !bytes.Equal(wrote, there) {
+				other = append(other, file)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	if len(other) > 0 {
 		return mine(p, other)
@@ -318,11 +367,18 @@ func (t Tools) followAnswers(ctx context.Context, x AnswerDraft) (out Applied, _
 	if err != nil {
 		return Applied{Why: "nothing was changed: " + line(err.Error(), 2000)}, nil
 	}
-	if _, err = t.design(ctx, "apply", a.Project, change); err == nil {
+	got, err := t.design(ctx, "apply", a.Project, change)
+	switch {
+	case err == nil && got.Applied:
 		return Applied{Applied: true}, nil
+	case err == nil:
+		err = fmt.Errorf("forma answered that it did not make the change: look at %s", a.Project.Folder)
 	}
 	var no *refusal
 	switch {
+	case errors.As(err, &no) && no.Kind == refusedCutShort:
+		// A part of it may be written.
+		return Applied{Why: line(no.Why, 2000)}, nil
 	case errors.As(err, &no):
 		return Applied{Why: "nothing was changed: " + line(no.Why, 2000)}, nil
 	case t.follows(ctx, f):
@@ -341,8 +397,9 @@ func (t Tools) followedBefore(ctx context.Context, x AnswerDraft) bool {
 	}
 	got, err := t.design(ctx, "apply", f.Project, f.Change)
 	switch {
+	// It may have been made all the same.
 	case err != nil:
-		return false
+		return t.follows(ctx, f)
 	// Something else was done to what it wrote since: look whether it is there.
 	case got.ChangedSince:
 		return t.follows(ctx, f)
@@ -354,6 +411,34 @@ func (t Tools) followedBefore(ctx context.Context, x AnswerDraft) bool {
 func (t Tools) follows(ctx context.Context, f follow) bool {
 	cited, err := t.cited(ctx, f.Project)
 	return err == nil && len(f.Cites) > 0 && !slices.ContainsFunc(f.Cites, func(id string) bool { return !cited[id] })
+}
+
+// Head is the last commit of a project's folder.
+func (t Tools) Head(ctx context.Context, p Project) (string, error) { return head(ctx, p) }
+
+// MadeSince waits, at most limit, for what is being written into a design, and
+// gives the commits of p since from that follow answers. waiting is called when
+// there is something to wait for, and on reports that it has not ended.
+func (t Tools) MadeSince(ctx context.Context, p Project, from string, limit time.Duration, waiting func()) (commits []string, on bool, _ error) {
+	lock := t.lockFile()
+	err := tool.WaitFree(ctx, lock, 0)
+	if errors.Is(err, tool.ErrLocked) {
+		waiting()
+		err = tool.WaitFree(ctx, lock, limit)
+	}
+	if on = errors.Is(err, tool.ErrLocked); !on && err != nil {
+		return nil, false, err
+	}
+	list, err := git(ctx, p.Folder, "log", "--format=%h %s", "--grep=^Forma-Change: ", from+"..HEAD")
+	if err != nil {
+		return nil, on, err
+	}
+	for _, commit := range strings.Split(list, "\n") {
+		if hash, subject, _ := strings.Cut(commit, " "); subject == answersMessage {
+			commits = append(commits, hash)
+		}
+	}
+	return commits, on, nil
 }
 
 // generated is the folder of the specs in a project's.

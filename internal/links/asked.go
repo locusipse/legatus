@@ -399,8 +399,11 @@ type Asking struct {
 // Ask writes what is asked into the graph of p, unless something of its name is
 // there, and forma commits it alone: what the person has not committed stays as
 // it is. A proposed change that forma refuses is asked as a question instead.
-func (t Tools) Ask(ctx context.Context, p Project, all []Asking) error {
-	return t.exclusive(ctx, func(ctx context.Context) error {
+//
+// left names those that an earlier try wrote and did not commit and that are
+// asked in other words now: they stay as they are, and the person is told.
+func (t Tools) Ask(ctx context.Context, p Project, all []Asking) (left []string, _ error) {
+	err := t.exclusive(ctx, func(ctx context.Context) error {
 		if _, err := t.recovered(ctx, p.ID); err != nil {
 			return err
 		}
@@ -416,8 +419,12 @@ func (t Tools) Ask(ctx context.Context, p Project, all []Asking) error {
 			done[x.Name] = true
 			if i := slices.IndexFunc(there, func(a Asked) bool { return a.Name == x.Name }); i >= 0 {
 				if there[i].Open() {
-					if err := t.askedAgain(ctx, p, there[i].Kind, x); err != nil {
+					kept, err := t.askedAgain(ctx, p, there[i], x)
+					if err != nil {
 						return err
+					}
+					if kept {
+						left = append(left, x.Name)
 					}
 				}
 				continue
@@ -431,12 +438,15 @@ func (t Tools) Ask(ctx context.Context, p Project, all []Asking) error {
 		}
 		return nil
 	})
+	return left, err
 }
 
 // askedAgain has forma commit what an earlier try wrote and did not commit: the
-// same is asked again. What was asked in other words stays as it is.
-func (t Tools) askedAgain(ctx context.Context, p Project, kind string, x Asking) error {
+// same is asked again. What was asked in other words stays as it is, and it is
+// reported when it is not committed.
+func (t Tools) askedAgain(ctx context.Context, p Project, there Asked, x Asking) (uncommitted bool, _ error) {
 	var err error
+	kind := there.Kind
 	switch {
 	case kind == Question:
 		err = t.question(ctx, p, x)
@@ -444,10 +454,13 @@ func (t Tools) askedAgain(ctx context.Context, p Project, kind string, x Asking)
 		err = t.keepProposal(ctx, p, x)
 	}
 	var no *refusal
-	if errors.As(err, &no) {
-		return nil
+	if err != nil && !errors.As(err, &no) {
+		return false, err
 	}
-	return err
+	// As forma does, only a node that no commit holds is taken as not committed:
+	// what a person wrote into one since is theirs.
+	held, err := git(ctx, p.Folder, "ls-tree", "HEAD", "--", graph+"/"+there.ID+"/node.json")
+	return held == "", err
 }
 
 func (t Tools) question(ctx context.Context, p Project, x Asking) error {

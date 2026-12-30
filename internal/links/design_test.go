@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -121,7 +122,7 @@ func TestAQuestionIsCommittedByForma(t *testing.T) {
 	d := newDesigned(t)
 	d.write("mine.txt", "mine\n")
 	for range 2 {
-		if err := d.tools.Ask(ctx, d.p, []Asking{asking()}); err != nil {
+		if _, err := d.tools.Ask(ctx, d.p, []Asking{asking()}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -138,7 +139,7 @@ func TestAQuestionIsCommittedByForma(t *testing.T) {
 		t.Fatal(err)
 	}
 	head := d.git("rev-parse", "HEAD")
-	if err := d.tools.Ask(ctx, d.p, []Asking{asking()}); err != nil {
+	if _, err := d.tools.Ask(ctx, d.p, []Asking{asking()}); err != nil {
 		t.Fatal(err)
 	}
 	if got := d.git("status", "--porcelain"); d.git("rev-parse", "HEAD") != head || !strings.Contains(got, "text.md") || !strings.Contains(got, "mine.txt") {
@@ -158,7 +159,7 @@ func TestAChangeIsProposedByForma(t *testing.T) {
 			d := newDesigned(t)
 			start := d.git("rev-parse", "HEAD")
 			for range 2 {
-				if err := d.tools.Ask(ctx, d.p, []Asking{asking(DraftEdit{Node: unitID, Manifest: edit})}); err != nil {
+				if _, err := d.tools.Ask(ctx, d.p, []Asking{asking(DraftEdit{Node: unitID, Manifest: edit})}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -177,7 +178,7 @@ func TestAChangeIsProposedByForma(t *testing.T) {
 func (d *designed) answered() AnswerDraft {
 	d.t.Helper()
 	ctx := context.Background()
-	if err := d.tools.Ask(ctx, d.p, []Asking{asking()}); err != nil {
+	if _, err := d.tools.Ask(ctx, d.p, []Asking{asking()}); err != nil {
 		d.t.Fatal(err)
 	}
 	asked, err := d.tools.Asked(ctx, d.p)
@@ -339,6 +340,238 @@ func TestAPersonsSpecStopsTheCheck(t *testing.T) {
 	}
 	got, err := d.tools.FollowAnswers(ctx, x)
 	if data, _ := os.ReadFile(specs[0]); err != nil || got.Applied || string(data) != "mine\n" || d.git("rev-parse", "HEAD") != head {
+		t.Fatal(got, err)
+	}
+}
+
+// answering has forma answer one of its change commands with out and code, and
+// pass every other command on.
+func (d *designed) answering(verb, out string, code int) {
+	d.t.Helper()
+	forma := filepath.Join(d.t.TempDir(), "forma")
+	script := "#!/bin/sh\nif [ \"$1 $2\" = 'change " + verb + "' ]; then cat <<'END'\n" + out + "\nEND\nexit " + strconv.Itoa(code) +
+		"\nfi\nexec '" + os.Getenv("LGS_E2E_FORMA") + "' \"$@\"\n"
+	if err := os.WriteFile(forma, []byte(script), 0o755); err != nil {
+		d.t.Fatal(err)
+	}
+	d.tools.Forma = forma
+}
+
+func refusing(kind string) string {
+	return `{"forma":"change","version":1,"refused":"` + kind + `","why":"an earlier change was cut short in DIR"}`
+}
+
+// Only edits are a draft's fault: any other refusal would be that of the next
+// draft too.
+func TestARefusalNoDraftCuresEndsTheAttempt(t *testing.T) {
+	ctx := context.Background()
+	d := newDesigned(t)
+	x := d.answered()
+	for kind, ends := range map[string]bool{"edits": false, "cut-short": true, "uncommitted": true, "graph-changed": true, "files-changed": true} {
+		d.answering("try", refusing(kind), 1)
+		got, err := d.tools.CheckAnswers(ctx, x)
+		if err != nil || got.OK || got.Stale != ends {
+			t.Error(kind, got, err)
+		}
+	}
+}
+
+func TestNothingWasChangedIsSaidOnlyWhenItIsTrue(t *testing.T) {
+	ctx := context.Background()
+	for kind, unchanged := range map[string]bool{"cut-short": false, "files-changed": true} {
+		d := newDesigned(t)
+		x := d.answered()
+		d.answering("apply", refusing(kind), 1)
+		got, err := d.tools.FollowAnswers(ctx, x)
+		if err != nil || got.Applied || !strings.Contains(got.Why, "cut short") || strings.Contains(got.Why, "nothing was changed") != unchanged {
+			t.Error(kind, got, err)
+		}
+	}
+}
+
+func TestAnAnswerOfNotAppliedIsNotApplied(t *testing.T) {
+	d := newDesigned(t)
+	x := d.answered()
+	d.answering("apply", `{"forma":"change","version":1,"graph":"g","applied":false}`, 0)
+	got, err := d.tools.FollowAnswers(context.Background(), x)
+	if err != nil || got.Applied || got.Why == "" {
+		t.Fatal(got, err)
+	}
+}
+
+// The change was made, and forma fails when it is asked again.
+func TestAReplayThatFailsFindsTheChangeMade(t *testing.T) {
+	ctx := context.Background()
+	d := newDesigned(t)
+	x := d.answered()
+	if got, err := d.tools.FollowAnswers(ctx, x); err != nil || !got.Applied {
+		t.Fatal(got, err)
+	}
+	head := d.git("rev-parse", "HEAD")
+	d.answering("apply", "", 2)
+	got, err := d.tools.FollowAnswers(ctx, x)
+	if err != nil || !got.Applied || d.git("rev-parse", "HEAD") != head {
+		t.Fatal(got, err)
+	}
+}
+
+// A spec that is not committed and holds what the change writes stops nothing:
+// the person ran forma spec after a change of another unit that was committed
+// without its spec.
+func TestASpecThatIsWhatWouldBeWrittenStopsNothing(t *testing.T) {
+	ctx := context.Background()
+	d := newDesigned(t)
+	clock := "LIB-019a0000-0000-7000-8000-000000000002"
+	of := func(intent string) map[string]any {
+		return map[string]any{"intent": intent, "pattern": map[string]any{"name": "plain", "version": "1"},
+			"exposes": []any{map[string]any{"names": []string{"clock"}}}, "invariants": []string{"`true` succeeds"}}
+	}
+	d.node(clock, "library", "clock", "SYS-019a0000-0000-7000-8000-000000000000", of("It is a clock."))
+	d.run(d.p.Folder, d.tools.Forma, "fmt", d.p.Folder)
+	d.run(d.p.Folder, d.tools.Forma, "spec", d.p.Folder)
+	d.commit()
+	x := d.answered()
+	d.node(clock, "library", "clock", "SYS-019a0000-0000-7000-8000-000000000000", of("It tells the time."))
+	d.run(d.p.Folder, d.tools.Forma, "fmt", d.p.Folder)
+	d.commit()
+	d.run(d.p.Folder, d.tools.Forma, "spec", d.p.Folder)
+	if !strings.Contains(d.git("status", "--porcelain"), "clock") {
+		t.Fatal("no spec is left uncommitted:", d.git("status", "--porcelain"))
+	}
+	a, err := d.tools.Answers(ctx, d.p.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.Digest = a.Digest
+	if err := d.tools.Blocked(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	got, err := d.tools.CheckAnswers(ctx, x)
+	if err != nil || !got.OK {
+		t.Fatal(got, err)
+	}
+	if applied, err := d.tools.FollowAnswers(ctx, x); err != nil || !applied.Applied || d.git("status", "--porcelain") != "" {
+		t.Fatal(applied, err, d.git("status", "--porcelain"))
+	}
+}
+
+// A spec that the person changed is found before a draft is paid for.
+func TestAPersonsSpecIsFoundBeforeADraft(t *testing.T) {
+	ctx := context.Background()
+	d := newDesigned(t)
+	d.answered()
+	a, err := d.tools.Answers(ctx, d.p.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.tools.Blocked(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	specs, err := filepath.Glob(filepath.Join(d.p.Folder, "generated", "specs", "*model*.md"))
+	if err != nil || len(specs) != 1 {
+		t.Fatal(specs, err)
+	}
+	if err := os.WriteFile(specs[0], []byte("MY EDIT\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	head := d.git("rev-parse", "HEAD")
+	err = d.tools.Blocked(ctx, a)
+	if err == nil || !strings.Contains(err.Error(), filepath.Base(specs[0])) || !strings.Contains(err.Error(), "not committed") {
+		t.Fatal(err)
+	}
+	if now, _ := os.ReadFile(specs[0]); string(now) != "MY EDIT\n" || d.git("rev-parse", "HEAD") != head {
+		t.Error("lost, or something was committed")
+	}
+}
+
+// A question that an earlier try wrote and did not commit, asked now in other
+// words, stays as it is, and it is reported.
+func TestAQuestionLeftUncommittedInOtherWordsIsReported(t *testing.T) {
+	ctx := context.Background()
+	d := newDesigned(t)
+	earlier := asking()
+	set, err := json.Marshal(map[string]any{"name": earlier.Name, "text": "In earlier words.\n", "about": earlier.About,
+		"options": earlier.Options, "recommend": earlier.Recommend, "undo": earlier.Undo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.run(d.p.Folder, "sh", "-c", `printf %s "$1" | "$2" ask --json "$3" -`, "sh", string(set), d.tools.Forma, d.p.Folder)
+	head := d.git("rev-parse", "HEAD")
+	left, err := d.tools.Ask(ctx, d.p, []Asking{asking()})
+	if err != nil || len(left) != 1 || left[0] != earlier.Name {
+		t.Fatal(left, err)
+	}
+	if d.git("rev-parse", "HEAD") != head || d.git("status", "--porcelain") == "" {
+		t.Error("committed unasked")
+	}
+	// In the same words forma commits it, and there is nothing to say.
+	earlier.Text = "In earlier words.\n"
+	if left, err := d.tools.Ask(ctx, d.p, []Asking{earlier}); err != nil || len(left) != 0 || d.git("status", "--porcelain") != "" {
+		t.Error(left, err, d.git("status", "--porcelain"))
+	}
+}
+
+// A change that forma cannot put back is said in its words.
+func TestAHalfMadeChangeIsSaidInFormasWords(t *testing.T) {
+	ctx := context.Background()
+	d := newDesigned(t)
+	if err := d.tools.HalfMade(ctx, d.p); err != nil {
+		t.Fatal(err)
+	}
+	d.answering("try", refusing("cut-short"), 1)
+	if err := d.tools.HalfMade(ctx, d.p); err == nil || !strings.Contains(err.Error(), "cut short in DIR") {
+		t.Fatal(err)
+	}
+}
+
+// testdata/older is a project with an answered question, and what an lgs before
+// forma's change commands read of it and kept of its draft, with the project at
+// /projects/desk. A build that waits across the update holds such a draft: the
+// same is read now, and the draft is taken.
+func TestADraftOfAnOlderLgsIsStillTaken(t *testing.T) {
+	ctx := context.Background()
+	older := func(name string, into any) {
+		data, err := os.ReadFile(filepath.Join("testdata", "older", name))
+		if err == nil {
+			err = json.Unmarshal(data, into)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	var was Answers
+	var x AnswerDraft
+	older("answers.json", &was)
+	older("draft.json", &x)
+
+	d := newDesigned(t)
+	home := filepath.Join(t.TempDir(), "forma")
+	folder := filepath.Join(home, "projects", "desk")
+	if err := os.CopyFS(folder, os.DirFS(filepath.Join("testdata", "older", "project"))); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "--all"}, {"commit", "-q", "-m", "the graph"}} {
+		d.run(folder, "git", args...)
+	}
+	t.Setenv("FORMA_HOME", home)
+
+	now, err := d.tools.Answers(ctx, was.Project.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The digest holds the folder, which is this run's.
+	at := now
+	at.Project.Folder, at.Digest = was.Project.Folder, ""
+	if got := digest(at); got != x.Digest {
+		a, _ := json.Marshal(at)
+		b, _ := json.Marshal(was)
+		t.Fatalf("the digest is %s, not %s:\n%s\nwas\n%s", got, x.Digest, a, b)
+	}
+	x.Project, x.Digest = was.Project.ID, now.Digest
+	if got, err := d.tools.CheckAnswers(ctx, x); err != nil || !got.OK {
+		t.Fatal(got, err)
+	}
+	if got, err := d.tools.FollowAnswers(ctx, x); err != nil || !got.Applied {
 		t.Fatal(got, err)
 	}
 }

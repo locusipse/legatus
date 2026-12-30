@@ -548,7 +548,11 @@ func TestAFollowedAnswerThatIsCutShort(t *testing.T) {
 				}
 				switch how {
 				case stopped:
-					w.run(repo, w.lgs, "build", "--stop")
+					// A change that lands after the stop was asked for is named.
+					out := flat(w.run(repo, w.lgs, "build", "--stop"))
+					if made := strings.Contains(out, "was made while the build was being stopped: commit "); made != (at == "before the change") {
+						t.Error(made, out)
+					}
 				case step, both:
 					w.killStep(pid)
 				}

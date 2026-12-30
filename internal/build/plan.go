@@ -174,6 +174,11 @@ func (x *step) plan() (any, error) {
 	case refused != nil:
 		return refusal(refused.Refused, refused.Why)
 	}
+	// Before what a half made change lacks is said: its advice may write over
+	// what the person has edited since.
+	if err := x.t.HalfMade(x.ctx, x.u.project()); err != nil {
+		return refusal("uncommitted", tool.Line(err.Error(), 2*maxText))
+	}
 	g, err := x.t.Green(x.ctx, x.u.Project.Folder, x.in.Node)
 	switch {
 	case err != nil:
