@@ -10,12 +10,14 @@ import (
 	"testing"
 
 	"github.com/locusipse/legatus/internal/fakehost"
+	"github.com/locusipse/legatus/internal/testenv"
 )
 
 func TestMain(m *testing.M) {
 	if os.Getenv(fakehost.Env) != "" {
 		os.Exit(fakehost.Main())
 	}
+	testenv.Clear()
 	os.Exit(m.Run())
 }
 

@@ -15,10 +15,12 @@ import (
 	"time"
 
 	fake "github.com/locusipse/legatus/internal/faketools"
+	"github.com/locusipse/legatus/internal/testenv"
 )
 
 func TestMain(m *testing.M) {
 	fake.Main()
+	testenv.Clear()
 	settleWait = 300 * time.Millisecond
 	os.Exit(m.Run())
 }

@@ -253,10 +253,8 @@ func newInstallOf(t *testing.T, tree string, replies fakehost.Replies, flags ...
 
 	release := w.releaseOf(tree, "1", programs, flags...)
 
-	w.env = slices.DeleteFunc(os.Environ(), func(set string) bool {
-		name, _, _ := strings.Cut(set, "=")
-		return slices.Contains([]string{"LEGATUS_HOME", "LEGATUS_REPO", "FORMA_HOME", "PLANAR_HOME", "CENTURION_HOME", "CENTURION_DATABASE", "XDG_CONFIG_HOME", "GIT_CONFIG_GLOBAL"}, name)
-	})
+	// TestMain cleared it of every variable that names a place.
+	w.env = os.Environ()
 	for name, value := range map[string]string{"HOME": root, "PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "TERM": "xterm-256color",
 		"NO_COLOR": "1", "CENTURION_CLAUDE": fakehost.Script(t, root, replies)} {
 		w.setenv(name, value)

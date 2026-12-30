@@ -18,6 +18,7 @@ import (
 
 	fake "github.com/locusipse/legatus/internal/fakerelease"
 	services "github.com/locusipse/legatus/internal/faketools"
+	"github.com/locusipse/legatus/internal/testenv"
 )
 
 // The tests run the built program, as a person would, in a fresh home and
@@ -30,6 +31,7 @@ var platform string
 
 func TestMain(m *testing.M) {
 	services.Main()
+	testenv.Clear()
 	arch := runtime.GOARCH
 	if arch == "amd64" {
 		arch = "x86_64"

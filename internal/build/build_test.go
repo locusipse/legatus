@@ -19,6 +19,7 @@ import (
 
 	"github.com/locusipse/legatus/internal/fakeforma"
 	"github.com/locusipse/legatus/internal/profile"
+	"github.com/locusipse/legatus/internal/testenv"
 )
 
 // What a worker the test program is started as takes for its install.
@@ -36,6 +37,7 @@ func TestMain(m *testing.M) {
 	if os.Getenv(fakeforma.Env) != "" {
 		os.Exit(fakeforma.Main())
 	}
+	testenv.Clear()
 	// No test reads or writes the person's homes or git settings.
 	home, err := os.MkdirTemp("", "lgs-build-test-")
 	if err != nil {
