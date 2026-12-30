@@ -181,21 +181,21 @@ func whole(nodes []UsedBy, left []string, err error) ([]UsedBy, error) {
 }
 
 // usedBy reads the manifests of the nodes that fit in a model turn, room bytes
-// of them in all, and names those that do not. forma shows them beside a drop, so the drop is made in a
-// copy.
+// of them in all, and names those that do not. They are read in a copy, so that
+// they are what is committed.
 func (t Tools) usedBy(ctx context.Context, p Project, ids []string, room int) (out []UsedBy, left []string, err error) {
 	out = []UsedBy{}
 	err = t.copied(ctx, p, func(folder string) error {
-		d, err := t.drop(ctx, folder, "lgs reads the graph.")
+		nodes, err := t.nodes(ctx, p, folder)
 		if err != nil {
 			return err
 		}
-		for _, n := range d.Nodes {
+		for _, n := range nodes {
 			if !slices.Contains(ids, n.ID) {
 				continue
 			}
 			var all map[string]any
-			if err := json.Unmarshal([]byte(n.Manifest), &all); err != nil {
+			if err := json.Unmarshal(n.Manifest, &all); err != nil {
 				return fmt.Errorf("unrecognized manifest of %s: %w", quoted(n.Name), err)
 			}
 			part := map[string]any{}

@@ -84,8 +84,11 @@ func usd(flag string, most float64) (float64, error) {
 // needForma are commands of forma the work uses: an older forma refuses them.
 var needForma = []run.Need{{Tool: "forma", Args: []string{"link", "list", "-h"}}}
 
+// needChange is forma's commands that change a design whole or not at all.
+var needChange = run.Need{Tool: "forma", Args: []string{"change", "apply", "-h"}}
+
 // needLinks is what a workflow on links needs.
-var needLinks = []run.Need{needForma[0], run.NeedsGrants}
+var needLinks = []run.Need{needForma[0], needChange, run.NeedsGrants}
 
 func (a *app) repair(ctx context.Context, args *repairArgs) error {
 	if args.All && args.Project != nil {

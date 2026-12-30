@@ -37,6 +37,7 @@ type buildArgs struct {
 // them.
 var needBuild = append(slices.Clip(needBuildForma), []run.Need{
 	{Tool: "centurion", Args: []string{"delivery", "start", "--help"}, Says: "Usage: centurion delivery start "},
+	needChange,
 	// The pools of slots heavy commands wait in.
 	{Tool: "centurion", Args: []string{"pool", "list", "--help"}, Says: "Usage: centurion pool list "},
 	run.NeedsGrants,

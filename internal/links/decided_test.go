@@ -9,6 +9,15 @@ import (
 	"testing"
 )
 
+// owe leaves what an older lgs left when it was killed before the specs.
+func owe(t Tools, p Project) error {
+	file := t.owedFile(p.ID)
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(file, []byte("{}"), 0o600)
+}
+
 // specWriter is a project folder with git and one spec, a forma that writes
 // that spec from the graph, and specs that are owed.
 func specWriter(t *testing.T) (Tools, Project, func(args ...string) string, func(name, text string)) {
@@ -55,7 +64,7 @@ esac
 		t.Fatal(err)
 	}
 	tools := Tools{Forma: forma, Home: filepath.Join(root, "home")}
-	if err := tools.owe(p); err != nil {
+	if err := owe(tools, p); err != nil {
 		t.Fatal(err)
 	}
 	return tools, p, git, write

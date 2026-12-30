@@ -824,6 +824,20 @@ exit 2
 	}
 }
 
+// A Forma that has no command that changes a design whole is refused before
+// anything starts, and so before anything is paid.
+func TestAFormaWithoutChangeIsRefused(t *testing.T) {
+	b := newBuilds(t)
+	if err := os.Rename(b.root+"/bin/forma", b.root+"/bin/forma-new"); err != nil {
+		t.Fatal(err)
+	}
+	b.write("bin/forma", "#!/bin/sh\n[ \"$1\" = change ] && { echo 'forma: unknown command \"change\"' >&2; exit 2; }\nexec '"+b.root+"/bin/forma-new' \"$@\"\n", 0o755)
+	code, out := b.run(b.code, "build", "app")
+	if code != run.ExitOld || !strings.Contains(out, "forma is too old for this: it has no 'forma change apply'") || len(b.linked.d.Runs()) != 0 {
+		t.Fatal(code, out, b.linked.d.Runs())
+	}
+}
+
 // A daemon that is left running over an update runs the new workflows without
 // what they rely on, so nothing is started on it. A run that is open is still
 // joined.
