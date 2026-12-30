@@ -8,6 +8,8 @@
   read them see other messages and codes, and a yes given to a `legatus/...`
   workflow does not carry to `forma/...`. A run that was open goes on for one
   release ([short names](docs/running.md#short-names-for-formas-commands)).
+- The `forma` launcher names the install's Planar home too, so the steps of
+  Forma's workflows record projects in the install's registry.
 - `lgs build` counts only the `.md` files of a specs folder as specs that are
   not committed.
 - `lgs build` changes a design with Forma's own commands. `lgs build`, `lgs

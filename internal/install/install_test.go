@@ -1011,6 +1011,23 @@ func TestFormaGetsTheInstallsCenturion(t *testing.T) {
 	}
 }
 
+// A step of a workflow of Forma's is told where Planar keeps its registry from
+// what forma has: with nothing said it takes ~/.planar, not the install's.
+func TestFormaGetsTheInstallsPlanarHome(t *testing.T) {
+	f := newFixture(t)
+	c := fake.Standard("1")
+	c["forma"]["bin/forma"] = "#!/bin/sh\necho \"$PLANAR_HOME\"\n"
+	f.install(t, "1", c)
+	for want, env := range map[string]string{f.path("planar"): "PLANAR_HOME=", "/mine": "PLANAR_HOME=/mine"} {
+		cmd := exec.Command(f.path("bin/forma"))
+		cmd.Env = append(os.Environ(), env, "CTRN_CONTROL=/unused")
+		out, err := cmd.CombinedOutput()
+		if err != nil || string(out) != want+"\n" {
+			t.Errorf("%q %v, want %s", out, err, want)
+		}
+	}
+}
+
 func TestAnInstallHoldsThePlugin(t *testing.T) {
 	const skill = "share/legatus/plugins/legatus/skills/settings/SKILL.md"
 	f := newFixture(t)

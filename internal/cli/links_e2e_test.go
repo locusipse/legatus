@@ -400,10 +400,10 @@ func TestRepairAndCatchUpWithTheRealPrograms(t *testing.T) {
 		Repair:  map[string][]fakehost.Repair{"create_order": {{Items: []string{"place_order"}, Why: "it places the order"}}},
 		CatchUp: []fakehost.CatchUp{{Edits: []fakehost.Edit{{Node: "core.basket", Manifest: map[string]any{"intent": "shows the price with its currency"}}}, Why: "a currency"}},
 	})
-	if out := w.run(w.repo, w.lgs, "repair"); !strings.Contains(out, "no link is broken in app") {
+	if out := w.run(w.repo, w.lgs, "repair"); !strings.Contains(out, "No link is broken in app") {
 		t.Fatal(out)
 	}
-	if out := w.run(w.repo, w.lgs, "catch-up", "app"); !strings.Contains(out, "no pinned link of app is behind") {
+	if out := w.run(w.repo, w.lgs, "catch-up", "app"); !strings.Contains(out, "No pinned link of app is behind") {
 		t.Fatal(out)
 	}
 	rest := [][2]string{{"place_order", "places an order from a cart"}, {"cancel_order", "cancels an order"}, {"list_orders", "lists every order"}}

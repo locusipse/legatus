@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -24,7 +25,7 @@ func TestTheScreenWithTheRealPrograms(t *testing.T) {
 	term.Wait("nothing replaces it")
 	term.Send("q")
 	term.Exit()
-	id := followID.FindStringSubmatch(term.Text())[1]
+	id := regexp.MustCompile(`forma repair --run ([0-9a-f-]+)`).FindStringSubmatch(flat(term.Text()))[1]
 
 	screen := w.start()
 	seen(t, screen, 0, `"app"`)
@@ -54,11 +55,16 @@ func TestTheScreenWithTheRealPrograms(t *testing.T) {
 	screen = w.start()
 	seen(t, screen, 0, `"app"`)
 	screen.Send("\t")
-	at = seen(t, screen, 0, "forma repair")
-	seen(t, screen, 0, id) // in the detail, which the list's line may cut
+	// Forma started the run, so only the daemon says what it is.
+	at = seen(t, screen, 0, "1 more unfinished run, 1 waiting for you")
 	if out := w.run(w.repo, w.lgs, "ps"); !strings.Contains(out, "No services are running.") {
 		t.Fatal("looking started a service:\n" + out)
 	}
+	screen.Send("s")
+	at = seen(t, screen, at, "may call models")
+	screen.Send("y")
+	at = seen(t, screen, at, "forma repair")
+	seen(t, screen, 0, id) // in the detail, which the list's line may cut
 	screen.Send("o")
 	at = seen(t, screen, at, "nothing replaces it")
 	decide(screen, true, "")

@@ -44,7 +44,7 @@ The install needs `curl` or a signed-in GitHub CLI, and `sha256sum` or
 
 - `git`, with a name and an email to commit with;
 - an agent host, Claude Code or Codex (0.180.0 or later), signed in: `lgs .`,
-  `repair`, `catch-up` and `build` call models, which cost money;
+  `new`, `repair`, `catch-up` and `build` call models, which cost money;
 - on Linux, the system's libcurl, 7.85.0 or later with HTTPS, which Centurion
   links.
 

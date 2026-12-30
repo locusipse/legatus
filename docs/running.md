@@ -160,6 +160,11 @@ What changed from an earlier `lgs`, for scripts:
   terminal. Before, `lgs` used 4 to 7 for a tool that was too old or a host that
   was missing.
 - `lgs .` no longer says that a repository holds others.
+- The repository of a project made by onboarding starts on git's own default
+  branch, not the one your `init.defaultBranch` names: Forma does not give it to
+  its steps.
+- `lgs` keeps no record of these runs, so with no daemon running its screen
+  counts them in one line until you press `s`.
 - The runs are of `forma/repair`, `forma/catch-up` and `forma/onboard`. A yes
   you gave to `legatus/repair`, `legatus/catch-up` or `legatus/onboard` does not
   carry to them: they are other workflows. An install allows them for the folder

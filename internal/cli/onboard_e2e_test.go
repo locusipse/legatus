@@ -151,10 +151,10 @@ func (w *world) made() {
 	if !slices.Equal(names, want) {
 		w.t.Fatal(names)
 	}
-	// A new project is a repository of the person's: their name, and the
-	// branch they name new ones.
+	// A new project is a repository of the person's, with their name. Forma
+	// gives its steps no init.defaultBranch, so the branch is git's own.
 	for name, p := range all {
-		if who := w.run(p.Folder, "git", "log", "--format=%an <%ae> %cn %D", "-1"); !strings.HasPrefix(who, "t <t@example.invalid> t HEAD -> main") {
+		if who := w.run(p.Folder, "git", "log", "--format=%an <%ae> %cn %D", "-1"); !strings.HasPrefix(who, "t <t@example.invalid> t HEAD -> ") {
 			w.t.Fatal(name, who)
 		}
 	}
@@ -244,7 +244,7 @@ func TestHereStartsFormasExtraction(t *testing.T) {
 	approve(term)
 	term.Wait("Which projects should be extracted")
 	answer(term, "billing")
-	term.Wait("extracting \"billing\"")
+	term.Wait("Extracting \"billing\"")
 	// Forma's own approval, with the share as its limit. It is rejected. The
 	// install has listed Forma's folder and what its workflows name, so nothing
 	// asks to be allowed before it.
