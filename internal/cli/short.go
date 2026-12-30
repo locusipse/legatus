@@ -7,7 +7,9 @@ package cli
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"os/exec"
@@ -15,7 +17,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"github.com/locusipse/legatus/internal/config"
 	"github.com/locusipse/legatus/internal/route"
@@ -32,82 +33,53 @@ type short struct {
 	help  bool
 }
 
-// A flagKind is what a flag takes.
-type flagKind int
-
-const (
-	isSet  flagKind = iota // nothing
-	isName                 // a project or the ID of a run
-	isCost                 // US dollars
-)
-
-var (
-	repairFlags  = map[string]flagKind{"project": isName, "run": isName, "max-cost": isCost, "stop": isSet, "all": isSet}
-	catchUpFlags = map[string]flagKind{"project": isName, "run": isName, "max-cost": isCost, "stop": isSet}
-	onboardFlags = map[string]flagKind{"run": isName, "max-cost": isCost, "stop": isSet}
-)
-
 // refused is an argument that lgs does not take, said before anything starts.
 func refused(name, format string, a ...any) error {
 	return fmt.Errorf("%w: lgs %s: "+format, append([]any{errUsage, name}, a...)...)
 }
 
-// readShort reads the arguments of the short name as forma reads its flags.
-// What the old work left is carried on before forma sees them, so they are all
-// read here first.
-func readShort(name string, args []string, kinds map[string]flagKind) (short, error) {
-	s := short{given: map[string]string{}}
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--" {
-			s.words = append(s.words, args[i+1:]...)
-			break
-		}
-		if len(a) < 2 || a[0] != '-' {
-			s.words = append(s.words, a)
+// readShort reads the arguments of the short name, whose flags are those named,
+// as forma does. What the old work left is carried on before forma sees them,
+// so they are all read here first.
+func readShort(name string, args []string, flags ...string) (s short, err error) {
+	s.given = map[string]string{}
+	set := flag.NewFlagSet(name, flag.ContinueOnError)
+	set.SetOutput(io.Discard)
+	// Each value is read, also of a flag given twice.
+	for _, f := range flags {
+		if f == "stop" || f == "all" {
+			set.BoolFunc(f, "", func(value string) error {
+				on, err := strconv.ParseBool(value)
+				delete(s.given, f)
+				if on {
+					s.given[f] = "true"
+				}
+				return err
+			})
 			continue
 		}
-		flag, value, joined := strings.Cut(strings.TrimPrefix(a[1:], "-"), "=")
-		if flag == "h" || flag == "help" {
-			s.help = true
-			return s, nil
-		}
-		kind, ok := kinds[flag]
-		switch {
-		case !ok:
-			return s, refused(name, "it has no flag %s", tool.Quoted(a))
-		case kind == isSet:
-			on := true
-			if joined {
-				var err error
-				if on, err = strconv.ParseBool(value); err != nil {
-					return s, refused(name, "%s is true or false", tool.Quoted(a))
+		set.Func(f, "", func(value string) (err error) {
+			s.given[f] = value
+			switch {
+			case value == "" || strings.HasPrefix(value, "-"):
+				err = errors.New("it needs a value")
+			case f == "max-cost":
+				if s.cost, err = usd(value, math.MaxFloat64); err != nil {
+					err = fmt.Errorf("it takes US dollars, at least %.2f", leastUSD)
 				}
 			}
-			delete(s.given, flag)
-			if on {
-				s.given[flag] = ""
-			}
-			continue
-		case !joined && i+1 == len(args):
-			return s, refused(name, "%s needs a value", a)
-		case !joined:
-			i++
-			value = args[i]
-		}
-		switch kind {
-		case isName:
-			if value == "" || strings.HasPrefix(value, "-") {
-				return s, refused(name, "--%s needs a value, not %s", flag, tool.Quoted(value))
-			}
-		case isCost:
-			cost, err := usd(value, math.MaxFloat64)
-			if err != nil {
-				return s, err
-			}
-			s.cost = cost
-		}
-		s.given[flag] = value
+			return err
+		})
+	}
+	// Flags may follow a word.
+	for err = set.Parse(args); err == nil && set.NArg() > 0; err = set.Parse(set.Args()[1:]) {
+		s.words = append(s.words, set.Arg(0))
+	}
+	if errors.Is(err, flag.ErrHelp) {
+		s.help = true
+		return s, nil
+	} else if err != nil {
+		return s, refused(name, "%v", err)
 	}
 	return s, nil
 }
@@ -124,6 +96,8 @@ func (s short) forLinks(name string) error {
 	switch {
 	case len(s.words) > 1 || s.has("project") && len(s.words) > 0:
 		return refused(name, "give one project")
+	case len(s.words) == 1 && (s.words[0] == "" || strings.HasPrefix(s.words[0], "-")):
+		return refused(name, "%s names no project", tool.Quoted(s.words[0]))
 	case s.has("all") && project:
 		return refused(name, "give a project or --all, not both")
 	case s.has("run") && (project || s.has("all") || s.has("stop") || s.has("max-cost")):
@@ -138,6 +112,8 @@ func (s short) forOnboard() error {
 	switch {
 	case len(s.words) > 1:
 		return refused(".", "give one folder")
+	case len(s.words) == 1 && s.words[0] == "":
+		return refused(".", "an empty word names no folder")
 	case s.has("run") && (len(s.words) > 0 || s.has("stop") || s.has("max-cost")):
 		return refused(".", "--run shows that run: give nothing else with it")
 	case s.has("stop") && s.has("max-cost"):
@@ -160,9 +136,9 @@ func (a *app) short(ctx context.Context, name string, args []string) int {
 	var err error
 	switch name {
 	case "repair":
-		err = a.links(ctx, "repair", repairWork, repairFlags, args)
+		err = a.links(ctx, "repair", repairWork, args, "project", "run", "max-cost", "stop", "all")
 	case "catch-up":
-		err = a.links(ctx, "catch-up", catchUpWork, catchUpFlags, args)
+		err = a.links(ctx, "catch-up", catchUpWork, args, "project", "run", "max-cost", "stop")
 	case "new":
 		err = a.newProject(ctx, args)
 	default:
@@ -173,15 +149,12 @@ func (a *app) short(ctx context.Context, name string, args []string) int {
 
 // links runs `forma repair` or `forma catch-up`. The project is a word here and
 // a flag there.
-func (a *app) links(ctx context.Context, name, work string, kinds map[string]flagKind, args []string) error {
-	s, err := readShort(name, args, kinds)
+func (a *app) links(ctx context.Context, name, work string, args []string, flags ...string) error {
+	s, err := readShort(name, args, flags...)
 	if err != nil {
 		return err
 	}
 	argv := append([]string{name}, args...)
-	if !s.has("project") && len(s.words) > 0 {
-		argv = append([]string{name}, translated(args, s.words[0])...)
-	}
 	if s.help {
 		return a.forma(ctx, nil, argv)
 	}
@@ -195,35 +168,22 @@ func (a *app) links(ctx context.Context, name, work string, kinds map[string]fla
 	if done, err := a.leftOnLinks(ctx, t, work, s); done || err != nil {
 		return err
 	}
-	return a.forma(ctx, []string{name}, argv)
-}
-
-// translated is args with the word, where it first stands alone, as --project.
-func translated(args []string, word string) []string {
-	var out []string
-	done, value := false, false
-	for _, a := range args {
-		switch {
-		case value:
-			value = false
-		case a == "--" && !done:
-			continue
-		case len(a) > 1 && a[0] == '-':
-			name := strings.TrimPrefix(a[1:], "-")
-			value = name == "run" || name == "max-cost" || name == "project"
-		case a == word && !done:
-			out, done = append(out, "--project"), true
+	if len(s.words) > 0 {
+		argv = []string{name, "--project=" + s.words[0]}
+		for _, f := range flags {
+			if value, ok := s.given[f]; ok {
+				argv = append(argv, "--"+f+"="+value)
+			}
 		}
-		out = append(out, a)
 	}
-	return out
+	return a.forma(ctx, []string{name}, argv)
 }
 
 // here runs `lgs .`: `forma .` in a repository, and `forma project onboard`
 // elsewhere.
 func (a *app) here(ctx context.Context, args []string) error {
 	command := []string{"project", "onboard"}
-	s, err := readShort(".", args, onboardFlags)
+	s, err := readShort(".", args, "run", "max-cost", "stop")
 	if err != nil {
 		return err
 	}
@@ -277,98 +237,17 @@ func (a *app) here(ctx context.Context, args []string) error {
 	return a.forma(ctx, command, argv)
 }
 
-// newProject runs `forma project start`. The words of a prompt are given in a
-// file that forma opens: one that starts with a dash is no flag there, and
-// standard input stays the terminal that the questions are asked on.
+// newProject runs `forma project start`, which reads its own arguments and
+// refuses what it does not take before anything is made.
 func (a *app) newProject(ctx context.Context, args []string) error {
+	// But an empty --file it takes as none given, and goes on with the words.
+	for i, x := range args {
+		if x == "--file=" || x == "-file=" || x == "" && i > 0 && (args[i-1] == "--file" || args[i-1] == "-file") {
+			return refused("new", "--file needs a value")
+		}
+	}
 	command := []string{"project", "start"}
-	var flags, words []string
-	file, dash := false, false
-	for i := 0; i < len(args); i++ {
-		x := args[i]
-		if x == "--" {
-			words = append(words, args[i+1:]...)
-			break
-		}
-		if x == "-" {
-			dash = true
-		}
-		if len(x) < 2 || x[0] != '-' {
-			words = append(words, x)
-			continue
-		}
-		name, value, joined := strings.Cut(strings.TrimPrefix(x[1:], "-"), "=")
-		switch name {
-		case "h", "help":
-			return a.forma(ctx, nil, append(command, "-h"))
-		case "name", "max-cost", "file":
-		default:
-			return fmt.Errorf("%w: %s is read as a flag, and lgs new has none of that name; put -- before the words of a prompt that start with a dash",
-				errUsage, tool.Quoted(x))
-		}
-		file = file || name == "file"
-		flags = append(flags, x)
-		if !joined {
-			if i+1 == len(args) {
-				return fmt.Errorf("%w: %s needs a value", errUsage, x)
-			}
-			i++
-			value = args[i]
-			flags = append(flags, value)
-		}
-		if value == "" {
-			return fmt.Errorf("%w: --%s needs a value", errUsage, name)
-		}
-		if name == "max-cost" {
-			// forma intake takes no more.
-			if cost, err := usd(value, math.MaxFloat64); err != nil || cost > mostIntakeUSD {
-				return refused("new", "--max-cost takes US dollars, from %.2f to %.0f", leastUSD, mostIntakeUSD)
-			}
-		}
-	}
-	switch {
-	case file && len(words) > 0:
-		return fmt.Errorf("%w: give one prompt: words, --file or standard input, not two", errUsage)
-	case dash && len(words) > 1:
-		return fmt.Errorf("%w: give one prompt: a word - alone means standard input; quote the whole prompt to keep the - in it", errUsage)
-	}
-	argv := append(command, flags...)
-	switch {
-	case dash:
-		argv = append(argv, "-")
-	case len(words) > 0:
-		path, err := given(strings.Join(words, " "))
-		if err != nil {
-			return fmt.Errorf("hand forma the prompt: %w; nothing was made", err)
-		}
-		argv = append(argv, "--file", path)
-	}
-	return a.forma(ctx, command, argv)
-}
-
-// given is a path at which the program that replaces this one reads text: an
-// open file that has no name, so nothing is left behind.
-func given(text string) (string, error) {
-	f, err := os.CreateTemp("", "lgs-prompt-*")
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	if err := os.Remove(f.Name()); err != nil {
-		return "", err
-	}
-	if _, err := f.WriteString(text); err != nil {
-		return "", err
-	}
-	if _, err := f.Seek(0, 0); err != nil {
-		return "", err
-	}
-	// The copy stays open in the program that replaces this one.
-	fd, err := syscall.Dup(int(f.Fd()))
-	if err != nil {
-		return "", err
-	}
-	return "/dev/fd/" + strconv.Itoa(fd), nil
+	return a.forma(ctx, command, append(slices.Clone(command), args...))
 }
 
 // forma replaces lgs with forma and argv. When command is given, a forma that

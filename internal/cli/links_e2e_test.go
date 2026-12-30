@@ -427,6 +427,20 @@ func TestRepairAndCatchUpWithTheRealPrograms(t *testing.T) {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// What lgs new does not take, forma refuses before anything is made.
+	for _, args := range [][]string{
+		{"--max-cost", "0.o1", "a desk"}, {"--max-cost", "0.01", "a desk"}, {"--max-cost", "51", "a desk"}, {"--max-cost=", "a desk"},
+		{"--name=", "a desk"}, {"--name"}, {"--list", "a desk"}, {"--file", "note.txt", "a desk"}, {"a", "-", "desk"}, {"- a list", "-"},
+	} {
+		cmd := w.cmd(dir, w.lgs, append([]string{"new"}, args...)...)
+		out, _ := cmd.CombinedOutput()
+		if code := cmd.ProcessState.ExitCode(); code != ExitUsage {
+			t.Error(args, code, string(out))
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+		t.Fatal("something was made")
+	}
 	term := faketerm.Start(t, w.cmd(dir, w.lgs, "new", "--", "- a lending desk"))
 	term.Wait("the prompt is in the inbox of project desk")
 	term.Wait("q leave")

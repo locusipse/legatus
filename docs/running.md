@@ -144,19 +144,24 @@ Forma's (`forma repair -h`, and its
 | `lgs . [options] [folder]` elsewhere | `forma project onboard [options] [folder]`, with `--max-cost` from the `here.max_cost` setting when you set it and give none |
 | `lgs new [--name N] [--max-cost USD] [--file FILE \| words...]` | `forma project start` with the same options |
 
-The words of `lgs new` reach Forma in a file and not as arguments, so a prompt
-that starts with a dash is safe (put `--` before it); the terminal stays yours
-for the questions. A `-` alone, or no words with a pipe, is standard input.
+`lgs new` passes what you type to Forma as it is, and Forma reads it: the words
+are joined by one space, and a `-` alone, or no words with a pipe, is standard
+input. Give a prompt that starts with a dash, or holds a word that does, in
+quotes after `--`, with `--file`, or on standard input: without quotes, such a
+word further on is read as an option.
 
 `FORMA_PLANAR` is set to the install's Planar, unless you set it or Forma's
 settings file has a `planar` line. A Forma without the command is refused
 before anything is made (exit 4): run `lgs update`.
 
-`lgs` reads the arguments before anything starts. It refuses, with exit 2, a
-flag the command does not have, a value that cannot be read (`--max-cost` is at
-least 0.05, and at most 50 for `lgs new`), and a flag that would do nothing
-where it is given: `--max-cost` for `lgs .` in a repository, which calls no
-model, or with `--run` or `--stop`.
+`lgs` reads the arguments of the other three before anything starts, because a
+run of an earlier `lgs` may go on before Forma sees them. It refuses, with exit
+2, a flag the command does not have, a value that cannot be read (`--max-cost`
+is at least 0.05), an empty word, a word that starts with a dash where a project
+is meant, and a flag that would do nothing where it is given: `--max-cost` for
+`lgs .` in a repository, which calls no model, or with `--run` or `--stop`. Of
+`lgs new`, Forma refuses what it does not take before anything is made, and
+`lgs` only an empty `--file`.
 
 What changed from an earlier `lgs`, for scripts:
 

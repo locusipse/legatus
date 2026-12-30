@@ -5,7 +5,6 @@ package cli
 import (
 	"os"
 	"os/exec"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -42,7 +41,6 @@ fi
 printf '%s|' "$@" >"$R/argv"
 echo "$*" >>"$R/calls"
 printf '%s' "${FORMA_PLANAR-unset}" >"$R/planar"
-[ "$1 $2 $3" = "project start --file" ] && case "$4" in /dev/fd/*) cat "$4" >"$R/prompt" ;; esac
 [ "$1 $2 $#" = "project start 2" ] && cat >"$R/prompt"
 [ "$1 $2 $3" = "project start -" ] && cat >"$R/prompt"
 echo "out of forma"
@@ -56,8 +54,6 @@ func (l *linked) note(name string) string {
 	data, _ := os.ReadFile(l.root + "/" + name)
 	return string(data)
 }
-
-var fdFile = regexp.MustCompile(`/dev/fd/[0-9]+`)
 
 // call runs lgs in dir and returns what forma was asked, what was written and
 // the exit code.
@@ -73,7 +69,7 @@ func (l *linked) call(dir, stdin string, args ...string) (argv, out, errw string
 	if _, ok := err.(*exec.ExitError); err != nil && !ok {
 		l.t.Fatal(err)
 	}
-	argv = fdFile.ReplaceAllString(strings.TrimSuffix(l.note("argv"), "|"), "FD")
+	argv = strings.TrimSuffix(l.note("argv"), "|")
 	return argv, stdout.String(), stderr.String(), cmd.ProcessState.ExitCode()
 }
 
@@ -84,14 +80,14 @@ func TestTheShortNamesCallForma(t *testing.T) {
 	l.write("status", "4", 0o600)
 	for _, c := range []struct{ dir, typed, asked string }{
 		{"empty", "repair", "repair"},
-		{"empty", "repair app", "repair|--project|app"},
+		{"empty", "repair app", "repair|--project=app"},
 		{"empty", "repair --all", "repair|--all"},
-		{"empty", "repair --max-cost 2 app", "repair|--max-cost|2|--project|app"},
-		{"empty", "repair app --max-cost=2", "repair|--project|app|--max-cost=2"},
+		{"empty", "repair --max-cost 2 app", "repair|--project=app|--max-cost=2"},
+		{"empty", "repair app --max-cost=2", "repair|--project=app|--max-cost=2"},
 		{"empty", "repair --run run-7", "repair|--run|run-7"},
 		{"empty", "repair --stop --project app", "repair|--stop|--project|app"},
 		{"empty", "catch-up", "catch-up"},
-		{"empty", "catch-up -max-cost 1 app", "catch-up|-max-cost|1|--project|app"},
+		{"empty", "catch-up -max-cost 1 app", "catch-up|--project=app|--max-cost=1"},
 		{"w", ".", "project|onboard"},
 		{"w", "here", "project|onboard"},
 		{"w", ". --max-cost 3", "project|onboard|--max-cost|3"},
@@ -101,9 +97,9 @@ func TestTheShortNamesCallForma(t *testing.T) {
 		{"empty", "new -", "project|start|-"},
 		{"empty", "new --name desk --max-cost 3", "project|start|--name|desk|--max-cost|3"},
 		{"empty", "new --file note.txt", "project|start|--file|note.txt"},
-		{"empty", "new a lending desk", "project|start|--file|FD"},
-		{"empty", "new --name=desk -- --a list", "project|start|--name=desk|--file|FD"},
-		{"empty", "new a --max-cost 3 desk", "project|start|--max-cost|3|--file|FD"},
+		{"empty", "new a lending desk", "project|start|a|lending|desk"},
+		{"empty", "new --name=desk -- --a list", "project|start|--name=desk|--|--a|list"},
+		{"empty", "new a --max-cost 3 desk", "project|start|a|--max-cost|3|desk"},
 	} {
 		argv, out, errw, code := l.call(c.dir, "from a pipe", strings.Fields(c.typed)...)
 		if argv != c.asked || out != "out of forma\n" || errw != "err of forma\n" || code != 4 {
@@ -115,36 +111,12 @@ func TestTheShortNamesCallForma(t *testing.T) {
 	}
 }
 
-// The words of a prompt reach forma as a file it opens, byte for byte, so one
-// that starts with a dash is no flag. Standard input stays what it was.
-func TestThePromptOfNew(t *testing.T) {
+// `lgs new` leaves standard input as it was, for forma to read the prompt from.
+func TestThePromptOfNewFromAPipe(t *testing.T) {
 	l := newShort(t)
-	for _, c := range []struct {
-		args []string
-		want string
-	}{
-		{[]string{"new", "a", "lending", "desk"}, "a lending desk"},
-		{[]string{"new", "--", "--one", "two 日本"}, "--one two 日本"},
-		{[]string{"new", "- a list\nof two"}, "- a list\nof two"},
-		{[]string{"new"}, "from a pipe\r\n  no newline"},
-		{[]string{"new", "-"}, "from a pipe\r\n  no newline"},
-		{[]string{"new", ""}, ""},
-	} {
-		if c.args[len(c.args)-1] == "- a list\nof two" {
-			c.args = []string{"new", "--", "- a list\nof two"}
-		}
-		if _, _, errw, code := l.call("empty", "from a pipe\r\n  no newline", c.args...); code != 0 || l.note("prompt") != c.want {
-			t.Errorf("%q: %d %q %s", c.args, code, l.note("prompt"), errw)
-		}
-	}
-}
-
-func TestNewRefusesWhatWouldBeLost(t *testing.T) {
-	l := newShort(t)
-	for _, typed := range []string{"new --file note.txt word", "new a - b", "new --file note.txt -", "new - a list", "new --list a", "new --name", "new --max-cost"} {
-		argv, _, errw, code := l.call("empty", "x", strings.Fields(typed)...)
-		if code != ExitUsage || argv != "" || errw == "" {
-			t.Errorf("lgs %s: exit %d, asked %q: %s", typed, code, argv, errw)
+	for _, args := range [][]string{{"new"}, {"new", "-"}} {
+		if _, _, errw, code := l.call("empty", "from a pipe\r\n  no newline", args...); code != 0 || l.note("prompt") != "from a pipe\r\n  no newline" {
+			t.Errorf("%q: %d %q %s", args, code, l.note("prompt"), errw)
 		}
 	}
 }
@@ -207,13 +179,17 @@ func TestTheShortNamesRefuseBadArguments(t *testing.T) {
 			"repair --run --stop", "repair --all=perhaps", "repair a b", "repair --all app", "repair --all --project app",
 			"repair --project app shop", "repair --run r --all", "repair --run r app", "repair --run r --stop",
 			"repair --run r --max-cost 2", "repair --stop --max-cost 2",
+			// Forma reads every value of a flag given twice, and so does lgs.
+			"repair --max-cost 0.o1 --max-cost 2", "repair --project= --project app",
 			"catch-up --all", "catch-up --max-cost 1,5", "catch-up a b", "catch-up --run r app", "catch-up --stop --max-cost 2",
-			"new --max-cost 0.o1 a desk", "new --max-cost 0.01 a desk", "new --max-cost 51 a desk", "new --max-cost= a desk",
-			"new --name= a desk", "new --file=",
+			// The other arguments of new are forma's to refuse.
+			"new --file=",
+			// A word after -- is no flag of the command.
+			"repair -- --all", "repair -- --stop", "catch-up -- --stop",
 		},
 		"w": {
 			". --max-cost 0.o1", ". --max-cost 0", ". --max-cost", ". --all", ". --project app", ". --run", ". a b",
-			". --run r --stop", ". --run r a", ". --run r --max-cost 2", ". --stop --max-cost 2", "here --max-cost x",
+			". --run r --stop", ". --run r a", ". --max-cost 0 --max-cost 2", ". --run r --max-cost 2", ". --stop --max-cost 2", "here --max-cost x",
 		},
 		// There is nothing to spend in a repository.
 		"w/a": {". --max-cost 3", ". --max-cost=3"},
@@ -223,6 +199,16 @@ func TestTheShortNamesRefuseBadArguments(t *testing.T) {
 			if code != ExitUsage || argv != "" || out != "" || errw == "" {
 				t.Errorf("lgs %s in %s: exit %d, asked %q, %q %s", typed, dir, code, argv, out, errw)
 			}
+		}
+	}
+}
+
+// An empty word, as an unset variable leaves one, names nothing.
+func TestAnEmptyWordIsRefused(t *testing.T) {
+	l := newShort(t)
+	for _, args := range [][]string{{"repair", ""}, {"catch-up", ""}, {".", ""}, {"new", "--file", "", "a desk"}, {"new", "--file=", "a desk"}} {
+		if argv, _, errw, code := l.call("w", "", args...); code != ExitUsage || argv != "" || errw == "" {
+			t.Errorf("%q: exit %d, asked %q: %s", args, code, argv, errw)
 		}
 	}
 }
@@ -238,12 +224,12 @@ func TestAStuckProjectStopsItsOwnWorkOnly(t *testing.T) {
 		return strings.TrimSpace(l.note("calls")), errw, code
 	}
 	for _, c := range []struct{ typed, asked string }{
-		{"repair app", "repair --project app"},
-		{"catch-up web", "catch-up --project web"},
+		{"repair app", "repair --project=app"},
+		{"catch-up web", "catch-up --project=web"},
 		{"repair --stop", "repair --stop"},
-		{"repair --stop shop", "repair --stop --project shop"},
+		{"repair --stop shop", "repair --project=shop --stop=true"},
 		{"repair --run r", "repair --run r"},
-		{"catch-up --stop shop", "catch-up --stop --project shop"},
+		{"catch-up --stop shop", "catch-up --project=shop --stop=true"},
 	} {
 		if asked, errw, code := calls(c.typed); asked != c.asked || code != 0 {
 			t.Errorf("lgs %s: exit %d, asked %q: %s", c.typed, code, asked, errw)
