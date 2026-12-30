@@ -49,6 +49,13 @@ func TestInstallAndFollowWithARealCenturion(t *testing.T) {
 	comps := fake.WithWorkflows(fake.Standard("1"), "legatus")
 	comps["centurion"]["bin/centurion"] = "#!/bin/sh\nexec '" + centurion + "' \"$@\"\n"
 	comps["centurion"]["bin/centuriond"] = "#!/bin/sh\nexec '" + centuriond + "' \"$@\"\n"
+	// The folder holds only this test's workflow: a real Centurion reads none of
+	// the stand-in's.
+	for name := range comps["legatus"] {
+		if strings.HasPrefix(name, "share/legatus/workflows/") {
+			delete(comps["legatus"], name)
+		}
+	}
 	for _, name := range []string{"workflows.json", "paint/bundle.json", "paint/main.lua"} {
 		data, err := os.ReadFile(filepath.Join("..", "run", "testdata", "workflows", name))
 		if err != nil {
