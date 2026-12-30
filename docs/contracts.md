@@ -41,7 +41,8 @@ committed with what Forma writes, to leave the person's work alone.
 | `forma project list --json`: `id`, `name`, `folder`; it prints the list when a project cannot be read | the folders |
 | `forma query <folder> status`, then `evals <node>`: a promise or budget names what it is about in `subject`, names joined by `, `; a budget's limit is `under` | what a project exposes now |
 | `forma query <folder> node <node>` | what a requiring node says of itself |
-| `forma query <folder> inbox`; `forma drop --name N <folder> -`; `forma intake <folder> <drop>`, with `graph` and each node's `manifest` and `text` | a change set, and reading manifests (on a copy) |
+| `forma query <folder> inbox`; `forma drop --name N <folder> -`; `forma intake <folder> <drop>`, with `graph` and each node's `manifest` and `text` | a change set (on a copy, to read it) |
+| `forma change read --project P`, with `FORMA_HOME` naming a folder whose `projects/` holds a copy of the project: `"forma":"change-read"`, `"version":1` and `nodes` with `id`, `name`, `kind`, `manifest` and `text`; `forma change apply -h` succeeds | reading manifests; refusing an older forma |
 | `forma propose --edits - --from <drop> --json <folder>` with `id`, `applies`, `why`; a `null` key takes it away | a change set |
 | `forma record <folder> <proposal> accepted`, which may commit the accepted change and the proposal, under the subject `Accept: <proposal name>` | applying it; knowing that commit as the change's |
 | `forma link add [--pin] --project P <node> <project> <name>` and `forma link move --project P <node> <item>`, each committing what it writes | the links |
@@ -105,12 +106,11 @@ The repositories themselves are only read, with git, at `HEAD`: `config --get`,
 ### What a build reads and writes
 
 Used by `lgs build` ([internal/build](../internal/build)). `lgs` reads no file
-of Forma's but the generated specs, as [above](#links-between-projects), when
-the change that follows from an answer is made. It imports none of Forma's code.
+of Forma's. It imports none of Forma's code.
 
 What a build reads was built and tested against Forma
-`4f03f4d4d62df605d496c492fc0397c3bea28496`. An older Forma may have no
-`forma ask`, and `lgs build` refuses one without it.
+`1e37dad1`. An older Forma has no `forma change`, and `lgs build`, `lgs repair`
+and `lgs catch-up` refuse one without it, before anything is paid.
 
 | Relied on | Used for |
 |---|---|
@@ -120,15 +120,15 @@ What a build reads was built and tested against Forma
 | `head`, `base`, `from`, `last` of a repository and `built.commit` of a unit, with git's `merge-base` and `rev-list` | what a review reads: from where the build's branch left `head` to its tip, and the units committed in that; whether a recorded review read what is checked out; the units, by the `Forma-Unit` trailer of the branch's commits, that the design no longer has; what a branch owes, by the `Forma-Unit`, `Forma-Key` and `Forma-Finding` trailers of the commits in the history of each repository |
 | `results` of `forma units`, with the graph it is of | the evals that fail on the final code or have no pass of it, and what the reviewer is told of each |
 | `forma results <folder> <file>` | loading what was found; the builder writes the whole file, with what it keeps of the loaded one, as runner `lgs build` |
-| `forma ask --json <folder> -` with `name`, `text`, `about`, `options`, `recommend`, `undo`: writes a question and commits nothing, answers `id`; leaves `graph` and the units' keys as they are | asking what a review leaves to the person |
-| `forma propose --base <copy> --name N --text - --undo U --json <folder> <changed copy>`: a proposed change without a drop; `id`, `applies` | proposing the change that settles a conflict. From a drop, a rejected change would make the drop new again |
+| `forma ask --commit --json <folder> -` with `name`, `text`, `about`, `options`, `recommend`, `undo`: writes a question and commits it alone, answers `id`; one of the same words that is there is the answer, and is committed if it is open and never was; leaves `graph` and the units' keys as they are | asking what a review leaves to the person |
+| `forma change propose --project P -` with `name`, `text`, `undo`, `edits`, `message`: keeps a proposed change in one commit, without a drop, and changes nothing else; answers `proposal`; one of the same name that is there is the answer | proposing the change that settles a conflict. From a drop, a rejected change would make the drop new again |
 | `forma query <folder> status` (`nodes` with `id`, `kind`, `name`) and `forma query <folder> record <id>` (`records` with `status`, `text`, `options`, `answer`, `notes`, `about`) | what was asked before, and what was decided. `about` has the IDs and the names of now. A proposal's is only what it writes, so all the units of its finding are read from the line `Unit IDs:` of the text, which `lgs` wrote: an ID outlives a rename |
 | A question whose `about` names a node that is not there is an error of the graph | what was asked of a deleted unit cannot be lost: the person names another node in it first |
 | `key` of a unit changes when its spec says something else, or that of a unit it requires, or when the placement gives it another repository, path or language, and not when a node's file has another form | whether a decision still holds. The name of a question also ends in the digest of these keys and that of the finding's title and detail, so what is asked of other specs has another name |
 | `forma units` with `FORMA_HOME` naming a folder whose `projects/` holds a copy of the project: `id` and `key` of each unit, with no repository there | whether the specs of what was asked about say something else since it was decided, or asked while it is open: the keys at the commit that first holds the question or proposal with the status and `answer` it has now, against those of the last commit |
-| A decision that `cites` a question (`ref`), as `forma intake` shows a decision's manifest | whether the change that follows from an answer was made, also of a question that `forma record <folder> <id> answered` closed without `--answer` |
-| `forma propose --edits` with an added decision and its statement, `forma record <folder> <id> accepted`, `forma spec <copy>` | drafting and making that change, as `lgs repair` does. The specs are written in a copy of the commit and taken over from there |
-| `-h` of `units`, `green`, `results` and `ask` succeeds | refusing an older Forma |
+| A decision that `cites` a question (`ref`), as `forma change read` shows a decision's manifest | whether the change that follows from an answer was made, also of a question that `forma record <folder> <id> answered` closed without `--answer` |
+| `forma change try` and `apply --project P -` with `edits`, `from` (`text`, `statements`), `text`, `undo`, `specs`, and for `try` `green`: the answer has `graph`, `specs` and `green`, and `apply` takes that `graph`, makes one commit and answers `applied`; the same request again answers `before`, with `changed_since` when a file it wrote changed since; exit 1 with `refused` and `why` when nothing is written | drafting and making that change. A spec that `try` names and that is not committed stops it |
+| `-h` of `units`, `green`, `results`, `ask` and `change apply` succeeds | refusing an older Forma |
 | A project folder may hold files Forma does not know, in `legatus/`: Forma neither reads nor commits them, and `committed` of `forma units` is of `graph/` alone. Tried against a build of Forma with `project list`, `units`, `green`, `query`, `link list`, `lint`, `fmt`, `spec`, `drop` and `ask -h` | the [profile](running.md#the-profile), `legatus/profile.json` |
 
 For the profile, a build also reads each repository with `symbolic-ref`,

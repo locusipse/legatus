@@ -715,8 +715,9 @@ asks you in Forma:
 
 A question always has the option "Leave the design as it is: the finding is
 turned down." Its text names the finding, the units and the commit it was found
-at. Each is a commit of its own in the project's folder; what you have not
-committed there stays as it is. A run that is cut short asks nothing twice.
+at. Each is a commit of its own in the project's folder, which Forma makes; what
+you have not committed there stays as it is, also what you wrote into an open
+question. A run that is cut short asks nothing twice.
 
 The run then ends **waiting**: it names each decision and the commands that make
 it, and the branch is not ready to merge. The command exits 0, and the result's
@@ -744,9 +745,11 @@ Then run `lgs build` again:
 - **A change accepted**: its units are stale. They are built again and the whole
   branch is reviewed.
 - **Any other answer**: before anything is planned, a model with no tool drafts
-  the change of the design that follows. Forma checks it in a copy, as for `lgs
-  repair`, and you see it and accept it. It is then applied and committed, with a
-  decision that cites the question, and the specs are written. A reason with a
+  the change of the design that follows. Forma tries it, and you see it and
+  accept it. Forma then makes it in one commit, with a decision that cites the
+  question and with the specs. A spec it would write that is not committed stops
+  it: commit or restore it. A stop that comes while Forma makes the change does
+  not undo it. A reason with a
   rejection asks for another draft. When you do not accept one, nothing is
   built, and the next `lgs build` drafts again. After it the run plans and asks
   its own question. Drafting takes at most three turns of 0.50 USD, inside the
@@ -831,6 +834,11 @@ For `lgs .` a turn is also at most 1 USD and at most 3 are made; a turn that
 fails without saying its cost is charged its whole limit.
 
 ## A change that is cut short
+
+The change of the design that follows from an answer in a build is Forma's,
+which makes it whole or not at all: the next `forma` command ends one that was
+cut short. What follows is of the applies of `lgs repair` and `lgs catch-up`,
+and of what an earlier `lgs build` left half made.
 
 An apply writes down in `work/applying/` of the Legatus home what it is about to
 change, before it changes it. A change that fails, or that is stopped, is put

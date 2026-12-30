@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `lgs build` changes a design with Forma's own commands. `lgs build`, `lgs
+  repair` and `lgs catch-up` need a Forma with `forma change`, and refuse an
+  older one before anything starts. A followed answer is one commit, with its
+  specs, instead of up to three; a stop while Forma makes it no longer undoes
+  it; and a question that is open is no longer committed with what you wrote
+  into it. A build that waits at its question goes on after the update.
 - **Every start that names a folder or a program Centurion's `config.toml` does
   not list for that exact workflow waits for you to approve it.** `lgs install`
   lists those of the release's workflows that `lgs` and `forma` start, so those
