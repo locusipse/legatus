@@ -96,7 +96,7 @@ func TestTheAnswerOfGreenOfTheContract(t *testing.T) {
 	want := []string{
 		`gap: LIB-01a27f54-f150-72cd-a144-000000000009/node.json:1: "desk-rules" has no accept, invariant, budget or promise [no-evals]`,
 		"open question: which",
-		"spec stale: generated/specs/desk-rules.md (forma spec)",
+		"spec stale: generated/specs/desk-rules.md",
 	}
 	if got := no.Lacking(); !slices.Equal(got, want) {
 		t.Fatalf("got %q\nwant %q", got, want)

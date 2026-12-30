@@ -393,7 +393,7 @@ func TestAQuestionIsAskedOnceOverAKilledDaemon(t *testing.T) {
 // or a proposal in the project.
 func (w *world) wrapAsk() {
 	w.t.Helper()
-	w.write("hook-forma", "case \"$1 $2\" in 'ask --json'|'propose --base') '"+os.Getenv("LGS_E2E_FORMA")+"' \"$@\"; code=$?\n"+
+	w.write("hook-forma", "case \"$1 $2\" in 'ask --commit'|'change propose') '"+os.Getenv("LGS_E2E_FORMA")+"' \"$@\"; code=$?\n"+
 		"if rm '"+w.root+"/hold' 2>/dev/null; then echo x >'"+w.root+"/held'; sleep 4; fi; exit $code ;; esac\n")
 }
 
@@ -514,8 +514,8 @@ func (w *world) followed(t *testing.T, folder, repo string, q asks) {
 }
 
 // The change that follows from an answer is made once and whole, though the
-// run is stopped, or its daemon or its step dies, before or after forma accepts
-// it, or before its specs are written.
+// run is stopped, or its daemon or its step dies, before or after forma makes
+// it.
 func TestAFollowedAnswerThatIsCutShort(t *testing.T) {
 	t.Parallel()
 	const (
@@ -525,23 +525,18 @@ func TestAFollowedAnswerThatIsCutShort(t *testing.T) {
 		both    = "the daemon and the step die"
 	)
 	for at, hows := range map[string][]string{
-		"before the accept": {stopped, step, both},
-		"after the accept":  {stopped, daemon, both},
-		"before the specs":  {stopped, step, both},
+		"before the change": {stopped, step, both},
+		"after the change":  {stopped, daemon, both},
 	} {
 		for _, how := range hows {
 			t.Run(at+", "+how, func(t *testing.T) {
 				w, folder, repo, q := answered(t, saysSo())
-				// In the project's folder: forma also accepts each draft in a copy.
 				hold := "rm '" + w.root + "/slowly' 2>/dev/null; then echo $PPID >'" + w.root + "/applying'; sleep 3; fi"
-				accepts := "if [ \"$1 $2 $4\" = 'record " + folder + " accepted' ]; then "
+				applies := "if [ \"$1 $2\" = 'change apply' ]; then "
 				w.write("hook-forma", map[string]string{
-					"before the accept": accepts + "if " + hold + "; fi\n",
-					"after the accept": accepts + "'" + os.Getenv("LGS_E2E_FORMA") + "' \"$@\"; code=$?; if " + hold +
+					"before the change": applies + "if " + hold + "; fi\n",
+					"after the change": applies + "'" + os.Getenv("LGS_E2E_FORMA") + "' \"$@\"; code=$?; if " + hold +
 						"; exit $code; fi\n",
-					// The specs are written in a copy, the first after the accept.
-					"before the specs": accepts + "'" + os.Getenv("LGS_E2E_FORMA") + "' \"$@\"; code=$?; touch '" + w.root + "/accepted'; exit $code; fi\n" +
-						"if [ \"$1\" = spec ] && [ -f '" + w.root + "/accepted' ]; then if " + hold + "; fi\n",
 				}[at])
 				term := w.begin(repo)
 				says(t, term, "Decided: "+sayIt)
@@ -553,7 +548,9 @@ func TestAFollowedAnswerThatIsCutShort(t *testing.T) {
 				}
 				switch how {
 				case stopped:
-					w.run(repo, w.lgs, "build", "--stop")
+					// The change is named, though it lands after the stop was
+					// asked for, or landed just before.
+					holds(t, flat(w.run(repo, w.lgs, "build", "--stop")), "is made and stays: commit ")
 				case step, both:
 					w.killStep(pid)
 				}

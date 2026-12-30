@@ -1,0 +1,12 @@
+{
+  "forma": "project",
+  "version": 1,
+  "id": "PRJ-01a2c77a-5963-7126-a01a-ca234ca49c40",
+  "name": "desk",
+  "project_version": "0.1.0",
+  "repositories": [
+    {
+      "name": "desk"
+    }
+  ]
+}

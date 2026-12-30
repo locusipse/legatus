@@ -824,6 +824,20 @@ exit 2
 	}
 }
 
+// A Forma that has no command that changes a design whole is refused before
+// anything starts, and so before anything is paid.
+func TestAFormaWithoutChangeIsRefused(t *testing.T) {
+	b := newBuilds(t)
+	if err := os.Rename(b.root+"/bin/forma", b.root+"/bin/forma-new"); err != nil {
+		t.Fatal(err)
+	}
+	b.write("bin/forma", "#!/bin/sh\n[ \"$1\" = change ] && { echo 'forma: unknown command \"change\"' >&2; exit 2; }\nexec '"+b.root+"/bin/forma-new' \"$@\"\n", 0o755)
+	code, out := b.run(b.code, "build", "app")
+	if code != run.ExitOld || !strings.Contains(out, "forma is too old for this: it has no 'forma change apply'") || len(b.linked.d.Runs()) != 0 {
+		t.Fatal(code, out, b.linked.d.Runs())
+	}
+}
+
 // A daemon that is left running over an update runs the new workflows without
 // what they rely on, so nothing is started on it. A run that is open is still
 // joined.
@@ -882,5 +896,25 @@ func TestAnOpenBuildIsStoppedWithAnOlderCenturion(t *testing.T) {
 	code, out := b.run(b.code, "build", "--stop", "app")
 	if code != ExitOK || strings.Contains(out, "too old") {
 		t.Fatal(code, out)
+	}
+}
+
+// Repair and catch-up read a design with forma's change commands too, and an
+// older Forma is refused as for a build.
+func TestAFormaWithoutChangeStopsRepairAndCatchUp(t *testing.T) {
+	for _, command := range []string{"repair", "catch-up"} {
+		t.Run(command, func(t *testing.T) {
+			b := newBuilds(t)
+			if err := os.Rename(b.root+"/bin/forma", b.root+"/bin/forma-new"); err != nil {
+				t.Fatal(err)
+			}
+			b.write("bin/forma", "#!/bin/sh\n[ \"$1\" = change ] && { echo 'forma: unknown command \"change\"' >&2; exit 2; }\nexec '"+b.root+"/bin/forma-new' \"$@\"\n", 0o755)
+			b.linked.link("pinned", "changed", 1)
+			code, out := b.run(b.code, command, "app")
+			if code != run.ExitOld || !strings.Contains(out, "forma is too old for this: it has no 'forma change apply'") ||
+				!strings.Contains(out, "lgs update") || len(b.linked.d.Runs()) != 0 {
+				t.Fatal(code, out, b.linked.d.Runs())
+			}
+		})
 	}
 }

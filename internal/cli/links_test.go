@@ -72,6 +72,7 @@ func newLinked(t *testing.T) *linked {
 	}
 	l.write("bin/forma", `#!/bin/sh
 case "$1 $2" in
+"change apply") [ "$3" = -h ] || exit 2 ;;
 "link list") for a; do [ "$a" = -h ] && exit 0; last=$a; done; cat '`+root+`/links-'$last.json 2>/dev/null || cat '`+root+`/links.json' ;;
 "project list") echo '[{"id":"PRJ-app","name":"app","folder":"`+root+`/app"},{"id":"PRJ-web","name":"web","folder":"`+root+`/app"},{"id":"PRJ-shop","name":"shop","folder":"`+root+`/shop"}]' ;;
 "query `+root+`/app") case "$3" in

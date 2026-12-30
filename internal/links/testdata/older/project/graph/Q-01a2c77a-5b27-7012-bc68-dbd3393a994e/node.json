@@ -1,0 +1,25 @@
+{
+  "forma": "node",
+  "version": 1,
+  "id": "Q-01a2c77a-5b27-7012-bc68-dbd3393a994e",
+  "kind": "question",
+  "name": "silent-00000000-00000000",
+  "parent": "PROD-01a2c77a-59b8-7083-a1a3-39a426a348a9",
+  "status": "answered",
+  "about": [
+    "LIB-019a0000-0000-7000-8000-000000000001"
+  ],
+  "options": [
+    "Say it in the design.",
+    "Leave the design as it is: the finding is turned down."
+  ],
+  "recommend": "Say it in the design.",
+  "answer": "Say it in the design.",
+  "undo": "cheap",
+  "files": [
+    {
+      "path": "text.md",
+      "type": "prose"
+    }
+  ]
+}

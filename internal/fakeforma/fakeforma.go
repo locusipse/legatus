@@ -143,6 +143,9 @@ func answer(file string, args []string, out io.Writer) (int, error) {
 			return 0, fmt.Errorf("no record %q", args[3])
 		}
 		return 0, enc.Encode(map[string]any{"records": d.Asked[i : i+1]})
+	case len(args) >= 2 && args[0] == "change" && args[1] == "try":
+		// Asked to try no change, forma refuses that.
+		return 1, enc.Encode(map[string]any{"forma": "change", "version": 1, "refused": "edits", "why": "the change holds no edit and no link"})
 	case len(args) >= 3 && args[0] == "green":
 		missing := map[string]any{}
 		if len(d.NotGreen) > 0 {

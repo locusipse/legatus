@@ -166,6 +166,15 @@ func (t Tools) copied(ctx context.Context, p Project, f func(folder string) erro
 	if _, err := run(ctx, nil, "git", "clone", "--quiet", "--no-hardlinks", p.Folder, folder); err != nil {
 		return fmt.Errorf("copy %s: %w", p.Folder, err)
 	}
+	// A clone has none of the repository's own settings, and a change made in
+	// the copy is committed as one in the project is.
+	for _, key := range []string{"user.name", "user.email"} {
+		if value, err := git(ctx, p.Folder, "config", "--get", key); err == nil && value != "" {
+			if _, err := git(ctx, folder, "config", key, value); err != nil {
+				return fmt.Errorf("copy %s: %w", p.Folder, err)
+			}
+		}
+	}
 	return f(folder)
 }
 
@@ -181,21 +190,21 @@ func whole(nodes []UsedBy, left []string, err error) ([]UsedBy, error) {
 }
 
 // usedBy reads the manifests of the nodes that fit in a model turn, room bytes
-// of them in all, and names those that do not. forma shows them beside a drop, so the drop is made in a
-// copy.
+// of them in all, and names those that do not. They are read in a copy, so that
+// they are what is committed.
 func (t Tools) usedBy(ctx context.Context, p Project, ids []string, room int) (out []UsedBy, left []string, err error) {
 	out = []UsedBy{}
 	err = t.copied(ctx, p, func(folder string) error {
-		d, err := t.drop(ctx, folder, "lgs reads the graph.")
+		nodes, err := t.nodes(ctx, p, folder)
 		if err != nil {
 			return err
 		}
-		for _, n := range d.Nodes {
+		for _, n := range nodes {
 			if !slices.Contains(ids, n.ID) {
 				continue
 			}
 			var all map[string]any
-			if err := json.Unmarshal([]byte(n.Manifest), &all); err != nil {
+			if err := json.Unmarshal(n.Manifest, &all); err != nil {
 				return fmt.Errorf("unrecognized manifest of %s: %w", quoted(n.Name), err)
 			}
 			part := map[string]any{}

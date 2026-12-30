@@ -1,0 +1,11 @@
+{
+  "digest": "e313440a28469cbd7ef63bfb260295724f5b0d2edfcf165dbe20bd91110c24b5",
+  "edits": [
+    {
+      "manifest": "{\"intent\":\"It is a model, and says so.\"}",
+      "node": "LIB-019a0000-0000-7000-8000-000000000001",
+      "text": ""
+    }
+  ],
+  "why": "It was answered."
+}

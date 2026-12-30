@@ -1,0 +1,52 @@
+{
+  "label": "\"desk\"",
+  "project": {
+    "id": "PRJ-01a2c77a-5963-7126-a01a-ca234ca49c40",
+    "name": "desk",
+    "folder": "/projects/desk",
+    "repositories": [
+      {
+        "name": "desk",
+        "path": ""
+      }
+    ]
+  },
+  "questions": [
+    {
+      "id": "Q-01a2c77a-5b27-7012-bc68-dbd3393a994e",
+      "name": "silent-00000000-00000000",
+      "kind": "question",
+      "status": "answered",
+      "text": "What is a model?",
+      "options": [
+        "Say it in the design.",
+        "Leave the design as it is: the finding is turned down."
+      ],
+      "recommend": "Say it in the design.",
+      "answer": "Say it in the design.",
+      "notes": "",
+      "about": [
+        "shelf.model"
+      ],
+      "nodes": [
+        "LIB-019a0000-0000-7000-8000-000000000001"
+      ],
+      "units": [
+        "LIB-019a0000-0000-7000-8000-000000000001"
+      ],
+      "by_name": null,
+      "followed": false,
+      "changed": null
+    }
+  ],
+  "nodes": [
+    {
+      "id": "LIB-019a0000-0000-7000-8000-000000000001",
+      "name": "shelf.model",
+      "manifest": "{\"intent\":\"It is a model.\",\"invariants\":[\"`true` succeeds\"]}",
+      "text": ""
+    }
+  ],
+  "left_out": null,
+  "digest": "e313440a28469cbd7ef63bfb260295724f5b0d2edfcf165dbe20bd91110c24b5"
+}

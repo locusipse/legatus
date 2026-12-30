@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/locusipse/legatus/internal/fakehost"
+	"github.com/locusipse/legatus/internal/faketerm"
 )
 
 // notReady fails when the last run called the branch ready.
@@ -230,71 +231,176 @@ func TestTheWaysOutOfAnAnswerByHand(t *testing.T) {
 	}
 }
 
-// The step and the daemon die after a change of the design is committed and
-// before its specs are written. What the person does before the next command is
-// neither committed nor lost.
-func TestSpecsThatAreOwedAreNotThePersonsWork(t *testing.T) {
-	w, folder, repo, _ := answered(t, saysSo())
-	// In the run's own commands forma writes specs in copies too.
-	w.write("hook-forma", "if [ \"$1\" = record ] && [ \"$2 $4\" = '"+folder+" accepted' ]; then '"+os.Getenv("LGS_E2E_FORMA")+"' \"$@\"; "+
-		"touch '"+w.root+"/accepted'; exit 0; fi\n"+
-		"if [ \"$1\" = spec ] && [ -f '"+w.root+"/accepted' ] && rm '"+w.root+"/slowly' 2>/dev/null; then echo $PPID >'"+w.root+"/applying'; sleep 3; exit 1; fi\n")
-	term := w.begin(repo)
-	w.write("slowly", "")
+// cutAtCommit has forma killed as it is about to commit the change that the
+// run was approved to make, its step and the daemon with it, so that nothing
+// has put the change back yet.
+func (w *world) cutAtCommit(t *testing.T, term *faketerm.Terminal) {
+	t.Helper()
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The step is the parent of forma, which is the parent of its git.
+	w.write("cut/git", "#!/bin/sh\ncase \" $* \" in *' commit '*) ps -o ppid= -p $PPID | tr -d ' ' >'"+w.root+"/applying'; "+
+		"while [ -e '"+w.root+"/held' ]; do sleep 0.1; done; kill -9 $PPID; exit 1 ;; esac\nexec '"+git+"' \"$@\"\n")
+	if err := os.Chmod(filepath.Join(w.root, "cut", "git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w.write("held", "")
+	w.write("cutting", "")
+	w.write("hook-forma", "if [ \"$1 $2\" = 'change apply' ] && rm '"+w.root+"/cutting' 2>/dev/null; then PATH='"+w.root+"/cut':$PATH; export PATH; fi\n")
 	approve(term)
 	pid := w.applying(term)
+	// The screen is left first: it would start the daemon again.
+	term.Send("q")
+	term.Exit()
 	w.killDaemon()
 	w.killStep(pid)
-	w.run(repo, w.lgs, "build", "--stop")
-	term.Exit()
-	if got := w.inSpecs(folder, "says so"); got != "" {
-		t.Fatal("the specs are written already:", got)
+	if err := os.Remove(filepath.Join(w.root, "held")); err != nil {
+		t.Fatal(err)
 	}
-	head := w.head(folder)
+	time.Sleep(time.Second)
+}
 
-	// A spec that the change writes, which the person has open.
+// Forma is killed in the middle of a change. With nothing of the person's in
+// the way it is put back, and they are told. With a spec that they have edited
+// since, it is not: they are shown forma's words, and no advice to write the
+// specs, which would write over their edit.
+func TestAChangeThatIsCutShortInTheMiddle(t *testing.T) {
+	t.Parallel()
+	for name, edit := range map[string]bool{"put back": false, "a spec is edited": true} {
+		t.Run(name, func(t *testing.T) {
+			w, folder, repo, q := answered(t, saysSo())
+			term := w.begin(repo)
+			says(t, term, "Decided: "+sayIt)
+			head := w.head(folder)
+			w.cutAtCommit(t, term)
+			if w.head(folder) != head || w.run(folder, "git", "status", "--porcelain") == "" {
+				t.Fatal("the change is not half made")
+			}
+			if !edit {
+				holds(t, flat(w.run(repo, w.lgs, "build", "--stop")), "was cut short: it is as it was before the change")
+				term = w.begin(repo)
+				approve(term)
+				w.waitLong(term, "Approve to start.")
+				approve(term)
+				finished(t, term, "Built: shelf.model")
+				w.followed(t, folder, repo, q)
+				return
+			}
+			spec := filepath.Join(folder, "generated", "specs", "shelf.model.md")
+			was, err := os.ReadFile(spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mine := string(was) + "\nMY EDIT\n"
+			if err := os.WriteFile(spec, []byte(mine), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			w.run(repo, w.lgs, "build", "--stop")
+			out, ok := w.tries(repo)
+			if ok {
+				t.Error("built:", out)
+			}
+			holds(t, out, "cut short", "is not put back", "generated/specs/shelf.model.md", "then delete")
+			if strings.Contains(out, "forma spec") {
+				t.Error("advised to write over the edit:", out)
+			}
+			if now, _ := os.ReadFile(spec); string(now) != mine || w.head(folder) != head {
+				t.Error("the person's edit was lost or committed:", w.run(folder, "git", "log", "--stat", "--format=%h %s", "-2"))
+			}
+			// The way out that forma says.
+			w.run(folder, "git", "checkout", "-q", "HEAD", "--", "generated", "graph")
+			w.run(folder, "git", "clean", "-q", "-fd", "--", "generated", "graph")
+			term = w.begin(repo)
+			approve(term)
+			w.waitLong(term, "Approve to start.")
+			approve(term)
+			finished(t, term, "Built: shelf.model")
+			w.followed(t, folder, repo, q)
+		})
+	}
+}
+
+// Forma is committing the change when the build is stopped: every command of
+// forma's waits for it, and the stop names the commit.
+func TestAStopWhileFormaCommits(t *testing.T) {
+	w, folder, repo, _ := answered(t, saysSo())
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// forma is held inside its commit, with the change half made.
+	w.write("held/git", "#!/bin/sh\ncase \" $* \" in *' commit '*) echo $PPID >'"+w.root+"/applying'; "+
+		"while [ -e '"+w.root+"/hold' ]; do sleep 0.1; done ;; esac\nexec '"+git+"' \"$@\"\n")
+	if err := os.Chmod(filepath.Join(w.root, "held", "git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	w.write("hold", "")
+	w.write("holding", "")
+	term := w.begin(repo)
+	says(t, term, "Decided: "+sayIt)
+	// Only now: the start of a build asks for the help of this command.
+	w.write("hook-forma", "if [ \"$1 $2\" = 'change apply' ] && rm '"+w.root+"/holding' 2>/dev/null; then PATH='"+w.root+"/held':$PATH; export PATH; fi\n")
+	head := w.head(folder)
+	approve(term)
+	w.applying(term)
+	term.Send("q")
+	term.Exit()
+	released := make(chan error, 1)
+	go func() {
+		time.Sleep(5 * time.Second)
+		released <- os.Remove(filepath.Join(w.root, "hold"))
+	}()
+	out := flat(w.run(repo, w.lgs, "build", "--stop"))
+	if err := <-released; err != nil {
+		t.Fatal(err)
+	}
+	made := strings.TrimSpace(w.run(folder, "git", "log", "--format=%h", head+"..HEAD"))
+	if made == "" {
+		t.Fatal("no change was made")
+	}
+	holds(t, out, "is made and stays: commit "+made+" in "+folder)
+}
+
+// A spec that the person edited before the build is stale: they are not told to
+// write the specs, which would write over the edit, until it is committed.
+func TestAnEditedSpecIsNotAdvisedOver(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	folder, repo := w.shelf(part{name: "model"})
 	spec := filepath.Join(folder, "generated", "specs", "shelf.model.md")
 	was, err := os.ReadFile(spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mine := string(was) + "\nMY EDIT\n"
-	if err := os.WriteFile(spec, []byte(mine), 0o644); err != nil {
+	if err := os.WriteFile(spec, append(was, "MY EDIT\n"...), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	out, ok := w.tries(repo)
-	if ok {
-		t.Error("built:", out)
+	holds(t, out, "spec stale: generated/specs/shelf.model.md", "holds changes that are not committed: commit them or put them back")
+	if ok || strings.Contains(out, "forma spec") {
+		t.Error("advised to write over the edit:", out)
 	}
-	holds(t, out, "generated/specs/shelf.model.md", "not committed", "commit or restore")
-	if now, _ := os.ReadFile(spec); string(now) != mine || w.head(folder) != head {
-		t.Error("the person's edit was lost or committed:", w.run(folder, "git", "log", "--stat", "--format=%h %s", "-2"))
-	}
+	w.run(folder, "git", "commit", "-q", "-a", "-m", "mine")
+	out, _ = w.tries(repo)
+	holds(t, out, "Write the specs with 'forma spec', and commit them.")
+}
 
-	// It is put back; a node half written and a file of their own stay.
-	w.run(folder, "git", "checkout", "-q", "--", "generated")
-	w.node(folder, partID(1), "library", "secret", deskSystem, map[string]any{"intent": "MY DRAFT of a unit.",
-		"pattern": map[string]any{"name": "plain", "version": "1"}, "exposes": []any{map[string]any{"names": []string{"secret"}}},
-		"invariants": []string{"`test -f x` succeeds"}})
-	w.write(".legatus/forma/projects/desk/generated/mine.txt", "mine\n")
-	w.tries(repo)
-	files := w.run(folder, "git", "diff", "--name-only", head, "HEAD")
-	if !strings.Contains(files, "generated/specs/shelf.model.md") || strings.Contains(files, "secret") || strings.Contains(files, "mine.txt") {
-		t.Error("committed:", files)
+// A spec that the person changes once the run is under way is found before a
+// model drafts anything.
+func TestASpecEditedBeforeTheDraft(t *testing.T) {
+	w, folder, repo, _ := answered(t, saysSo())
+	spec := filepath.Join(folder, "generated", "specs", "shelf.model.md")
+	// The first read of the design in a copy is the run's, for the draft.
+	w.write("hook-forma", "if [ \"$1 $2\" = 'change read' ] && rm '"+w.root+"/edit' 2>/dev/null; then echo 'MY EDIT' >>'"+spec+"'; fi\n")
+	w.write("edit", "")
+	head := w.head(folder)
+	term := faketerm.Start(t, w.lgsIn(repo, "build"))
+	finished(t, term, "Nothing was built")
+	says(t, term, "generated/specs/shelf.model.md", "not committed", "No model was called")
+	if now, _ := os.ReadFile(spec); !strings.HasSuffix(string(now), "MY EDIT\n") || w.head(folder) != head {
+		t.Error("lost, or something was committed:", w.run(folder, "git", "log", "--format=%s", "-3"))
 	}
-	if got := w.inSpecs(folder, "MY DRAFT"); got != "" {
-		t.Error("the draft is in", got)
-	}
-	left := w.run(folder, "git", "status", "--porcelain", "--untracked-files=all")
-	holds(t, left, "?? generated/mine.txt", "?? graph/"+partID(1)+"/node.json")
-	if strings.Contains(left, "specs/shelf.model.md") {
-		t.Error(left)
-	}
-
-	// Without them it builds.
-	os.Remove(filepath.Join(folder, "generated", "mine.txt"))
-	os.RemoveAll(filepath.Join(folder, "graph", partID(1)))
-	holds(t, w.build(t, repo, "Built: shelf.model"), "Review: no blocking finding.")
 }
 
 // A spec that the person edits while the question of a change is on the screen:

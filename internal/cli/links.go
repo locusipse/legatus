@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/locusipse/legatus/internal/links"
 	"github.com/locusipse/legatus/internal/route"
@@ -84,10 +85,34 @@ func usd(flag string, most float64) (float64, error) {
 // needForma are commands of forma the work uses: an older forma refuses them.
 var needForma = []run.Need{{Tool: "forma", Args: []string{"link", "list", "-h"}}}
 
+// needChange is forma's commands that change a design whole or not at all.
+var needChange = run.Need{Tool: "forma", Args: []string{"change", "apply", "-h"}}
+
+// needRead is what is needed before links are looked at, which reads designs
+// with forma's change commands.
+var needRead = []run.Need{needForma[0], needChange}
+
 // needLinks is what a workflow on links needs.
-var needLinks = []run.Need{needForma[0], run.NeedsGrants}
+var needLinks = []run.Need{needForma[0], needChange, run.NeedsGrants}
+
+// tellPutBack has the person told when forma, on its way to something else,
+// puts back a change that was cut short.
+func (a *app) tellPutBack(ctx context.Context) context.Context {
+	var mu sync.Mutex
+	said := map[string]bool{}
+	return tool.Telling(ctx, func(line string) {
+		mu.Lock()
+		defer mu.Unlock()
+		note, forma := strings.CutPrefix(line, "forma: ")
+		if forma && strings.HasPrefix(note, "a change in ") && strings.Contains(note, " was cut short: ") && !said[note] {
+			said[note] = true
+			a.say("%s", note)
+		}
+	})
+}
 
 func (a *app) repair(ctx context.Context, args *repairArgs) error {
+	ctx = a.tellPutBack(ctx)
 	if args.All && args.Project != nil {
 		return fmt.Errorf("%w: give a project or --all, not both", errUsage)
 	}
@@ -98,7 +123,7 @@ func (a *app) repair(ctx context.Context, args *repairArgs) error {
 	if err != nil {
 		return err
 	}
-	if err := c.Check(ctx, needForma); err != nil {
+	if err := c.Check(ctx, needRead); err != nil {
 		return err
 	}
 	t, err := tools()
@@ -198,6 +223,7 @@ func (a *app) repair(ctx context.Context, args *repairArgs) error {
 }
 
 func (a *app) catchUp(ctx context.Context, args *catchUpArgs) error {
+	ctx = a.tellPutBack(ctx)
 	if _, err := maxCost(args.MaxCost, leastUSD); err != nil {
 		return err
 	}
@@ -205,7 +231,7 @@ func (a *app) catchUp(ctx context.Context, args *catchUpArgs) error {
 	if err != nil {
 		return err
 	}
-	if err := c.Check(ctx, needForma); err != nil {
+	if err := c.Check(ctx, needRead); err != nil {
 		return err
 	}
 	t, err := tools()

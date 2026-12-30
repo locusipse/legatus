@@ -35,8 +35,10 @@ func launcher(dir, component, name string) []byte {
 		// whose path an update keeps, so that Centurion asks about it once.
 		set("FORMA_LAUNCHER", filepath.Join(dir, "bin", name))
 		// A Forma from before that variable has no config command, and is told
-		// with the variable it knows.
-		fmt.Fprintf(&b, "[ -n \"${CENTURION:-}\" ] || %s config -h </dev/null >/dev/null 2>&1 || { CENTURION=%s; export CENTURION; }\n",
+		// with the variable it knows. It is asked of no home: a command of
+		// forma's puts back a change that was cut short and says so, which is
+		// for the command that follows to do.
+		fmt.Fprintf(&b, "[ -n \"${CENTURION:-}\" ] || FORMA_HOME=/dev/null %s config -h </dev/null >/dev/null 2>&1 || { CENTURION=%s; export CENTURION; }\n",
 			quote(filepath.Join(dir, "current", component, "bin", name)), quote(centurion))
 	}
 	// Explorer's own launcher looks for the daemon in <home>/bin, and the

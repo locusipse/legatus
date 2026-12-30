@@ -1,0 +1,13 @@
+{
+  "forma": "node",
+  "version": 1,
+  "id": "PROD-01a2c77a-59b8-7083-a1a3-39a426a348a9",
+  "kind": "product",
+  "name": "desk",
+  "files": [
+    {
+      "path": "background.md",
+      "type": "prose"
+    }
+  ]
+}

@@ -37,6 +37,7 @@ type buildArgs struct {
 // them.
 var needBuild = append(slices.Clip(needBuildForma), []run.Need{
 	{Tool: "centurion", Args: []string{"delivery", "start", "--help"}, Says: "Usage: centurion delivery start "},
+	needChange,
 	// The pools of slots heavy commands wait in.
 	{Tool: "centurion", Args: []string{"pool", "list", "--help"}, Says: "Usage: centurion pool list "},
 	run.NeedsGrants,
@@ -127,6 +128,7 @@ func named(ctx context.Context, t build.Tools, node, project *string) (links.Pro
 }
 
 func (a *app) build(ctx context.Context, args *buildArgs) error {
+	ctx = a.tellPutBack(ctx)
 	max := build.DefaultUSD
 	if args.MaxCost == nil && !args.Stop {
 		var err error
@@ -192,6 +194,10 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	if err := c.Check(ctx, needBuild); err != nil {
 		return err
 	}
+	// What an earlier build changed is not said when this one is stopped.
+	if err := t.ForgetMade(p.ID); err != nil {
+		return err
+	}
 	// What an earlier build left when it was stopped with nobody looking.
 	a.tidy(ctx, c, t, req, p.ID)
 	switch note, err := t.Recover(ctx, p.ID); {
@@ -201,6 +207,11 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		a.say("%s", note)
 	}
 
+	// Before what a half made change lacks is said: its advice may write over
+	// what the person has edited since.
+	if err := t.HalfMade(ctx, p); err != nil {
+		return fmt.Errorf("%w; nothing was started", err)
+	}
 	g, err := t.Green(ctx, p.Folder, node)
 	if err != nil {
 		return err
@@ -560,6 +571,7 @@ func (a *app) stopBuild(ctx context.Context, c *run.Client, t build.Tools, req r
 	}
 	if id == "" {
 		a.say("no build of %s is under way", p.Name)
+		a.sayMade(ctx, t, p, false)
 		a.tidy(ctx, c, t, req, p.ID)
 		return nil
 	}
@@ -572,6 +584,7 @@ func (a *app) stopBuild(ctx context.Context, c *run.Client, t build.Tools, req r
 			break
 		}
 	}
+	a.sayMade(ctx, t, p, true)
 	if on, err := c.Active(ctx, req); err != nil || on != "" {
 		a.say("the build has not ended yet: it may still be running a command. Its worktrees stay; 'lgs build --stop' again removes them once it has ended")
 		return nil
@@ -579,6 +592,26 @@ func (a *app) stopBuild(ctx context.Context, c *run.Client, t build.Tools, req r
 	a.tidy(ctx, c, t, req, p.ID)
 	a.say("what it committed stays on its branch; lgs build goes on from it")
 	return nil
+}
+
+// sayMade waits for a change of the design that is being made and names those
+// that the build made: the person approved them, and a stop does not undo them.
+// With no build under way, it says them only when it had one to wait for.
+func (a *app) sayMade(ctx context.Context, t build.Tools, p links.Project, underWay bool) {
+	commits, waited, on, err := t.Made(ctx, p, time.Minute, func() {
+		a.say("a change of the design is still being made: waiting for it")
+	})
+	for _, commit := range commits {
+		if underWay || waited {
+			a.say("the change of the design that you approved, which follows your answers, is made and stays: commit %s in %s", commit, p.Folder)
+		}
+	}
+	switch {
+	case on:
+		a.say("a change of the design is still being made in %s: it is not stopped", p.Folder)
+	case err != nil:
+		a.say("whether a change of the design was made cannot be read: %v", err)
+	}
 }
 
 // toolCaches are the folders of compilers and their downloads, which an eval's

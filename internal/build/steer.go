@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/locusipse/legatus/internal/links"
 	"github.com/locusipse/legatus/internal/price"
@@ -561,8 +562,10 @@ func (x *step) steer() (any, error) {
 		all = append(all, f.asking(f.Asked, x.u.Project.Name, units, ids))
 	}
 	why := ""
+	var left []string
 	if len(all) > 0 {
-		if err := x.t.links().Ask(x.ctx, x.u.project(), all); err != nil {
+		var err error
+		if left, err = x.t.links().Ask(x.ctx, x.u.project(), all); err != nil {
 			why = tool.Line(err.Error(), 2*maxText)
 		}
 	}
@@ -575,12 +578,23 @@ func (x *step) steer() (any, error) {
 		switch {
 		case !names[a.Name]:
 		case a.Waits():
-			waiting = append(waiting, waits(a, x.u.Project.Folder))
+			w := waits(a, x.u.Project.Folder)
+			if slices.Contains(left, a.Name) {
+				w.How = append([]string{leftUncommitted(x.u.Project.Folder)}, w.How...)
+			}
+			waiting = append(waiting, w)
 		default: // since the review, or before it with its change not made
 			decided = append(decided, a.Name)
 		}
 	}
 	return map[string]any{"waiting": waiting, "decided": decided, "why": why, "folder": x.u.Project.Folder}, nil
+}
+
+// leftUncommitted is said of what an earlier try wrote and did not commit, and
+// that is asked in other words now.
+func leftUncommitted(folder string) string {
+	return "it is not committed: an earlier try was cut short and this review words it otherwise, so it is left as it is; " +
+		"commit it in " + folder + " once you have answered"
 }
 
 // waits words how to decide what is not decided.
@@ -620,6 +634,10 @@ func (x *step) answers() (any, error) {
 	}
 	if len(a.Questions) == 0 {
 		return map[string]any{"questions": 0}, nil
+	}
+	// Before a draft is paid for.
+	if err := x.t.links().Blocked(x.ctx, a); err != nil {
+		return stepRefusal{"answers", tool.Line(err.Error(), 2*maxText)}, nil
 	}
 	type answered struct {
 		Name     string   `json:"name"`
@@ -691,6 +709,21 @@ func (x *step) draft(apply bool) (any, error) {
 		return x.t.links().FollowAnswers(x.ctx, d)
 	}
 	return x.t.links().CheckAnswers(x.ctx, d)
+}
+
+// HalfMade fails, in forma's words, when a change of the design is half made
+// and forma does not put it back.
+func (t Tools) HalfMade(ctx context.Context, p links.Project) error {
+	return t.links().HalfMade(ctx, p)
+}
+
+// ForgetMade is for a new build of the project.
+func (t Tools) ForgetMade(project string) error { return t.links().ForgetMade(project) }
+
+// Made waits for what is being written into a design and gives the commits with
+// which the current build of p followed answers, as links.Tools.Made does.
+func (t Tools) Made(ctx context.Context, p links.Project, limit time.Duration, waiting func()) ([]string, bool, bool, error) {
+	return t.links().Made(ctx, p, limit, waiting)
 }
 
 // Recover puts back what a change to the design left half made when it was cut

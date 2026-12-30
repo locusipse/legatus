@@ -1018,7 +1018,8 @@ if #waiting > 0 then
     end
   end
   say("See each with its options in Forma's queue: run 'lgs forma' on " .. folder .. ". Commit what you answered there; after you accept a change, " ..
-    "run 'lgs forma spec' and commit the specs too. Then run lgs build again.")
+    "first commit or put back what you changed under generated/specs, which it writes over, then run 'lgs forma spec' and commit the specs too. " ..
+    "Then run lgs build again.")
 end
 if #decided > 0 then
   say(table.concat(decided, ", ") .. " was decided in Forma. Run lgs build again to go on from it.")

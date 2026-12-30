@@ -48,6 +48,7 @@ case "$1 $2" in
 "project list") echo '[{"id":"PRJ-app","name":"app","folder":"'$s'/app"},{"id":"PRJ-shop","name":"shop","folder":"'$s'/shop"}]' ;;
 "drop --name") echo "$3" > "$s/drop"; cat >/dev/null; folder "$4" DROP-1 text.md ;;
 "intake "*) cat "$s/intake.json" ;;
+"change read") cat "$s/read.json" ;;
 "propose "*) grep -o '"name":"lgs-[0-9a-f]*"' | cut -d'"' -f4 > "$s/proposal"; folder "$7" PROP-1 change.diff report.json; echo '{"id":"P","applies":true}' ;;
 "record "*) echo now > "$s/app/graph/LIB-1/text.md"; at finder-record; at edit-record; at kill-record; at wait-record; at mine-before; accept; at kill-accepted; at wait-accepted; at mine-accepted; at kill-shown; show after.json ;;
 "query "*) case "$3" in
@@ -82,8 +83,25 @@ func newStand(t *testing.T) *stand {
 		s.git(p, "commit", "-q", "-m", "start")
 	}
 	s.write("evals.json", `{"evals":[{"kind":"promise","text":"places an order","subject":"place_order"},{"kind":"budget","text":"time to answer","under":"100 ms","subject":"place_order"}]}`, 0o644)
+	s.design("checks out", "old\n")
 	s.write("intake.json", `{"graph":"g","nodes":[{"id":"LIB-1","name":"core.checkout","manifest":"{\"intent\":\"checks out\"}","text":"old\n"}]}`, 0o644)
 	return s
+}
+
+// design is what the stand-in's `change read` answers, in the words of forma.
+func (s *stand) design(intent, text string) {
+	s.t.Helper()
+	manifest := map[string]any{}
+	if intent != "" {
+		manifest["intent"] = intent
+	}
+	data, err := json.Marshal(map[string]any{"forma": "change-read", "version": 1, "project": "PRJ-app", "graph": "g",
+		"commit": "", "uncommitted": false, "nodes": []any{map[string]any{"id": "LIB-1", "name": "core.checkout",
+			"kind": "library", "manifest": manifest, "text": text}}})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.write("read.json", string(data), 0o644)
 }
 
 func (s *stand) write(name, text string, mode os.FileMode) {
@@ -257,7 +275,7 @@ func TestTheRecordHoldsTheCommitThatWasShown(t *testing.T) {
 // Nothing is written that the question did not show whole.
 func TestADraftIsShownWholeOrRefused(t *testing.T) {
 	s := newStand(t)
-	s.write("intake.json", `{"graph":"g","nodes":[{"id":"LIB-1","name":"core.checkout","manifest":"{}","text":"`+strings.Repeat("was ", 1500)+`"}]}`, 0o644)
+	s.design("", strings.Repeat("was ", 1500))
 	long := strings.Repeat("word ", 1100) + "THE-TAIL"
 	got, err := s.tools.CheckCatchUp(context.Background(), s.behind(long))
 	if err != nil || !got.OK || !strings.Contains(got.Summary, long) || !strings.Contains(got.Summary, "old (its start only; it has 6000 bytes)") {

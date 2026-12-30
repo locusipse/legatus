@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -172,6 +173,11 @@ type Green struct {
 			State string `json:"state"`
 		} `json:"specs"`
 	} `json:"missing"`
+	// Of a node with specs to write: the files among the specs that no commit
+	// of the project holds as they are, or Unread when that cannot be seen.
+	Folder string   `json:"-"`
+	Edited []string `json:"-"`
+	Unread bool     `json:"-"`
 }
 
 // Green asks forma whether the node and all under it is ready to be built; ""
@@ -186,7 +192,38 @@ func (t Tools) Green(ctx context.Context, folder, node string) (Green, error) {
 	if err == nil && g.Green && g.Graph == "" {
 		err = errors.New("forma green: unrecognized answer; run 'lgs update'")
 	}
+	if err == nil && !g.Green && len(g.Missing.Specs) > 0 {
+		g.Folder, g.Edited, g.Unread = folder, nil, false
+		var dirs []string
+		for _, s := range g.Missing.Specs {
+			dirs = append(dirs, path.Dir(s.Path))
+		}
+		slices.Sort(dirs)
+		if g.Edited, err = uncommitted(ctx, folder, slices.Compact(dirs)); err != nil {
+			g.Unread, err = true, nil
+		}
+	}
 	return g, err
+}
+
+// uncommitted are the files under the folders of a project that no commit holds
+// as they are, also those that git ignores.
+func uncommitted(ctx context.Context, folder string, dirs []string) ([]string, error) {
+	args := []string{"status", "--porcelain", "-z", "--no-renames", "--ignored", "--untracked-files=all", "--"}
+	for _, dir := range dirs {
+		args = append(args, ":(literal)"+dir)
+	}
+	out, err := tool.GitRead(ctx, folder, nil, args...)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, entry := range strings.Split(string(out), "\x00") {
+		if len(entry) > 3 {
+			files = append(files, entry[3:])
+		}
+	}
+	return files, nil
 }
 
 // maxLacking is how many of the things a node lacks are named.
@@ -208,7 +245,7 @@ func (g Green) Lacking() []string {
 		add("open %s: %s", q.Kind, q.Name)
 	}
 	for _, s := range m.Specs {
-		add("spec %s: %s (forma spec)", s.State, s.Path)
+		add("spec %s: %s", s.State, s.Path)
 	}
 	if n := len(out) - maxLacking; n > 0 {
 		out = append(out[:maxLacking], fmt.Sprintf("and %d more", n))
@@ -227,7 +264,16 @@ func (g Green) NotGreen(node, project string) string {
 	case len(g.Missing.Records) > 0:
 		advice = "What is open is decided in Forma's queue: run 'forma' on the project."
 	case len(g.Missing.Specs) > 0 && len(g.Missing.Errors)+len(g.Missing.Gaps) == 0:
-		advice = "Write the specs with 'forma spec', and commit them."
+		// 'forma spec' writes over the specs: what no commit holds is lost.
+		switch {
+		case len(g.Edited) > 0:
+			advice = tool.Line(strings.Join(g.Edited, ", "), maxText) + " in " + g.Folder +
+				" holds changes that are not committed: commit them or put them back, then run lgs build again."
+		case g.Unread:
+			advice = "See in " + g.Folder + " that nothing under the specs is left uncommitted, then run lgs build again."
+		default:
+			advice = "Write the specs with 'forma spec', and commit them."
+		}
 	}
 	return what + " is not green, so nothing is built. What is open:\n  " + strings.Join(g.Lacking(), "\n  ") + "\n" + advice
 }

@@ -302,8 +302,9 @@ Only units that are stale or were never built are built, and the branch is then
 accept the node, or all of the design with no node: when it does not, `lgs`
 says what is open and starts nothing. An open question is decided in Forma's
 queue, which `forma` on the project shows; a missing or stale spec is written
-with `forma spec`. With nothing to build it says so and starts no run, unless
-something is left to do:
+with `forma spec`, which writes over the specs: while one holds what is not
+committed, `lgs` names it and asks you to commit it or put it back instead. With
+nothing to build it says so and starts no run, unless something is left to do:
 
 - an answer of yours changes the design and the change is not made: it is
   [drafted](#what-you-decide) first;
@@ -715,14 +716,19 @@ asks you in Forma:
 
 A question always has the option "Leave the design as it is: the finding is
 turned down." Its text names the finding, the units and the commit it was found
-at. Each is a commit of its own in the project's folder; what you have not
-committed there stays as it is. A run that is cut short asks nothing twice.
+at. Each is a commit of its own in the project's folder, which Forma makes; what
+you have not committed there stays as it is, also what you wrote into an open
+question. A run that is cut short asks nothing twice. What such a run wrote and
+did not commit, when it is asked now in other words, stays as it is: the run says
+so beside the decision, and you commit it.
 
 The run then ends **waiting**: it names each decision and the commands that make
 it, and the branch is not ready to merge. The command exits 0, and the result's
 `state` is `waiting`. Decide in Forma's queue, which `lgs forma` on the project
 shows, or with the commands. Forma does not commit an answer: commit it. After
-you accept a change, run `lgs forma spec` and commit the specs. Until all are
+you accept a change, commit or put back what you changed under
+`generated/specs`, which the next command writes over, then run `lgs forma spec`
+and commit the specs. Until all are
 decided the design is not green, and `lgs build` lists them; a node that they
 are not about, and that requires none of their units, still builds. The screen
 says when a project waits for you and when it can go on.
@@ -744,10 +750,17 @@ Then run `lgs build` again:
 - **A change accepted**: its units are stale. They are built again and the whole
   branch is reviewed.
 - **Any other answer**: before anything is planned, a model with no tool drafts
-  the change of the design that follows. Forma checks it in a copy, as for `lgs
-  repair`, and you see it and accept it. It is then applied and committed, with a
-  decision that cites the question, and the specs are written. A reason with a
-  rejection asks for another draft. When you do not accept one, nothing is
+  the change of the design that follows. Forma tries it, and you see it and
+  accept it. Forma then makes it in one commit, with a decision that cites the
+  question and with the specs. A spec it would write that is not committed, and
+  holds something else than it would write, stops it: commit or restore it. What
+  the decisions themselves write is looked at before a model drafts, the rest
+  with the draft. A stop that comes while Forma makes the change does not undo
+  it: `lgs build --stop` waits for it, and names the commit of each such change
+  that the build made, also one made just before. A reason with a
+  rejection asks for another draft. A draft that Forma refuses for its edits is
+  drafted again; any other refusal ends the run with Forma's words. When you do
+  not accept one, nothing is
   built, and the next `lgs build` drafts again. After it the run plans and asks
   its own question. Drafting takes at most three turns of 0.50 USD, inside the
   limit; what it typically costs is printed before the run starts. A node over
@@ -768,7 +781,8 @@ question's ID:
   option there. The one that leaves the design turns the finding down.
 - **No draft is good**: change the design yourself. Add a decision about the
   units whose `cites` holds `{"ref": "<question's ID>"}`, edit what else needs it,
-  run `lgs forma spec` and commit it all. The question then counts as followed.
+  run `lgs forma spec`, which writes over the specs, and commit it all. The
+  question then counts as followed.
 
 ### What runs on your machine
 
@@ -831,6 +845,14 @@ For `lgs .` a turn is also at most 1 USD and at most 3 are made; a turn that
 fails without saying its cost is charged its whole limit.
 
 ## A change that is cut short
+
+The change of the design that follows from an answer in a build is Forma's,
+which makes it whole or not at all: the next `forma` command ends one that was
+cut short. `lgs build`, `lgs repair` and `lgs catch-up` say when Forma has put
+one back on the way. When Forma cannot, as when you have edited a file of it
+since, `lgs build` starts nothing and shows Forma's words, which say the way out:
+do not write the specs over your edit before you have followed it. What follows is of the applies of `lgs repair` and `lgs catch-up`,
+and of what an earlier `lgs build` left half made.
 
 An apply writes down in `work/applying/` of the Legatus home what it is about to
 change, before it changes it. A change that fails, or that is stopped, is put

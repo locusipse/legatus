@@ -1,7 +1,7 @@
 package links
 
 // The change of the design that follows from an answered question of lgs: a
-// model drafts it, forma checks it in a copy, a person accepts it. A decision
+// model drafts it, forma tries it, a person accepts it. A decision
 // that cites the question is part of it, and is how the design says that the
 // answer was followed.
 
@@ -16,8 +16,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/locusipse/legatus/internal/atomicfile"
+	"github.com/locusipse/legatus/internal/tool"
 )
 
 // maxAnswers is how many answers one draft follows; the others are the next
@@ -114,19 +116,6 @@ func (a Answers) decisions(product string) (text string, edits []Edit, said []st
 	return strings.Join(lines, "\n"), edits, said
 }
 
-// product is the ID of the product of the graph.
-func (d drop) product() (string, error) {
-	for _, n := range d.Nodes {
-		var m struct {
-			Kind string `json:"kind"`
-		}
-		if json.Unmarshal([]byte(n.Manifest), &m) == nil && m.Kind == "product" {
-			return n.ID, nil
-		}
-	}
-	return "", errors.New("forma shows no product of the graph")
-}
-
 func (a Answers) summary(x AnswerDraft, rows []string) string {
 	var s strings.Builder
 	fmt.Fprintf(&s, "Change the design of %s to follow what was decided.\n", a.Label)
@@ -149,86 +138,98 @@ func (a Answers) summary(x AnswerDraft, rows []string) string {
 	return s.String()
 }
 
+// Blocked fails when no draft for the answers could be made a change of the
+// project as it is, so that none is paid for. It tries the decisions alone, so
+// a spec that only the edits of a draft touch is looked at with the draft.
+func (t Tools) Blocked(ctx context.Context, a Answers) error {
+	change, err := t.answering(ctx, a, AnswerDraft{}, nil)
+	if err != nil {
+		return err
+	}
+	change.Green = nil
+	tried, err := t.design(ctx, "try", a.Project, change)
+	var no *refusal
+	switch {
+	case errors.As(err, &no) && no.Kind == refusedEdits:
+		return nil // the edits of a draft may mend it
+	case errors.As(err, &no):
+		return errors.New("forma refuses it: " + line(no.Why, 2000))
+	case err != nil:
+		return err
+	}
+	change.Graph = tried.Graph
+	return t.theirs(ctx, a.Project, change, tried.Specs)
+}
+
 // checkAnswers is what code and forma say of a draft before a person sees it.
-func (t Tools) checkAnswers(ctx context.Context, x AnswerDraft) (Answers, []Edit, Checked, error) {
+// change is what forma is then asked to apply.
+func (t Tools) checkAnswers(ctx context.Context, x AnswerDraft) (a Answers, change designChange, _ Checked, _ error) {
 	a, err := t.Answers(ctx, x.Project, x.Units)
 	if err != nil {
-		return a, nil, Checked{}, err
+		return a, change, Checked{}, err
 	}
 	if len(a.Questions) == 0 || a.Digest != x.Digest {
-		return a, nil, Checked{Refused: changed, Stale: true}, nil
+		return a, change, Checked{Refused: changed, Stale: true}, nil
 	}
 	edits, rows, err := editsOf(a.Nodes, x.Edits, "which is no node of a question")
 	if err != nil {
-		return a, nil, Checked{Refused: err.Error()}, nil
+		return a, change, Checked{Refused: err.Error()}, nil
 	}
-	var mine error
-	err = t.copied(ctx, a.Project, func(folder string) error {
-		base, err := head(ctx, Project{Folder: folder})
-		if err != nil {
-			return err
-		}
-		id, _, err := t.follow(ctx, folder, a, x, edits, func(d drop, all []Edit, said []statement) (string, error) {
-			return t.propose(ctx, folder, d, "lgs-"+random(), whyAnswers(x), all, said...)
-		})
-		if err != nil {
-			return err
-		}
-		if _, err := t.forma(ctx, nil, "record", folder, id, "accepted"); err != nil {
-			return err
-		}
-		if err := t.buildable(ctx, folder, x.Node); err != nil {
-			return err
-		}
-		// Applied, it writes these specs: one that the person changed is theirs.
-		specs, err := specsOf(ctx, folder, base)
-		if err == nil {
-			_, mine, err = specs.theirs(ctx, a.Project)
-		}
-		return err
-	})
-	if err == nil && mine != nil {
-		return a, nil, Checked{Refused: mine.Error(), Stale: true}, nil
+	change, err = t.answering(ctx, a, x, edits)
+	if err != nil {
+		return a, change, Checked{}, err
+	}
+	tried, err := t.design(ctx, "try", a.Project, change)
+	var no *refusal
+	if errors.As(err, &no) {
+		// Only the edits are the draft's: the next would be refused too.
+		return a, change, Checked{Refused: "forma refuses it: " + line(no.Why, 2000), Stale: no.Kind != refusedEdits}, nil
 	}
 	if err != nil {
-		return a, nil, Checked{Refused: "forma refuses it: " + line(err.Error(), 2000)}, nil
+		return a, change, Checked{}, err
+	}
+	change.Graph, change.Green = tried.Graph, nil
+	if err := buildable(tried.Green); err != nil {
+		return a, change, Checked{Refused: "forma refuses it: " + line(err.Error(), 2000)}, nil
+	}
+	// Applied, it writes these specs: one that the person changed is theirs.
+	if err := t.theirs(ctx, a.Project, change, tried.Specs); err != nil {
+		return a, change, Checked{Refused: err.Error(), Stale: true}, nil
 	}
 	summary := a.summary(x, rows)
 	if len(summary) > maxSummary {
-		return a, nil, Checked{Refused: "it is too long to show whole: change less"}, nil
+		return a, change, Checked{Refused: "it is too long to show whole: change less"}, nil
 	}
-	return a, edits, Checked{OK: true, Summary: summary}, nil
+	return a, change, Checked{OK: true, Summary: summary}, nil
 }
 
-// follow drops the answers in the graph of folder, and has do take the drop and
-// all the edits: the decisions and those of the draft.
-func (t Tools) follow(ctx context.Context, folder string, a Answers, x AnswerDraft, edits []Edit,
-	do func(drop, []Edit, []statement) (string, error)) (string, drop, error) {
-	text, _, _ := a.decisions("")
-	d, err := t.drop(ctx, folder, text)
+// answering is the change of the design that a draft makes: each answer as a
+// decision that cites its question, and the edits of the draft.
+func (t Tools) answering(ctx context.Context, a Answers, x AnswerDraft, edits []Edit) (designChange, error) {
+	var product string
+	err := t.copied(ctx, a.Project, func(folder string) error {
+		nodes, err := t.nodes(ctx, a.Project, folder)
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(nodes, func(n readNode) bool { return n.Kind == "product" })
+		if i < 0 {
+			return errors.New("forma shows no product of the graph")
+		}
+		product = nodes[i].ID
+		return nil
+	})
 	if err != nil {
-		return "", d, err
+		return designChange{}, err
 	}
-	product, err := d.product()
-	if err != nil {
-		return "", d, err
-	}
-	_, decided, said := a.decisions(product)
-	id, err := do(d, append(decided, edits...), said)
-	return id, d, err
+	text, decided, said := a.decisions(product)
+	return designChange{Name: "lgs-" + digest(x)[:12], Text: whyAnswers(x), Undo: "cheap", Edits: append(decided, edits...),
+		From: &stating{Text: text + "\n", Statements: said}, Specs: true, Green: &x.Node, Message: answersMessage}, nil
 }
 
-// buildable fails when the design in folder lacks something that a draft can
-// mend: an error or a gap. What is open there is not the draft's.
-func (t Tools) buildable(ctx context.Context, folder, node string) error {
-	if _, err := t.forma(ctx, nil, "spec", folder); err != nil {
-		return err
-	}
-	args := []string{"green", "--json", folder}
-	if node != "" {
-		args = append(args, node)
-	}
-	out, err := run(ctx, nil, t.Forma, args...)
+// buildable fails when the design lacks something that a draft can mend: an
+// error or a gap, as green says it. What is open there is not the draft's.
+func buildable(green []byte) error {
 	var g struct {
 		Missing *struct {
 			Errors []string `json:"errors"`
@@ -238,8 +239,8 @@ func (t Tools) buildable(ctx context.Context, folder, node string) error {
 			} `json:"gaps"`
 		} `json:"missing"`
 	}
-	if json.Unmarshal(out, &g) != nil || g.Missing == nil {
-		return errors.Join(errors.New("unrecognized answer of forma green"), err)
+	if json.Unmarshal(green, &g) != nil || g.Missing == nil {
+		return errors.New("unrecognized answer of forma change try about what is green")
 	}
 	lacks := g.Missing.Errors
 	for _, gap := range g.Missing.Gaps {
@@ -249,6 +250,54 @@ func (t Tools) buildable(ctx context.Context, folder, node string) error {
 		return errors.New("the design would not be green: " + strings.Join(lacks, "; "))
 	}
 	return nil
+}
+
+// theirs fails when one of the files that the change writes differs in the
+// project's folder from its last commit and from what the change writes: it is
+// the person's work. forma apply takes a file that holds what it writes.
+func (t Tools) theirs(ctx context.Context, p Project, change designChange, files []string) error {
+	var left []string
+	for _, file := range files {
+		status, err := git(ctx, p.Folder, append([]string{"status", "--porcelain", "--ignored", "--untracked-files=all", "--"}, literal([]string{file})...)...)
+		if err != nil {
+			return err
+		}
+		if status != "" {
+			left = append(left, file)
+		}
+	}
+	if len(left) == 0 {
+		return nil
+	}
+	// What it writes is seen by making it in a copy of what is committed.
+	var other []string
+	err := t.copied(ctx, p, func(folder string) error {
+		if _, err := t.designIn(ctx, homeOf(folder), "apply", p, change); err != nil {
+			return fmt.Errorf("a change of the design writes %s in %s, and what is there is not committed: whether it is what the change writes "+
+				"cannot be seen, as the change could not be made in a copy (%s): commit or restore it, then run the command again",
+				line(strings.Join(left, ", "), 1000), p.Folder, line(err.Error(), 600))
+		}
+		for _, file := range left {
+			wrote, gone := os.ReadFile(filepath.Join(folder, file))
+			there, none := os.ReadFile(filepath.Join(p.Folder, file))
+			if (gone == nil) != (none == nil) || !bytes.Equal(wrote, there) {
+				other = append(other, file)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(other) > 0 {
+		return mine(p, other)
+	}
+	return nil
+}
+
+func mine(p Project, files []string) error {
+	return fmt.Errorf("a change of the design writes %s in %s, and what is there is not committed: commit or restore it, then run the command again",
+		line(strings.Join(files, ", "), 1000), p.Folder)
 }
 
 func whyAnswers(x AnswerDraft) string {
@@ -264,15 +313,23 @@ func (t Tools) CheckAnswers(ctx context.Context, x AnswerDraft) (Checked, error)
 	return v, err
 }
 
-// FollowAnswers applies an approved draft and writes the specs again. The same
-// draft asked again is answered as applied.
-func (t Tools) FollowAnswers(ctx context.Context, x AnswerDraft) (Applied, error) {
-	var out Applied
+// A follow is a change that was asked of forma, and the questions it follows.
+type follow struct {
+	Project Project      `json:"project"`
+	Change  designChange `json:"change"`
+	Cites   []string     `json:"cites"`
+}
+
+// The folder is below work/, whose files are the records of runs.
+func (t Tools) followFile(x AnswerDraft) string {
+	return filepath.Join(t.Home, "work", "followed", digest(x)+".json")
+}
+
+// FollowAnswers applies an approved draft, with its specs. The same draft asked
+// again is answered as applied.
+func (t Tools) FollowAnswers(ctx context.Context, x AnswerDraft) (out Applied, _ error) {
 	err := t.exclusive(ctx, func(ctx context.Context) (err error) {
-		if out, err = t.followAnswers(ctx, x); err != nil || !out.Applied {
-			return err
-		}
-		_, err = t.writeOwed(ctx, x.Project)
+		out, err = t.followAnswers(ctx, x)
 		return err
 	})
 	return out, err
@@ -284,7 +341,10 @@ func (t Tools) followAnswers(ctx context.Context, x AnswerDraft) (out Applied, _
 		return Applied{Why: line(err.Error(), 2000)}, nil
 	}
 	defer func() { out.Note = note }()
-	a, edits, v, err := t.checkAnswers(ctx, x)
+	if t.followedBefore(ctx, x) {
+		return Applied{Applied: true}, nil
+	}
+	a, change, v, err := t.checkAnswers(ctx, x)
 	switch {
 	case err != nil:
 		return t.unread(x, err)
@@ -294,42 +354,151 @@ func (t Tools) followAnswers(ctx context.Context, x AnswerDraft) (out Applied, _
 		}
 		return Applied{Why: v.Refused}, nil
 	}
-	made := done{}
-	for _, e := range edits {
-		made.Nodes = append(made.Nodes, e.Node)
+	f := follow{Project: a.Project, Change: change}
+	for _, q := range a.Questions {
+		f.Cites = append(f.Cites, q.ID)
 	}
-	if err := t.owe(a.Project); err != nil {
-		return Applied{Why: "nothing was changed: " + line(err.Error(), 2000)}, nil
+	// Written down first: asked again, the same change is what forma knows.
+	data, err := json.Marshal(f)
+	if err == nil {
+		if err = os.MkdirAll(filepath.Dir(t.followFile(x)), 0o700); err == nil {
+			err = atomicfile.Write(t.followFile(x), data, 0o600)
+		}
 	}
-	err = t.transact(ctx, a.Project, x, made, func(ctx context.Context, tx *transaction) error {
-		_, _, err := t.follow(ctx, a.Project.Folder, a, x, edits, func(d drop, all []Edit, said []statement) (string, error) {
-			return "", t.apply(ctx, tx, d, whyAnswers(x), answersMessage, all, said...)
-		})
-		return err
-	})
+	if err == nil {
+		err = t.since(ctx, a.Project)
+	}
 	if err != nil {
-		_ = os.Remove(t.owedFile(a.Project.ID))
 		return Applied{Why: "nothing was changed: " + line(err.Error(), 2000)}, nil
 	}
-	return Applied{Applied: true}, nil
+	got, err := t.design(ctx, "apply", a.Project, change)
+	switch {
+	case err == nil && got.Applied:
+		return Applied{Applied: true}, nil
+	case err == nil:
+		err = fmt.Errorf("forma answered that it did not make the change: look at %s", a.Project.Folder)
+	}
+	var no *refusal
+	switch {
+	case errors.As(err, &no) && no.Kind == refusedCutShort:
+		// A part of it may be written.
+		return Applied{Why: line(no.Why, 2000)}, nil
+	case errors.As(err, &no):
+		return Applied{Why: "nothing was changed: " + line(no.Why, 2000)}, nil
+	case t.follows(ctx, f):
+		return Applied{Applied: true}, nil
+	}
+	return Applied{Why: line(err.Error(), 2000)}, nil
+}
+
+// followedBefore reports whether the change of this draft was made: Centurion
+// repeats a step when its daemon died while the step ran.
+func (t Tools) followedBefore(ctx context.Context, x AnswerDraft) bool {
+	var f follow
+	data, err := os.ReadFile(t.followFile(x))
+	if err != nil || json.Unmarshal(data, &f) != nil {
+		return false
+	}
+	got, err := t.design(ctx, "apply", f.Project, f.Change)
+	switch {
+	// It may have been made all the same.
+	case err != nil:
+		return t.follows(ctx, f)
+	// Something else was done to what it wrote since: look whether it is there.
+	case got.ChangedSince:
+		return t.follows(ctx, f)
+	}
+	return got.Applied
+}
+
+// follows reports whether decisions of the design cite every question.
+func (t Tools) follows(ctx context.Context, f follow) bool {
+	cited, err := t.cited(ctx, f.Project)
+	return err == nil && len(f.Cites) > 0 && !slices.ContainsFunc(f.Cites, func(id string) bool { return !cited[id] })
+}
+
+// sinceFile holds where a project's design stood before the first change that
+// the current build of it applied.
+func (t Tools) sinceFile(project string) string {
+	return filepath.Join(t.Home, "work", "followed", "since", digest(project)+".json")
+}
+
+// since writes that down, once: before the change, so that a stop knows it
+// however far forma is with the change.
+func (t Tools) since(ctx context.Context, p Project) error {
+	file := t.sinceFile(p.ID)
+	if _, err := os.Stat(file); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	from, err := head(ctx, p)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(from)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	return atomicfile.Write(file, data, 0o600)
+}
+
+// ForgetMade is for a new build of the project: what an earlier one changed is
+// not its own.
+func (t Tools) ForgetMade(project string) error {
+	if err := os.Remove(t.sinceFile(project)); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// Made waits, at most limit, for what is being written into a design, and gives
+// the commits with which the current build of p followed answers. waiting is
+// called when there is something to wait for, waited says there was, and on
+// that it has not ended.
+func (t Tools) Made(ctx context.Context, p Project, limit time.Duration, waiting func()) (commits []string, waited, on bool, _ error) {
+	lock := t.lockFile()
+	err := tool.WaitFree(ctx, lock, 0)
+	if waited = errors.Is(err, tool.ErrLocked); waited {
+		waiting()
+		err = tool.WaitFree(ctx, lock, limit)
+	}
+	if on = errors.Is(err, tool.ErrLocked); !on && err != nil {
+		return nil, waited, false, err
+	}
+	// Read after the wait: what was waited for may have written it.
+	var from string
+	data, err := os.ReadFile(t.sinceFile(p.ID))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, waited, on, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &from)
+	}
+	if err != nil {
+		return nil, waited, on, err
+	}
+	list, err := git(ctx, p.Folder, "log", "--format=%h %s", "--grep=^Forma-Change: ", from+"..HEAD")
+	if err != nil {
+		return nil, waited, on, err
+	}
+	for _, commit := range strings.Split(list, "\n") {
+		if hash, subject, _ := strings.Cut(commit, " "); subject == answersMessage {
+			commits = append(commits, hash)
+		}
+	}
+	return commits, waited, on, nil
 }
 
 // generated is the folder of the specs in a project's.
 const generated = "generated"
 
-// Specs that a change makes old are owed from before it until they are written,
-// so that they are written though the process dies in between. A file says so.
-// The folder is below work/, whose files are the records of runs.
+// An older lgs made a change and wrote its specs after: those it left unwritten
+// are owed, and a file says so. The folder is below work/, whose files are the
+// records of runs.
 func (t Tools) owedFile(project string) string {
 	return filepath.Join(t.Home, "work", "specs", digest(project)+".json")
-}
-
-func (t Tools) owe(p Project) error {
-	file := t.owedFile(p.ID)
-	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-		return err
-	}
-	return atomicfile.Write(file, []byte("{}"), 0o600)
 }
 
 // specs are those that forma wrote in a copy of a project's folder, where they
@@ -352,7 +521,7 @@ func specsOf(ctx context.Context, folder, base string) (specs, error) {
 // theirs says which of the files differ in the project's folder from its last
 // commit. Those that hold what forma wrote already are given; for any other it
 // answers with an error to show, as it is the person's work.
-func (s specs) theirs(ctx context.Context, p Project) (written []string, mine, err error) {
+func (s specs) theirs(ctx context.Context, p Project) (written []string, changed, err error) {
 	var other []string
 	for _, file := range s.files {
 		left, err := git(ctx, p.Folder, append([]string{"status", "--porcelain", "--ignored", "--untracked-files=all", "--"}, literal([]string{file})...)...)
@@ -371,10 +540,9 @@ func (s specs) theirs(ctx context.Context, p Project) (written []string, mine, e
 		}
 	}
 	if len(other) > 0 {
-		mine = fmt.Errorf("a change of the design writes %s in %s, and what is there is not committed: commit or restore it, then run the command again",
-			line(strings.Join(other, ", "), 1000), p.Folder)
+		changed = mine(p, other)
 	}
-	return written, mine, nil
+	return written, changed, nil
 }
 
 // writeOwed writes the specs of a project that are owed and commits them. forma
@@ -402,8 +570,8 @@ func (t Tools) writeOwed(ctx context.Context, id string) (committed bool, _ erro
 		if err != nil || len(specs.files) == 0 {
 			return err
 		}
-		written, mine, err := specs.theirs(ctx, p)
-		if err = errors.Join(err, mine); err != nil {
+		written, changed, err := specs.theirs(ctx, p)
+		if err = errors.Join(err, changed); err != nil {
 			return err
 		}
 		if err := specs.apply(ctx, p, written); err != nil {
