@@ -117,7 +117,7 @@ children = "<64 hex digits>"
   runs are not asked again. Older ones go, and `uninstall` removes all.
 - Each path is written as it resolves, without links. When the home is moved
   behind another link, `lgs check` says so and `lgs install` writes it anew.
-- `centurion grant list` shows the list, and `centurion grant remove <label>`
+- `lgs centurion grant list` shows the list, and `lgs centurion grant remove <label>`
   takes an entry back; `install` writes these again.
 
 ### What you approved, after an update
