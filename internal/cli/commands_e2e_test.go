@@ -9,7 +9,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/locusipse/legatus/internal/fakehost"
@@ -61,7 +63,7 @@ func TestAScriptRunsAsTheBuildLeftIt(t *testing.T) {
 // a script that is not there fails its eval.
 func TestAFailedCommandShowsTheEndOfItsOutput(t *testing.T) {
 	w := newInstall(t, fakehost.Replies{})
-	_, repo := w.scripted("i=0; while [ $i -lt 2000 ]; do echo line-$i; i=$((i+1)); done\necho the-end >&2\nexit 3\n", 60, false)
+	_, repo := w.scripted("echo the-reason\ni=0; while [ $i -lt 2000 ]; do echo line-$i >&2; i=$((i+1)); done\necho the-end >&2\nexit 3\n", 60, false)
 	w.wrapHost()
 	term := w.begin(repo)
 	approve(term)
@@ -75,7 +77,7 @@ func TestAFailedCommandShowsTheEndOfItsOutput(t *testing.T) {
 	if told < 0 {
 		t.Fatalf("the builder was not told the end, in %d turns:\n%s", len(turns), strings.Join(turns, "\n"))
 	}
-	for _, want := range []string{"exit status 3", "line-1999"} {
+	for _, want := range []string{"exit status 3", "the-reason", "line-1999", "only its end is kept"} {
 		if !strings.Contains(turns[told], want) {
 			t.Errorf("no %q in\n%s", want, turns[told])
 		}
@@ -163,6 +165,37 @@ func TestALostHeavyCommandIsNotRunBesideTheFirst(t *testing.T) {
 	allowedThen(t, term, "Built: shelf.model")
 	if data, err := os.ReadFile(filepath.Join(w.root, "log")); err != nil || string(data) != "in\nout\nin\nout\n" {
 		t.Errorf("run side by side: %q %v", data, err)
+	}
+}
+
+// What a lost heavy command leaves behind, as a server it started, is waited
+// for as long as the command may take. The work then goes on beside it: what
+// was built and paid for is not thrown away.
+func TestWhatALostHeavyCommandLeftBehindDoesNotEndTheBuild(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	mark := func(name string) string { return "'" + filepath.Join(w.root, name) + "'" }
+	_, repo := w.scripted("if mkdir "+mark("first")+" 2>/dev/null; then\n"+
+		"  sleep 600 >/dev/null 2>&1 &\n  echo $! >"+mark("server")+"; echo x >"+mark("held")+"; sleep 10\nfi\n"+
+		"test -f shelf.model.txt\n", 60, true)
+	// The server is this test's own, and ends with it.
+	t.Cleanup(func() {
+		data, err := os.ReadFile(filepath.Join(w.root, "server"))
+		if pid, bad := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && bad == nil && pid > 1 {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	w.wrapHost()
+	term := w.begin(repo)
+	approve(term)
+	term.Wait("Approve to start")
+	approve(term)
+	w.held()
+	w.killDaemon()
+	w.waitLong(term, "Built: shelf.model")
+	allowedThen(t, term, "Built: shelf.model")
+	says(t, term, "may still run")
+	if n := len(w.given("build")); n != 1 {
+		t.Error(n, "turns of the builder")
 	}
 }
 

@@ -346,6 +346,10 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	if err != nil {
 		return err
 	}
+	// What could never run is said before a profile is drafted, which is paid.
+	if _, err := programs(answer); err != nil {
+		return fmt.Errorf("%w; nothing was started or changed", err)
+	}
 	// Before the one question of the build: the profiles its commands are run by.
 	found, ready, spent, settle, err := a.profiled(ctx, c, p.ID, answer, func() (build.Answer, error) { return t.Units(ctx, p.ID, node, nil) }, env, max)
 	if err != nil || !ready {
@@ -410,6 +414,11 @@ func programs(answer build.Answer) ([]string, error) {
 	out := []string{}
 	for repository, commands := range answer.Commands(true) {
 		for _, argv := range commands {
+			// Every run is given its own lgs, and a second program of that name
+			// would leave the steps' bare word naming two.
+			if argv[0] == "lgs" {
+				continue
+			}
 			name, err := build.ProgramName(answer.Project.ID, repository, argv[0])
 			if err != nil {
 				return nil, err

@@ -376,6 +376,10 @@ func (c *Client) Check(ctx context.Context, needs []Need) error {
 		if err != nil {
 			answer += err.Error()
 		}
+		// One that cannot read its settings answers nothing of what it is.
+		if err != nil && n.Says != "" && !strings.Contains(answer, n.Says) && strings.Contains(answer, "config.toml") {
+			return fmt.Errorf("%s cannot read its settings: %w", n.Tool, err)
+		}
 		if err != nil && n.Says == "" || !strings.Contains(answer, n.Says) {
 			command := n.Tool + " " + strings.Join(n.Args[:len(n.Args)-1], " ")
 			return fail(ExitOld, "%s is too old for this: it has no '%s'; run 'lgs update'", n.Tool, command)

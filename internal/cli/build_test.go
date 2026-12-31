@@ -391,6 +391,19 @@ func TestACommandThatCannotBeRunStartsNoBuild(t *testing.T) {
 	if n := len(b.linked.d.Runs()); n != 0 {
 		t.Fatal(n, "runs")
 	}
+	// Also before a profile is drafted, which is paid.
+	if err := os.Remove(profile.Path(b.d.Folder)); err != nil {
+		t.Fatal(err)
+	}
+	b.linked.d.Script(func(id string) { b.linked.d.End(id, "completed", `{"cost_usd":0.1}`) }, nil)
+	b.d.Units[1].Evals[0].Commands = [][]string{{"no-such-program"}}
+	b.d.Save(t, b.design)
+	if code, out := b.run(b.code, "build", "app"); code != ExitFailed || !strings.Contains(out, "not found") {
+		t.Error(code, out)
+	}
+	if n := len(b.linked.d.Runs()); n != 0 {
+		t.Fatal(n, "runs")
+	}
 }
 
 // Without --max-cost, a build is started with build.max_cost of the settings.
