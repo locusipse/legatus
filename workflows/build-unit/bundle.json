@@ -1,10 +1,10 @@
 {
   "schema_version": 2,
   "name": "build-unit",
-  "version": 7,
+  "version": 8,
   "entry": "main.lua",
   "lua_version": "5.5",
-  "engine_version": "lua-5.5-v12",
+  "engine_version": "lua-5.5-v15",
   "purpose": "Builds units of a design one after another in a worktree, or patches built ones, and commits each that passes its evals.",
   "requires": [
     "a run of legatus/build gives the input",
@@ -15,7 +15,8 @@
     "additional_properties": true,
     "required": {
       "lgs": "string",
-      "work": "string"
+      "work": "string",
+      "programs": "array"
     }
   },
   "output_contract": {
@@ -33,11 +34,9 @@
         "worktree": {
           "from_input": "work"
         },
-        "programs": [
-          {
-            "from_input": "lgs"
-          }
-        ],
+        "programs": {
+          "from_input": "programs"
+        },
         "env": {
           "pass": [
             "PATH",
@@ -127,9 +126,24 @@
       "repeats": "for each attempt"
     },
     {
-      "id": "check",
+      "id": "copy",
       "kind": "exec",
-      "repeats": "for each attempt"
+      "repeats": "for each eval that names a command"
+    },
+    {
+      "id": "run",
+      "kind": "exec",
+      "repeats": "for each command of an eval"
+    },
+    {
+      "id": "remove",
+      "kind": "exec",
+      "repeats": "for each working copy"
+    },
+    {
+      "id": "results",
+      "kind": "exec",
+      "repeats": "for each set of commands that ran"
     },
     {
       "id": "settle",

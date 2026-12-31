@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -13,9 +14,9 @@ import (
 // lgs than these; a new one is a change of what lgs lets a workflow do.
 var steps = []string{
 	"assess-check", "assess-read", "assess-write",
-	"build-answers", "build-check", "build-clean", "build-commit", "build-draft", "build-follow",
-	"build-gives", "build-look", "build-plan", "build-prepare", "build-record", "build-rehearse", "build-say",
-	"build-settle", "build-steer", "build-take", "build-unit", "build-write",
+	"build-answers", "build-clean", "build-commit", "build-copy", "build-draft", "build-follow",
+	"build-gives", "build-look", "build-plan", "build-prepare", "build-record", "build-rehearse", "build-remove",
+	"build-results", "build-say", "build-settle", "build-steer", "build-take", "build-unit", "build-write",
 	"review-check", "review-look", "review-scope", "review-settle", "review-sort",
 }
 
@@ -26,7 +27,7 @@ var (
 	// A call of that function: step("key", "name", ...) where the script names
 	// the whole step, step("name", ...) where it adds its prefix.
 	whole    = regexp.MustCompile(`\bstep\(\s*[^\n]*?,\s*"(assess-[a-z-]+)"`)
-	prefixed = regexp.MustCompile(`\bstep\(\s*"([a-z-]+)"`)
+	prefixed = regexp.MustCompile(`\b(?:step|asked)\(\s*"([a-z-]+)"`)
 	// Every command line that starts with lgs.
 	anyLgs = regexp.MustCompile(`"lgs",`)
 )
@@ -67,5 +68,38 @@ func TestWorkflowsCallOnlyTheAgreedSteps(t *testing.T) {
 		if !called[name] {
 			t.Errorf("no workflow calls lgs step %s: take it off the list", name)
 		}
+	}
+}
+
+// Every command of a project is run once by its step: without the option a step
+// whose daemon died runs again in the folder where the first may still work.
+func TestAProjectsCommandIsTriedOnce(t *testing.T) {
+	scripts, err := filepath.Glob(filepath.Join(root, "*", "main.lua"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	commands := map[string]int{}
+	for _, p := range scripts {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, call := range strings.Split(string(data), `"centurion.check@1"`)[1:] {
+			// The call ends where its answer is first looked at.
+			call, _, ok := strings.Cut(call, "answered == nil")
+			if !ok || stepArgs.MatchString(call) {
+				continue
+			}
+			commands[filepath.Base(filepath.Dir(p))]++
+			if !strings.Contains(call, "retry = { max_attempts = 1 }") {
+				t.Errorf("%s runs a command that may be tried twice", p)
+			}
+			if !strings.Contains(call, "hold_folder = true") {
+				t.Errorf("%s runs a command that does not hold its copy", p)
+			}
+		}
+	}
+	if !maps.Equal(commands, map[string]int{"build": 1, "build-unit": 1}) {
+		t.Error("the calls that run a project's command:", commands)
 	}
 }
