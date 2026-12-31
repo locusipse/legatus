@@ -26,7 +26,6 @@ type (
 	Recorded  = rules.Recorded
 	commit    = rules.Commit
 	since     = rules.Since
-	verdict   = rules.Verdict
 	evidence  = rules.Proof
 	goneUnit  = rules.GoneUnit
 )
@@ -52,8 +51,6 @@ const (
 	standsOpen    = rules.StandsOpen
 	standsDecided = rules.StandsDecided
 
-	changeOption = rules.ChangeOption
-
 	maxTitle     = rules.MaxTitle
 	maxFound     = rules.MaxFound
 	maxEvidence  = rules.MaxEvidence
@@ -76,7 +73,6 @@ var (
 
 	wordRune  = rules.WordRune
 	judged    = rules.Judged
-	quoted    = rules.Quoted
 	designed  = rules.Designed
 	keysOf    = rules.KeysOf
 	held      = rules.Held
@@ -86,9 +82,7 @@ var (
 
 	identified   = rules.Identified
 	lastID       = rules.LastID
-	titled       = rules.Titled
 	owedFindings = rules.OwedFindings
-	over         = rules.Over
 	besides      = rules.Besides
 	owedPatches  = rules.OwedPatches
 
