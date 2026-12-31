@@ -35,8 +35,9 @@ func (w *world) allowed(names ...string) {
 	}
 	text := string(data)
 	for _, name := range names {
+		// As lgs finds it on the PATH of a world.
 		path := "/usr/bin/" + name
-		if _, err := os.Stat("/bin/" + name); err == nil {
+		if _, err := os.Stat(path); err != nil {
 			path = "/bin/" + name
 		}
 		if text, err = folders.SetGrant(text, folders.Grant{Kind: folders.GrantProgram, Label: "test " + name, Path: path,
