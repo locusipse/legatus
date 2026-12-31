@@ -264,6 +264,7 @@ func TestGoingBackWithoutABackupIsRefused(t *testing.T) {
 	wantError(t, err, "there is no backup that it can use")
 	wantError(t, err, "nothing was changed")
 	wantError(t, err, " && ")
+	wantError(t, err, "a model turn under way is lost and still paid")
 	if after := f.files(t); after != before {
 		t.Fatalf("changed:\n%s\nwas:\n%s", after, before)
 	}

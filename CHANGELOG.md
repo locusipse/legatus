@@ -21,6 +21,10 @@
   changes nothing and exits with 1; `--go-on` or `LGS_GO_ON=1` goes on.
   `lgs install` over an older release, or over a kept database, does the same
   ([workflows that would stop](docs/install.md#workflows-that-would-stop)).
+- **An update is refused before it downloads the tools** while Centurion's
+  daemon is at work, and `lgs check` says what an update that stopped with only
+  `lgs` replaced left behind. Advice to stop the daemon says that a model turn
+  under way is lost and still paid.
 - **`lgs repair`, `lgs catch-up` and `lgs .` are now short names of Forma's
   `forma repair`, `forma catch-up` and `forma project onboard`**, and `lgs new`
   of `forma project start`. Options and exit status are Forma's, so scripts that

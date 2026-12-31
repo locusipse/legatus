@@ -64,7 +64,7 @@ A run works only in folders, and runs only programs, that Centurion's
 release's workflows that `lgs` and `forma` start, Legatus's and Forma's
 ([what an install lists](install.md#what-an-install-lists-as-allowed)), so they
 do not ask. Any other workflow, such as one of your own, waits at its start
-until you approve what it names: `lgs follow <run>`, or `centurion gate approve
+until you approve what it names: `lgs follow <run>`, or `lgs centurion gate approve
 <run>`, at a terminal. The approval holds for that workflow as it was then: a
 changed one asks again. [An update](install.md#what-you-approved-after-an-update)
 carries what you approved for Legatus's and Forma's workflows to the new

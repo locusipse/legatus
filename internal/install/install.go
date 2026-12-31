@@ -79,10 +79,10 @@ type Installer struct {
 	// database.
 	DatabaseByCaller bool
 	// GoOn says to install also when the installed workflows do not pass the
-	// check of the release's Centurion. Ask, when set, asks a person that and
-	// reports a yes.
+	// check of the release's Centurion. Ask, when set, asks a person that, told
+	// what going on does, and reports a yes.
 	GoOn bool
-	Ask  func(context.Context) bool
+	Ask  func(ctx context.Context, does string) bool
 	// Checked is the release for which that was decided already: Install sets
 	// it, and the lgs that is restarted is given it.
 	Checked string
@@ -183,6 +183,16 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	// Before anything changes, also lgs itself, unless the lgs that runs or
 	// restarted this one has asked already.
 	if in.toolsChange(old, m) && !in.DatabaseByCaller && in.Checked != m.Release {
+		if err := in.atWork(ctx, old); err != nil {
+			changed := "nothing was changed"
+			// An lgs from before this has put this one in bin/.
+			if in.Restarted {
+				if back := in.putProgramBack(old); back != nil {
+					changed += in.butItself() + " (" + back.Error() + ")"
+				}
+			}
+			return Result{}, fmt.Errorf("release %s was not installed: %w; %s", m.Release, err, changed)
+		}
 		if err := in.askUnlessStopped(ctx, old, m, tmp); err != nil {
 			if errors.Is(err, ErrNotGoneOn) {
 				err = in.cutOff(old, m.Release, err)
@@ -206,6 +216,14 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 				return Result{}, err
 			}
 		}
+		// Where this lgs does not wait for the older one, Forma's folder is
+		// unlisted before; else once that one has installed (Settle).
+		relist := func() error { return nil }
+		if !handBack && in.goingBack(old, m) && keepsNoFormaTable(m.Release) {
+			if relist, err = in.unlistFormaHome(); err != nil {
+				return Result{}, err
+			}
+		}
 		if handBack {
 			p := in.path(olderName)
 			if err := atomicfile.Copy(program, p, 0o755); err != nil {
@@ -214,7 +232,7 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 			return Result{HandBack: true, Program: p}, ErrRestart
 		}
 		if err := in.replaceProgram(program, old); err != nil {
-			return Result{}, err
+			return Result{}, errors.Join(err, relist())
 		}
 		in.say("replaced lgs with the copy in release %s", m.Release)
 		return Result{}, ErrRestart

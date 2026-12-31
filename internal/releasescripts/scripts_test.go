@@ -433,6 +433,16 @@ func TestBuildForma(t *testing.T) {
 	}
 	write(t, filepath.Join(src, "go.mod"), "")
 	write(t, filepath.Join(src, "go.sum"), "")
+	// The root package and what it embeds, in folders no list here names, and a
+	// file Git ignores, which no release may hold.
+	write(t, filepath.Join(src, "skills.go"), "package forma\n")
+	write(t, filepath.Join(src, "plugins", "forma", "skills", "a.md"), "a\n")
+	write(t, filepath.Join(src, ".gitignore"), "stale\n")
+	write(t, filepath.Join(src, "internal", "cli", "stale"), "old\n")
+	write(t, filepath.Join(src, "loops", "a.lua"), "a\n")
+	r.git(src, "init", "-q", "-b", "main")
+	r.git(src, "add", "-A")
+	r.git(src, "commit", "-q", "-m", "one")
 	for _, n := range []string{"index.html", "prototype.js", "private.json"} {
 		write(t, filepath.Join(viewer, "dist", n), n)
 	}
@@ -442,6 +452,9 @@ set -e
 test "$CGO_ENABLED" = 0
 test -s internal/cli/explorer_dist/index.html
 test -d loops
+test -s skills.go
+test -s plugins/forma/skills/a.md
+test ! -e internal/cli/stale
 test ! -e internal/cli/explorer_dist/private.json
 case " $* " in *" -ldflags -X github.com/locusipse/forma/internal/cli.Version=1.1 "*) ;; *) echo "no version: $*" >&2; exit 1 ;; esac
 while [ "$1" != -o ]; do shift; done

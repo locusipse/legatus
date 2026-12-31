@@ -84,6 +84,57 @@ func (in *Installer) formaHome(text string, wanted bool) entry {
 	return e
 }
 
+// keepsNoFormaTable says whether release rel is from before lgs kept the table
+// of Forma's folder, so that its lgs leaves a newer one's standing.
+func keepsNoFormaTable(rel string) bool { return !older("2027.1.1", rel) }
+
+// unlistFormaHome takes lgs's table of Forma's folder out of Centurion's
+// config.toml and returns what puts it back. A table of the person's stays.
+func (in *Installer) unlistFormaHome() (relist func() error, err error) {
+	relist = func() error { return nil }
+	p := in.path("centurion", "config.toml")
+	if !isFile(p) {
+		return relist, nil
+	}
+	kind, label := folders.WorkflowFolder, folders.Label("forma-home")
+	var was, now string
+	err = in.editConfig(p, func(text string) string {
+		next, err := folders.Remove(text, kind, label)
+		if err != nil {
+			in.say("left %s as it is for the workflows forma writes: %v", p, err)
+			return text
+		}
+		was, now = text, next
+		return next
+	})
+	if err != nil || was == now {
+		return relist, err
+	}
+	undo := []change{{kind, label, tableOf(was, kind, label), table{folders.Grant{Kind: kind, Label: label}, false}}}
+	return func() error { return in.putBack(p, was, now, undo) }, nil
+}
+
+// editConfig writes what edit makes of the settings file at p, under its lock.
+func (in *Installer) editConfig(p string, edit func(string) string) error {
+	file, release, err := in.holdConfig(p)
+	if err != nil {
+		return err
+	}
+	defer release()
+	st, err := os.Stat(file)
+	if err != nil {
+		return err
+	}
+	old, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	if text := edit(string(old)); text != string(old) {
+		return atomicfile.Write(file, []byte(text), st.Mode().Perm())
+	}
+	return nil
+}
+
 // resolved is where p leads, or p itself while it is not there.
 func resolved(p string) string {
 	if to, err := filepath.EvalSymlinks(p); err == nil {
@@ -144,52 +195,40 @@ func (in *Installer) listFolders(ships map[string]bool, of granted) (undo func()
 	} else if err != nil {
 		return undo, err
 	}
-	file, release, err := in.holdConfig(p)
-	if err != nil {
-		return undo, err
-	}
-	defer release()
-	st, err := os.Stat(file)
-	if err != nil {
-		return undo, err
-	}
-	old, err := os.ReadFile(file)
-	if err != nil {
-		return undo, err
-	}
-	text := string(old)
+	var was, text string
 	var changes []change
-	set := func(kind, label string, t table, what string) {
-		next, err := put(text, kind, label, t)
-		if err != nil {
-			in.say("left %s as it is for %s: %v", p, what, err)
-			return
+	err = in.editConfig(p, func(old string) string {
+		was, text = old, old
+		set := func(kind, label string, t table, what string) {
+			next, err := put(text, kind, label, t)
+			if err != nil {
+				in.say("left %s as it is for %s: %v", p, what, err)
+				return
+			}
+			if next != text {
+				changes = append(changes, change{kind, label, tableOf(text, kind, label), tableOf(next, kind, label)})
+			}
+			text = next
 		}
-		if next != text {
-			changes = append(changes, change{kind, label, tableOf(text, kind, label), tableOf(next, kind, label)})
+		// A Forma that cannot be read keeps the entry it has.
+		_, has := folders.Get(text, folders.WorkflowFolder, folders.Label("forma-home"))
+		for _, e := range append(in.entries(ships), in.formaHome(text, of.formaWrote || has && slices.Contains(of.unread, "forma"))) {
+			set(e.kind, e.label, table{folders.Grant{Kind: e.kind, Label: e.label, Path: e.path}, e.wanted}, e.what)
 		}
-		text = next
-	}
-	// A Forma that cannot be read keeps the entry it has.
-	_, has := folders.Get(text, folders.WorkflowFolder, folders.Label("forma-home"))
-	for _, e := range append(in.entries(ships), in.formaHome(text, of.formaWrote || has && slices.Contains(of.unread, "forma"))) {
-		set(e.kind, e.label, table{folders.Grant{Kind: e.kind, Label: e.label, Path: e.path}, e.wanted}, e.what)
-	}
-	for _, g := range folders.Grants(text) {
-		if !of.keeps(g) {
-			set(g.Kind, g.Label, table{}, "what an earlier install allowed")
+		for _, g := range folders.Grants(text) {
+			if !of.keeps(g) {
+				set(g.Kind, g.Label, table{}, "what an earlier install allowed")
+			}
 		}
-	}
-	for _, g := range of.now {
-		set(g.Kind, g.Label, table{g, true}, "what "+g.Workflow+" is allowed")
-	}
-	if len(changes) == 0 {
-		return undo, nil
-	}
-	if err := atomicfile.Write(file, []byte(text), st.Mode().Perm()); err != nil {
+		for _, g := range of.now {
+			set(g.Kind, g.Label, table{g, true}, "what "+g.Workflow+" is allowed")
+		}
+		return text
+	})
+	if err != nil || len(changes) == 0 {
 		return undo, err
 	}
-	return func() error { return in.putBack(p, string(old), text, changes) }, nil
+	return func() error { return in.putBack(p, was, text, changes) }, nil
 }
 
 // putBack undoes the changes listFolders made to the file at p, which held old

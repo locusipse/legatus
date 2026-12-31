@@ -76,10 +76,10 @@ func TestAnUpdateAsksWhenCenturionSaysSo(t *testing.T) {
 			f.unchanged(t, before)
 			// A person who says no is not told of the flag, and one who says yes
 			// goes on, as does --go-on.
-			if _, err := f.update(t, func(in *Installer) { in.Ask = func(context.Context) bool { return false } }); !errors.Is(err, ErrNotGoneOn) || strings.Contains(err.Error(), "--go-on") {
+			if _, err := f.update(t, func(in *Installer) { in.Ask = func(context.Context, string) bool { return false } }); !errors.Is(err, ErrNotGoneOn) || strings.Contains(err.Error(), "--go-on") {
 				t.Fatal(err)
 			}
-			if _, err := f.update(t, func(in *Installer) { in.Ask = func(context.Context) bool { return true } }); err != nil {
+			if _, err := f.update(t, func(in *Installer) { in.Ask = func(context.Context, string) bool { return true } }); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -105,12 +105,12 @@ func TestAnUpdateGoesOnWhereNothingOfThePersonsAsks(t *testing.T) {
 	// Centurion exits 1 where a workflow stops, also one broken before.
 	t.Setenv("FAKE_CHECK_EXIT", "1")
 	said, err := f.update(t, func(in *Installer) {
-		in.Ask = func(context.Context) bool { t.Error("asked"); return false }
+		in.Ask = func(context.Context, string) bool { t.Error("asked"); return false }
 	})
 	if err != nil {
 		t.Fatal(err, said)
 	}
-	for _, want := range []string{"R-9 (waiting): waits on the old form of legatus/build@1, which may not go on as it is",
+	for _, want := range []string{"legatus/build@1, which may not go on as it is: R-9 (waiting)",
 		"mine/old@1 in /srv/flows/old: y@1 goes in 9.0"} {
 		if !strings.Contains(said, want) {
 			t.Error(want, "is not said:\n"+said)
@@ -134,7 +134,7 @@ func TestACheckThatCannotBeMadeIsNotFine(t *testing.T) {
 			f.install(t, "1", fake.Standard("1"))
 			set(t, f)
 			said, err := f.update(t, func(*Installer) {})
-			if !errors.Is(err, ErrNotGoneOn) || !strings.Contains(said, "could not check") {
+			if !errors.Is(err, ErrNotGoneOn) || !strings.Contains(said, "hat would stop working is not known") {
 				t.Fatal(err, said)
 			}
 		})
@@ -400,7 +400,7 @@ func TestGoingBackIsExplainedBeforeTheQuestion(t *testing.T) {
 	f.answering(t, stopping, "")
 	asked := ""
 	in := f.installer(releaseDir(t, "1", schema("1", 1)))
-	in.Ask = func(context.Context) bool {
+	in.Ask = func(context.Context, string) bool {
 		asked = strings.Join(*f.said, "\n")
 		return false
 	}
@@ -422,7 +422,7 @@ func TestANoAfterAStopInTheSwitch(t *testing.T) {
 			f.install(t, "1", fake.Standard("1"))
 			f.kill(t, releaseDir(t, "2", fake.Standard("2")), "launchers")
 			f.answering(t, stopping, "")
-			for _, ask := range []func(context.Context) bool{nil, func(context.Context) bool { return false }} {
+			for _, ask := range []func(context.Context, string) bool{nil, func(context.Context, string) bool { return false }} {
 				_, err := f.update(t, func(in *Installer) { in.Ask = ask })
 				if !errors.Is(err, ErrNotGoneOn) || strings.Contains(err.Error(), "nothing was changed") {
 					t.Fatal(err)

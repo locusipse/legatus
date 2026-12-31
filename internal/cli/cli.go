@@ -364,8 +364,11 @@ func (a *app) mayGoOn(in *install.Installer, goOn bool) {
 	if !onTerminal(a.stdout) {
 		return
 	}
-	in.Ask = func(ctx context.Context) bool {
-		fmt.Fprint(a.stderr, "lgs: go on all the same? [y/N] ")
+	in.Ask = func(ctx context.Context, does string) bool {
+		if does != "" {
+			does += " "
+		}
+		fmt.Fprintf(a.stderr, "lgs: go on all the same? %s[y/N] ", does)
 		answered := make(chan string, 1)
 		go func() {
 			var answer string
@@ -506,6 +509,10 @@ func (a *app) check(ctx context.Context, _ *noArgs) error {
 			return errors.New("there is no sound install; run 'lgs install'")
 		}
 		return fmt.Errorf("the install is broken (%d found); 'lgs install' writes it again", n)
+	}
+	if report.Unfinished {
+		in.Log("what could be checked is in order")
+		return nil
 	}
 	in.Log("the install is sound")
 	return nil

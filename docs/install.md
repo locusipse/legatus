@@ -117,7 +117,7 @@ children = "<64 hex digits>"
   runs are not asked again. Older ones go, and `uninstall` removes all.
 - Each path is written as it resolves, without links. When the home is moved
   behind another link, `lgs check` says so and `lgs install` writes it anew.
-- `centurion grant list` shows the list, and `centurion grant remove <label>`
+- `lgs centurion grant list` shows the list, and `lgs centurion grant remove <label>`
   takes an entry back; `install` writes these again.
 
 ### What you approved, after an update
@@ -132,11 +132,12 @@ is said.
 
 Going back to 2027.1.1 leaves in `centurion/config.toml` the approval tables of
 the newer release (`[grant_folder."lgs-…"]`, `[grant_program."lgs-…"]` and your
-own) and the table of Forma's folder, `[workflow_folder."lgs-forma-home"]`. The
-older Centurion ignores the approvals. Because of Forma's folder, `lgs check`
-and `centurion workflow list` may warn about the newer workflows that are still
-in `forma/workflows`; the install is sound, and you may remove that table, which
-an update writes again. What you approved is not carried from 2027.1.1 to a
+own), which the older Centurion ignores. That release keeps no table of Forma's
+folder and its Centurion cannot read the newer workflows there, so `lgs` removes
+its own table, `[workflow_folder."lgs-forma-home"]`: once the older release is
+installed, or, with no database to put back, just before it hands over, since it
+does not wait for the older `lgs` then. If that install fails, `lgs update` or
+`lgs install` writes the table again. A table of yours stays. What you approved is not carried from 2027.1.1 to a
 release after the one you left: its workflows ask again.
 
 ## The bundles' versions
@@ -178,7 +179,8 @@ on as the earlier one, and `lgs` says to run `lgs stop centurion`, after an
 update and before it starts anything. A run that is open is still joined.
 `lgs stop centurion` refuses while a run is unfinished: answer it first with
 `lgs follow <run>`, or stop the daemon anyway with `lgs centurion serve stop`,
-and the run goes on under the next daemon.
+and the run goes on under the next daemon. A model turn under way is then lost
+and still paid: waiting for the run to end is the safe way.
 
 The workflows of `lgs` and Forma are in the manifest form of the Centurion
 after 0.4.0. A component updated on its own leaves a mix, which `lgs` refuses
@@ -205,7 +207,8 @@ or what the database holds cannot be read. Other lines are printed and nothing i
 asked. An answer that is not whole, or no check at all, such as with a Centurion
 that has none, is asked about too.
 
-At a terminal `lgs` asks whether to go on; Ctrl-C is a no. Without one it
+At a terminal `lgs` asks whether to go on, and the question says what going on
+does to the database; Ctrl-C is a no. Without one it
 changes nothing and exits with 1, unless `--go-on` is given or `LGS_GO_ON=1` is
 set. From an `lgs` of 2027.1.1 or earlier, which knows no such flag, run the
 same command with `LGS_GO_ON=1` before it, as the message says. The person can
@@ -243,6 +246,10 @@ keeps no copy or note of its own.
   so.
 - A daemon that was running is stopped for the update and not started again,
   which the update says.
+- Before it downloads the tools, `lgs` asks whether the daemon is at work, and
+  then changes nothing; this is for a release with another Centurion. An update
+  that stops later, such as at a backup that cannot be made, may leave the new
+  `lgs` with the old tools ([what `check` does then](#check)).
 - The daemon is stopped only when it is not at work. Runs that wait, such as at
   an approval, are in the database and stay. While Centurion is at work, or
   when the backup cannot be made, such as for want of disk space, the update
@@ -301,6 +308,14 @@ of its own that is missing or is not of the installed release, and, from `centur
 --json`, a problem of a workflow or folder `lgs` listed. A problem in another
 folder is printed and is not a broken install. `centuriond` and the two web pages are
 not run. A release source it cannot reach is reported and is not an error.
+
+After an update or a going back that replaced only `lgs`, `check` verifies the
+release's files, `share/`, `bin/lgs` and the homes, but not the launchers'
+contents, the workflow tables or the grants, and runs no tool: that `lgs` words
+them otherwise. It says so, names `lgs update` and does not call the install sound.
+It exits with 0 if what it did check is in order, as after any update that
+failed, since 1 means a broken install; a script that needs the whole install
+checked runs `lgs update` first.
 
 ## uninstall
 
