@@ -12,6 +12,10 @@
   starts: an unknown flag, a value that cannot be read, an empty word and a flag
   that would do nothing where it is given, such as `--max-cost` for `lgs .` in a
   repository. `--stop` also stops a run that an earlier `lgs` left open.
+- `lgs . <folder>` finds what an earlier `lgs` left open or approved also when
+  the folder's name is written in another letter case on a disk that ignores it,
+  and no longer starts a second proposal beside it.
+- `--max-cost inf` is refused like any other value that is no amount.
 - The `forma` launcher names the install's Planar home too, so the steps of
   Forma's workflows record projects in the install's registry.
 - `lgs build` counts only the `.md` files of a specs folder as specs that are

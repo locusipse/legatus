@@ -46,7 +46,7 @@ func tools() (links.Tools, error) {
 // usd reads a --max-cost, and takes at most most of it.
 func usd(flag string, most float64) (float64, error) {
 	v, err := strconv.ParseFloat(flag, 64)
-	if err != nil || math.IsNaN(v) || v < leastUSD {
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < leastUSD {
 		return 0, fmt.Errorf("%w: --max-cost takes US dollars, at least %.2f", errUsage, leastUSD)
 	}
 	return math.Min(v, most), nil

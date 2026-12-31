@@ -222,6 +222,13 @@ func Line(text string, max int) string {
 	return text[:max] + " [cut]"
 }
 
+// SameFile reports whether two paths name one file or folder that is there.
+func SameFile(a, b string) bool {
+	x, errx := os.Stat(a)
+	y, erry := os.Stat(b)
+	return errx == nil && erry == nil && os.SameFile(x, y)
+}
+
 // Digest names a value by its content.
 func Digest(v any) string {
 	data, err := json.Marshal(v)

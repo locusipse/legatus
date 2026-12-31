@@ -430,6 +430,7 @@ func TestRepairAndCatchUpWithTheRealPrograms(t *testing.T) {
 	// What lgs new does not take, forma refuses before anything is made.
 	for _, args := range [][]string{
 		{"--max-cost", "0.o1", "a desk"}, {"--max-cost", "0.01", "a desk"}, {"--max-cost", "51", "a desk"}, {"--max-cost=", "a desk"},
+		{"--max-cost", "inf", "a desk"}, {"--max-cost", "nan", "a desk"}, {"--max-cost", "-1", "a desk"}, {"--max-cost", "0", "a desk"},
 		{"--name=", "a desk"}, {"--name"}, {"--list", "a desk"}, {"--file", "note.txt", "a desk"}, {"a", "-", "desk"}, {"- a list", "-"},
 	} {
 		cmd := w.cmd(dir, w.lgs, append([]string{"new"}, args...)...)

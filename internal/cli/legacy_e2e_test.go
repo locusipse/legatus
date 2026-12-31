@@ -167,8 +167,10 @@ func TestAnOnboardingLeftByAnEarlierLgsFinishes(t *testing.T) {
 
 	update()
 
-	// From beside the folder, naming it: the same run.
-	term = faketerm.Start(t, w.lgsIn(w.root, ".", filepath.Base(folder)))
+	// From beside the folder, naming it, in other letters where the disk takes
+	// them for the same folder: the same run.
+	named, _ := otherCase(w.root, filepath.Base(folder))
+	term = faketerm.Start(t, w.lgsIn(w.root, ".", named))
 	term.Wait("go into 1 projects")
 	if !strings.Contains(flat(term.Text()), "started before the update") {
 		t.Fatal(term.Text())
@@ -237,7 +239,8 @@ func TestAPlanApprovedUnderAnEarlierLgsIsCarriedOut(t *testing.T) {
 		}
 	}
 
-	out := w.run(folder, w.lgs, ".")
+	named, _ := otherCase(w.root, filepath.Base(folder))
+	out := w.run(w.root, w.lgs, ".", named)
 	if !strings.Contains(out, "carrying out the rest of the approved plan") || !strings.Contains(out, "already in a project; no model is called") {
 		t.Fatal(out)
 	}
@@ -290,7 +293,8 @@ func TestARunLeftByAnEarlierLgsIsStopped(t *testing.T) {
 	if err := os.WriteFile(node, design, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	stop(w.root, ".", "--stop", filepath.Base(folder))
+	named, _ := otherCase(w.root, filepath.Base(folder))
+	stop(w.root, ".", "--stop", named)
 	term = w.start("repair")
 	term.Wait("it places the order")
 	if said := flat(term.Text()); strings.Contains(said, "started before the update") {
