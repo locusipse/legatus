@@ -143,7 +143,7 @@ func installedCenturionOf(old manifest.Manifest) string {
 	return ""
 }
 
-// centurionEnv is this process's environment for a command of this install's
+// databaseEnv is this process's environment for a command of this install's
 // Centurion, with the databases d.
 func (in *Installer) databaseEnv(d databases) []string {
 	env := append(in.centurionEnv(), "CENTURION_DATABASE="+d.Name)
@@ -211,15 +211,15 @@ func back(c checked, target string, goingBack bool) bool {
 }
 
 // What the database needs before and after release m is installed: backup is to
-// back it up first, from to put that backup, made then, back once it is
+// back it up first, from to put that backup back once it is
 // installed, and unopened that a backup is there and the database is still to
 // be brought up to date.
 type need struct {
-	databases  databases
-	tool       dbTool
-	backup     bool
-	from, made string
-	unopened   string
+	databases databases
+	tool      dbTool
+	backup    bool
+	from      string
+	unopened  string
 }
 
 // needs looks at what stands, and ends what an earlier restore left unfinished.
@@ -292,7 +292,7 @@ func (in *Installer) needs(ctx context.Context, rel, target, now string, goingBa
 		return n, nil
 	}
 	var why string
-	if n.from, n.made, why = fitting(c, target); n.from == "" {
+	if n.from, _, why = fitting(c, target); n.from == "" {
 		return n, fmt.Errorf("release %s has another Centurion than the one that last used Centurion's database, and there is no backup that it can use%s; nothing was changed%s.\n%s",
 			rel, why, in.butItself(), in.byHand(d))
 	}
@@ -316,9 +316,21 @@ func fitting(c checked, version string) (folder, made, why string) {
 	return "", "", why
 }
 
-// sayBack says what going back to release rel means, before it is done.
-func (in *Installer) sayBack(rel string, n need) {
-	in.say("going back to release %s puts Centurion's database back as backed up on %s, in %s. Runs since then are not shown (%s says how to get at them), and a run that was open then is open again, also one that has ended since: look at what it did before you answer it", rel, n.made, n.from, takingUp)
+// sayBack says what going back to release rel, with Centurion target, means,
+// when there is a backup to put back. It only reads, so that it can be said
+// before anything is asked.
+func (in *Installer) sayBack(ctx context.Context, rel, target string) {
+	d, err := in.databases()
+	if err != nil || !d.present() {
+		return
+	}
+	_, c, u, err := in.tool(ctx, d, "", "")
+	if err != nil || u != nil || c.Version == target || !back(c, target, true) {
+		return
+	}
+	if from, made, _ := fitting(c, target); from != "" {
+		in.say("going back to release %s puts Centurion's database back as backed up on %s, in %s. Runs since then are not shown (%s says how to get at them), and a run that was open then is open again, also one that has ended since: look at what it did before you answer it", rel, made, from, takingUp)
+	}
 }
 
 // endRestore finishes a restore that was begun for the Centurion that is to use

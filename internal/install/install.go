@@ -280,7 +280,6 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 			unquiet = func() {}
 		}
 	case n.from != "":
-		in.sayBack(m.Release, n)
 		var release func()
 		if n.tool.locks, release, err = in.quiet(ctx, n.databases); err == nil {
 			unquiet = release
@@ -553,7 +552,6 @@ func (in *Installer) canGoBack(ctx context.Context, old manifest.Manifest, m rel
 		return false, fmt.Errorf("go back to release %s: %w; nothing was changed", m.Release, err)
 	}
 	unlock()
-	in.sayBack(m.Release, n)
 	in.owedFrom = old.Release
 	return true, nil
 }

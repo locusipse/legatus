@@ -64,6 +64,7 @@ type checkedWorkflow struct {
 
 type checkAnswer struct {
 	Format    string
+	Asks      *bool
 	Workflows []checkedWorkflow
 	Unread    []struct {
 		answer
@@ -75,9 +76,10 @@ type checkAnswer struct {
 	}
 }
 
-// whole says whether every list is there, and every item says both.
+// whole says whether every list is there, every item says both, and the top
+// does not ask where no item does, which would be a reason lgs has not read.
 func (a checkAnswer) whole() bool {
-	if a.Installed == nil || a.Workflows == nil || a.Unread == nil || a.Installed.Workflows == nil {
+	if a.Asks == nil || a.Installed == nil || a.Workflows == nil || a.Unread == nil || a.Installed.Workflows == nil {
 		return false
 	}
 	all := []answer{a.Installed.answer}
@@ -87,7 +89,10 @@ func (a checkAnswer) whole() bool {
 	for _, u := range a.Unread {
 		all = append(all, u.answer)
 	}
-	return !slices.ContainsFunc(all, func(x answer) bool { return x.Asks == nil || x.Say == nil })
+	if slices.ContainsFunc(all, func(x answer) bool { return x.Asks == nil || x.Say == nil }) {
+		return false
+	}
+	return !*a.Asks || slices.ContainsFunc(all, func(x answer) bool { return *x.Asks })
 }
 
 // A report is what is said of a check. ask is true when a person has to decide.
@@ -129,7 +134,7 @@ func (in *Installer) askUnlessStopped(ctx context.Context, old manifest.Manifest
 // askTools fetches the Centurion of release m, has it check what is installed,
 // says what it found, and returns nil when the install may go on.
 func (in *Installer) askTools(ctx context.Context, old manifest.Manifest, m release.Manifest, tmp string) error {
-	r, err := in.checkTools(ctx, old, m, tmp)
+	r, err := in.checkTools(ctx, m, tmp)
 	if err != nil {
 		r = report{ask: true, lines: []string{fmt.Sprintf("could not check the installed workflows with the Centurion of release %s: %s. What would stop working is not known", m.Release, tool.Line(err.Error(), saidBytes))}}
 	}
@@ -138,6 +143,9 @@ func (in *Installer) askTools(ctx context.Context, old manifest.Manifest, m rele
 	}
 	for _, line := range r.lines {
 		in.say("%s", line)
+	}
+	if in.goingBack(old, m) {
+		in.sayBack(ctx, m.Release, centurionOf(m, in.Platform))
 	}
 	switch {
 	case !r.ask:
@@ -161,7 +169,7 @@ func (in *Installer) askTools(ctx context.Context, old manifest.Manifest, m rele
 
 // checkTools runs `workflow check --installed --configured` of the Centurion of
 // release m over this home.
-func (in *Installer) checkTools(ctx context.Context, old manifest.Manifest, m release.Manifest, tmp string) (report, error) {
+func (in *Installer) checkTools(ctx context.Context, m release.Manifest, tmp string) (report, error) {
 	assets, err := m.For(in.Platform)
 	if err != nil {
 		return report{}, err
@@ -218,23 +226,27 @@ func (in *Installer) checkTools(ctx context.Context, old manifest.Manifest, m re
 		}
 		return report{}, errors.New("its answer does not say of everything whether it has to be decided on")
 	}
-	return in.reportOf(a, m.Release, in.setOf(ctx, old, tmp)), nil
+	return in.reportOf(a, m.Release, in.setOf(ctx)), nil
 }
 
 // theSet is what lgs knows of the workflows it and the tools installed: the
-// digests it recorded or can ask for, and their names with their versions.
-type theSet struct{ digests, names map[string]bool }
+// digests it recorded or can ask for, their names with their versions, and the
+// names of Forma's in its folder.
+type theSet struct{ digests, names, forma map[string]bool }
 
-// setOf reads it from the grants lgs wrote, which hold digests, and from the
-// shipped workflows of the releases unpacked here and of the installed Forma.
-func (in *Installer) setOf(ctx context.Context, old manifest.Manifest, tmp string) theSet {
-	set := theSet{map[string]bool{}, map[string]bool{}}
+// setOf reads it from the grants lgs wrote, which hold digests, from the
+// shipped workflows of the releases unpacked here, and from Forma's folder as it
+// stands: it runs no forma, which would write the folder again.
+func (in *Installer) setOf(ctx context.Context) theSet {
+	forma := in.path("forma", "workflows")
+	set := theSet{map[string]bool{}, map[string]bool{}, formasByName(forma)}
 	if config, err := os.ReadFile(in.path("centurion", "config.toml")); err == nil {
 		for _, g := range folders.Grants(string(config)) {
 			set.digests[g.Digest] = true
 		}
 	}
-	add := func(folder string) {
+	// only, when it is not nil, are the workflows of the folder that count.
+	add := func(folder string, only map[string]bool) {
 		data, err := os.ReadFile(filepath.Join(folder, folders.File))
 		var of struct{ Prefix string }
 		if err != nil || json.Unmarshal(data, &of) != nil {
@@ -246,29 +258,49 @@ func (in *Installer) setOf(ctx context.Context, old manifest.Manifest, tmp strin
 				Name    string
 				Version int
 			}
-			if data, err := os.ReadFile(b); err == nil && json.Unmarshal(data, &w) == nil {
+			if data, err := os.ReadFile(b); err == nil && json.Unmarshal(data, &w) == nil && (only == nil || only[of.Prefix+"/"+w.Name]) {
 				set.names[fmt.Sprintf("%s/%s@%d", of.Prefix, w.Name, w.Version)] = true
 			}
 		}
 		// Best effort: the installed Centurion says it of its own forms.
 		if found, err := in.digests(ctx, folder); err == nil {
 			for _, d := range found {
-				set.digests[d.Digest] = true
+				if only == nil || only[d.Name] {
+					set.digests[d.Digest] = true
+				}
 			}
 		}
 	}
 	releases, _ := os.ReadDir(in.path("versions"))
 	for _, r := range releases {
-		add(in.shipped(r.Name()))
+		add(in.shipped(r.Name()), nil)
 	}
-	if old.Release != "" {
-		dir := filepath.Join(tmp, "forma-installed")
-		if _, _, err := in.formaCopy(ctx, dir); err == nil {
-			add(dir)
-		}
-	}
+	add(forma, set.forma)
 	delete(set.digests, "")
 	return set
+}
+
+// formasByName are the workflows in Forma's folder that are Forma's by name:
+// those lgs knows Forma to start and the children they list. A folder that
+// cannot be read has none, so that everything in it is asked about.
+func formasByName(folder string) map[string]bool {
+	names := map[string]bool{}
+	if _, err := os.ReadFile(filepath.Join(folder, folders.File)); err != nil {
+		return names
+	}
+	for _, own := range formaOwn {
+		names["forma/"+own] = true
+		var w struct{ Children []string }
+		data, err := os.ReadFile(filepath.Join(folder, own, "bundle.json"))
+		if err != nil || json.Unmarshal(data, &w) != nil {
+			continue
+		}
+		for _, child := range w.Children {
+			name, _, _ := strings.Cut(child, "@")
+			names[name] = true
+		}
+	}
+	return names
 }
 
 // of says whether a workflow is one the update replaces: by its folder; an
@@ -277,14 +309,15 @@ func (in *Installer) setOf(ctx context.Context, old manifest.Manifest, tmp strin
 func (in *Installer) of(set theSet, w checkedWorkflow) (own, byName bool) {
 	if w.Folder != "" {
 		at := resolved(w.Folder)
-		dirs := []string{in.path("forma", "workflows")}
-		for _, t := range folders.Tools {
-			dirs = append(dirs, folders.Path(in.Home, t))
-		}
-		return slices.ContainsFunc(dirs, func(dir string) bool {
+		within := func(dir string) bool {
 			rel, err := filepath.Rel(resolved(dir), at)
 			return err == nil && filepath.IsLocal(rel)
-		}), false
+		}
+		// A person may have added one to Forma's folder.
+		if within(in.path("forma", "workflows")) {
+			return set.forma[w.Name], false
+		}
+		return slices.ContainsFunc(folders.Tools, func(t string) bool { return within(folders.Path(in.Home, t)) }), false
 	}
 	if w.Digest != "" {
 		return set.digests[w.Digest], false
@@ -305,17 +338,20 @@ func (in *Installer) reportOf(a checkAnswer, rel string, set theSet) report {
 			}
 		}
 	}
-	said := func(x answer) {
-		list := &know
+	said := func(x answer, what string) {
+		list, lines := &know, slices.DeleteFunc(slices.Clone(x.Say), func(l string) bool { return strings.TrimSpace(l) == "" })
 		if *x.Asks {
 			list, ask = &decide, true
+			if len(lines) == 0 {
+				lines = []string{what + ": Centurion gave no reason"}
+			}
 		}
-		add(list, x.Say...)
+		add(list, lines...)
 	}
 	for _, w := range append(slices.Clone(a.Workflows), a.Installed.Workflows...) {
 		own, byName := in.of(set, w)
 		if !own {
-			said(w.answer)
+			said(w.answer, fmt.Sprintf("%s@%d", w.Name, w.Version))
 			continue
 		}
 		// The update replaces it; what waits goes on with its old form.
@@ -331,9 +367,9 @@ func (in *Installer) reportOf(a checkAnswer, rel string, set theSet) report {
 			add(&waits, how)
 		}
 	}
-	said(a.Installed.answer)
+	said(a.Installed.answer, "the installed workflows")
 	for _, u := range a.Unread {
-		said(u.answer)
+		said(u.answer, u.Folder)
 	}
 	r := report{ask: ask}
 	part := func(head string, list []string) {

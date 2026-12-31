@@ -236,7 +236,10 @@ func TestAnAnswerThatDoesNotSayFineIsNotFine(t *testing.T) {
 		"asks that is no bool":    {answer: one(`"asks":"no","say":[]`)},
 		"a folder without asks":   {answer: checkAnswered("", "", `{"folder":"/y","why":"w"}`)},
 		"another exit":            {answer: whole, env: "FAKE_CHECK_EXIT=2"},
-		"killed":                  {answer: whole, env: "FAKE_CHECK_KILLED=1"},
+		// The top says what the items say, or something is missing from them.
+		"no top asks":                  {answer: strings.Replace(whole, `"asks":false,"workflows"`, `"workflows"`, 1)},
+		"a top that no item bears out": {answer: strings.Replace(whole, `"asks":false,"workflows"`, `"asks":true,"workflows"`, 1)},
+		"killed":                       {answer: whole, env: "FAKE_CHECK_KILLED=1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
@@ -302,5 +305,98 @@ func TestAnInstallOverAKeptDatabaseIsChecked(t *testing.T) {
 	said, err := f.update(t, func(*Installer) {})
 	if !errors.Is(err, ErrNotGoneOn) || !strings.Contains(said, "x@1 is gone") {
 		t.Fatal(err, said)
+	}
+}
+
+// Nothing is written before the yes: what a person changed in Forma's folder is
+// still there after a no.
+func TestANoLeavesFormasFolderAsItIs(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "1", full("1"))
+	edited := f.path("forma/workflows/extract/main.lua")
+	write(t, edited, "-- mine\n")
+	f.answering(t, stopping, "")
+	in := f.installer(releaseDir(t, "2", full("2")))
+	if _, err := in.Install(t.Context()); !errors.Is(err, ErrNotGoneOn) {
+		t.Fatal(err)
+	}
+	if got := read(t, edited); got != "-- mine\n" {
+		t.Errorf("written again: %q", got)
+	}
+}
+
+// What is in Forma's folder is Forma's only by a name Forma's have, and only
+// when the folder can be read. Anything else is the person's.
+func TestWhatIsFormasInItsFolder(t *testing.T) {
+	for name, c := range map[string]struct {
+		workflow string
+		unread   bool
+		asks     bool
+	}{
+		"one of Forma's":        {"forma/extract", false, false},
+		"one Forma's starts":    {"forma/extract-draft", false, false},
+		"one the person added":  {"forma/mine", false, true},
+		"a folder that is gone": {"forma/extract", true, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.install(t, "1", full("1"))
+			folder := f.path("forma/workflows")
+			if c.unread {
+				if err := os.Remove(filepath.Join(folder, "workflows.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			of := filepath.Join(folder, strings.TrimPrefix(c.workflow, "forma/"))
+			if err := os.MkdirAll(of, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			f.answering(t, `{"name":"`+c.workflow+`","version":1,"folder":"`+of+`","asks":true,"say":["`+c.workflow+`: x@1 is gone"]}`, "")
+			in := f.installer(releaseDir(t, "2", full("2")))
+			*f.said = nil
+			_, err := in.Install(t.Context())
+			said := strings.Join(*f.said, "\n")
+			if errors.Is(err, ErrNotGoneOn) != c.asks || c.asks != strings.Contains(said, c.workflow+": x@1 is gone") {
+				t.Fatal(err, said)
+			}
+		})
+	}
+}
+
+// A question is never put without a reason, and a line that is cut says so.
+func TestWhatIsSaidOfAQuestion(t *testing.T) {
+	for name, c := range map[string]struct{ say, want string }{
+		"no line":       {`[]`, "mine/a@1: Centurion gave no reason"},
+		"an empty line": {`[""]`, "mine/a@1: Centurion gave no reason"},
+		"a long line":   {`["` + strings.Repeat("a", 5000) + `"]`, "aaa [cut]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.install(t, "1", fake.Standard("1"))
+			f.answering(t, `{"name":"mine/a","version":1,"folder":"/x","asks":true,"say":`+c.say+`}`, "")
+			said, err := f.update(t, func(*Installer) {})
+			if !errors.Is(err, ErrNotGoneOn) || !strings.Contains(said, c.want) {
+				t.Fatal(err, said)
+			}
+		})
+	}
+}
+
+// What going back means is said before the person is asked.
+func TestGoingBackIsExplainedBeforeTheQuestion(t *testing.T) {
+	f := twoReleases(t)
+	f.answering(t, stopping, "")
+	asked := ""
+	in := f.installer(releaseDir(t, "1", schema("1", 1)))
+	in.Ask = func(context.Context) bool {
+		asked = strings.Join(*f.said, "\n")
+		return false
+	}
+	*f.said = nil
+	if _, err := in.Install(t.Context()); !errors.Is(err, ErrNotGoneOn) {
+		t.Fatal(err)
+	}
+	if !strings.Contains(asked, "backed up on 2026-01-02T03:04:05Z") || !strings.Contains(asked, "is open again") {
+		t.Fatal(asked)
 	}
 }

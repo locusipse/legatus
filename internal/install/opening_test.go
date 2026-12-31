@@ -252,3 +252,17 @@ func TestWhatABackupSaysIsPassedOn(t *testing.T) {
 		t.Error(said)
 	}
 }
+
+// A migration that failed before it wrote its version is named by check too.
+func TestCheckNamesAMigrationThatFailed(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "1", schema("1", 1))
+	f.run(t, 1, "a")
+	write(t, f.path("centurion/data/centurion.db.unapplied"), "")
+	t.Setenv("FAKE_DB_FAIL", "migrate")
+	f.install(t, "2", schema("2", 2))
+	checked, err := f.installer(releaseDir(t, "2", schema("2", 2))).Check(t.Context())
+	if err != nil || !strings.Contains(strings.Join(checked.Problems, "\n"), "not brought up to date") {
+		t.Error(checked.Problems, err)
+	}
+}

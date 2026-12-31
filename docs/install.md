@@ -216,6 +216,8 @@ to ask; runs that wait on their old form are named. In the database they are
 those whose digest `lgs` recorded or finds in what is installed, not those with
 a like name. A Centurion before 0.5.0 stored no digest: then the name and
 version that a shipped workflow has are taken for it, and `lgs` says which.
+Forma's folder is read as it stands and is not written before your answer; a
+workflow of another name that you added there counts as yours.
 
 ## The database and going back
 
@@ -248,7 +250,7 @@ keeps no copy or note of its own.
 - **Going back** (`lgs update --release <name>`) to a release with the same
   Centurion keeps the database as it is. To one with an older Centurion, `lgs`
   asks `db restore --check` for a backup of that version, says when it was made
-  and what going back to it means, installs the release
+  and what going back to it means before it asks anything, installs the release
   and then has the newer Centurion restore that very backup. What stood is set
   aside by Centurion, and `lgs` names the folder. If the release's own `lgs` is
   older, this `lgs` waits for it and puts the database back afterwards, also

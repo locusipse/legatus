@@ -19,7 +19,7 @@ import (
 
 // openDatabase has the installed Centurion bring the database up to date, once
 // backup was made of it, and returns what is to be said of it and of the runs.
-// Cut off or failed, it is done again by the next update, after a new backup.
+// Cut off or failed, it is done again by the next update.
 func (in *Installer) openDatabase(ctx context.Context, m release.Manifest, d databases, backup string) []string {
 	if reached("open") != nil {
 		return nil
