@@ -2,6 +2,7 @@ package install
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -12,7 +13,9 @@ import (
 // cannot read the newer workflows there. Where lgs waits for the older lgs, it
 // takes its table out only once that release is installed, so that a hand over
 // cut off leaves the newer release with its workflows. A later release writes
-// the table itself. A table of the person's stays.
+// the table itself. A table of the person's stays. Where lgs does not wait, it
+// takes the table out only after it has replaced itself, so that no cut leaves
+// the newer release whole and without it.
 func TestGoingBackTakesOutTheTableOfFormasFolder(t *testing.T) {
 	const mine = "\n[workflow_folder.\"mine\"]\npath = \"/srv/flows\"\n"
 	home := folders.Label("forma-home")
@@ -49,6 +52,14 @@ func TestGoingBackTakesOutTheTableOfFormasFolder(t *testing.T) {
 				write(t, f.path("bin/"+Program), "not lgs's")
 			}
 			in := f.installer(otherLgs(t, c.to))
+			var said []string
+			stood := false // the table, when lgs had just been replaced
+			in.Log = func(format string, args ...any) {
+				said = append(said, fmt.Sprintf(format, args...))
+				if strings.HasPrefix(format, "replaced lgs") {
+					stood = listed()
+				}
+			}
 			res, err := in.Install(t.Context())
 			if c.refused {
 				if err == nil || errors.Is(err, ErrRestart) {
@@ -56,6 +67,14 @@ func TestGoingBackTakesOutTheTableOfFormasFolder(t *testing.T) {
 				}
 			} else if !errors.Is(err, ErrRestart) || res.HandBack == c.noDatabase {
 				t.Fatal(res, err)
+			}
+			if c.noDatabase && !c.refused {
+				if !stood {
+					t.Error("taken out before lgs is replaced")
+				}
+				if !strings.Contains(strings.Join(said, "\n"), "If this is cut off, run 'lgs update'") {
+					t.Error("not said what to do if this is cut off:", said)
+				}
 			}
 			if !c.noDatabase {
 				if !listed() {
