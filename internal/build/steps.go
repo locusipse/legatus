@@ -418,7 +418,12 @@ func (x *step) take(u *Unit, repo Repo) (any, error) {
 	if err != nil {
 		return stepRefusal{"work", err.Error()}, nil
 	}
-	return map[string]any{"unit": u.Unit, "tree": tree, "base": w.Head, "files": files}, nil
+	// The evals whose commands the run now runs on it.
+	run := []string{}
+	for _, e := range commandEvals(u) {
+		run = append(run, e.ID)
+	}
+	return map[string]any{"unit": u.Unit, "tree": tree, "base": w.Head, "files": files, "run": run}, nil
 }
 
 // conflict answers a merge that failed.
@@ -502,14 +507,7 @@ func (x *step) runEvals(ctx context.Context, repository string, repo Repo, commi
 		return nil, err
 	}
 	defer unlock()
-	folder, err := x.folder()
-	if err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(folder, 0o700); err != nil {
-		return nil, err
-	}
-	temp, err := os.MkdirTemp(folder, "check-*")
+	temp, err := x.checkFolder()
 	if err != nil {
 		return nil, err
 	}
@@ -593,10 +591,21 @@ func (x *step) commit(u *Unit, repo Repo) (any, error) {
 	in := x.in.outcomes
 	ctx, done := signals(x.ctx)
 	defer done()
-	for rechecked := false; ; rechecked = true {
+	for rechecked := x.in.Rechecked; ; rechecked = true {
 		candidate, answer, err := x.commitOnce(u, repo, in, rechecked)
 		if candidate == "" {
 			return answer, err
+		}
+		if x.in.Split {
+			tree, err := repo.Tree(candidate)
+			if err != nil {
+				return nil, err
+			}
+			evals := []string{}
+			for _, e := range commandEvals(u) {
+				evals = append(evals, e.ID)
+			}
+			return map[string]any{"recheck": candidate, "checked": tree, "evals": evals}, nil
 		}
 		if in.Commands, err = x.runEvals(ctx, u.Repository, repo, candidate, commandEvals(u)); err != nil {
 			return nil, err

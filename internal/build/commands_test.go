@@ -1,0 +1,239 @@
+//go:build darwin || linux
+
+package build
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/locusipse/legatus/internal/profile"
+)
+
+// A workflow runs each command of an eval itself, in a working copy that one
+// step makes and another removes.
+
+// took writes files in the unit's worktree and takes its work.
+func (b *bench) took(unit string, files map[string]string) map[string]any {
+	b.t.Helper()
+	worktree := b.step("prepare", unit)["worktree"].(string)
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(worktree, name), []byte(content), 0o644); err != nil {
+			b.t.Fatal(err)
+		}
+	}
+	taken := b.step("take", unit)
+	return map[string]any{"base": taken["base"], "tree": taken["tree"]}
+}
+
+// split commits what try checked, as a workflow that runs the commands does.
+func split(w tried) map[string]any {
+	w.outcomes["split"] = true
+	return w.commit()
+}
+
+func profiled(t *testing.T, e profile.Entry) string {
+	t.Helper()
+	data, err := json.Marshal(map[string]profile.Entry{e.Repository: e})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestACopyIsMadeForOneEvalAndRemoved(t *testing.T) {
+	b := newBench(t)
+	b.plan("")
+	at := b.took("model", map[string]string{"model.txt": "book\n"})
+	profiles := profiled(t, profile.Entry{Repository: "desk",
+		Commands: []profile.Command{{Argv: []string{"test"}, Heavy: true, TimeoutSeconds: 60}}})
+	copied := b.step("copy", "model", at, map[string]any{"eval": modelID + ":invariant:1", "profiles": profiles})
+	dir := copied["dir"].(string)
+	if content, err := os.ReadFile(filepath.Join(dir, "model.txt")); err != nil || string(content) != "book\n" {
+		t.Fatal(string(content), err)
+	}
+	// The folder is named as the run's worktree, the work folder, sees it.
+	work, err := filepath.EvalSymlinks(filepath.Join(b.tools.Home, "work"))
+	if err != nil || filepath.Join(work, copied["cwd"].(string)) != dir {
+		t.Fatal(copied["cwd"], dir, err)
+	}
+	command := copied["commands"].([]any)[0].(map[string]any)
+	if command["heavy"] != true || command["deadline_ms"] != 60000.0 || command["argv"].([]any)[0] != "test" {
+		t.Fatal(command)
+	}
+	if copied["checked"] == "" || copied["commit"] == "" {
+		t.Fatal(copied)
+	}
+	// Each copy is its own, also of the same commit.
+	again := b.step("copy", "model", map[string]any{"commit": copied["commit"], "eval": modelID + ":invariant:1"})
+	if again["dir"] == dir || again["commit"] != copied["commit"] || again["checked"] != copied["checked"] {
+		t.Fatal(again)
+	}
+	b.step("remove", "", map[string]any{"dir": dir})
+	if _, err := os.Stat(filepath.Dir(dir)); !os.IsNotExist(err) {
+		t.Fatal("still there", err)
+	}
+	if left := gitIn(t, b.code, "worktree", "list"); strings.Contains(left, dir) {
+		t.Fatal(left)
+	}
+	// Nothing else is removed, whatever is named.
+	for _, other := range []string{b.code, filepath.Dir(filepath.Dir(again["dir"].(string))), again["dir"].(string) + "/.."} {
+		refusedAs(t, b.step("remove", "", map[string]any{"dir": other}), "worktree")
+		if _, err := os.Stat(other); err != nil {
+			t.Fatal(other, err)
+		}
+	}
+}
+
+// What the commands did reads as it did when lgs ran them.
+func TestResultsOfCommandsAsOneEntryPerEval(t *testing.T) {
+	b := newBench(t)
+	answer := b.step("results", "", given(t, `{"ran":[
+		{"id":"a","commands":[{"argv":["make","test"],"passed":true,"exit_status":0}]},
+		{"id":"b","commands":[{"argv":["true"],"passed":true},{"argv":["make","lint"],"exit_status":2,"output":"bad line\n"}]},
+		{"id":"c","commands":[{"argv":["sleep","9"],"timed_out":true,"deadline_ms":2000,"output":""}]},
+		{"id":"d","commands":[{"argv":["x"],"error":"program_not_granted"}]}]}`))
+	var got []string
+	for _, r := range answer["results"].([]any) {
+		r := r.(map[string]any)
+		got = append(got, r["id"].(string)+" "+r["status"].(string)+" "+r["detail"].(string))
+	}
+	want := []string{
+		"a pass `make test` succeeded",
+		"b fail `true` succeeded\n`make lint` failed: exit status 2\nbad line",
+		"c fail `sleep 9` did not end in 2s",
+		"d fail `x` could not be run: program_not_granted",
+	}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestACommitAsksForACheckFirstWhenTheBranchMoved(t *testing.T) {
+	b := newBench(t)
+	b.add("notes", command("LIB-notes:invariant:1", "test ! -f model.txt"))
+	b.add("index", command("LIB-index:invariant:1", "test -f index.txt"))
+	b.plan("")
+	model := b.try("model", map[string]string{"model.txt": "Book\n"}, `[]`)
+	index := b.try("index", map[string]string{"index.txt": "i\n"}, `[]`)
+	if made := split(model); made["commit"] == nil {
+		t.Fatal("the branch did not move since the check", made)
+	}
+	asked := split(index)
+	tip := gitIn(t, b.code, "rev-parse", b.branch)
+	if asked["recheck"] == nil || asked["commit"] != nil || asked["evals"].([]any)[0] != "LIB-index:invariant:1" {
+		t.Fatal(asked)
+	}
+	if gitIn(t, b.code, "rev-parse", asked["recheck"].(string)+"^") != tip {
+		t.Fatal("not a commit on the tip")
+	}
+	// Checked there, it is committed.
+	index.outcomes["checked"], index.outcomes["rechecked"] = asked["checked"], true
+	if made := split(index); made["commit"] == nil {
+		t.Fatal(made)
+	}
+}
+
+func TestARecordIsAskedForTwice(t *testing.T) {
+	b := newBench(t)
+	b.plan("")
+	b.built("model", map[string]string{"model.txt": "Book\n"}, `[]`)
+	b.built("search", map[string]string{"search.txt": "s\n"}, searchVerdicts)
+	first := b.step("record", "", map[string]any{"split": true})
+	if loaded, _ := b.loaded(); len(loaded) != 0 {
+		t.Fatal("recorded before the commands ran")
+	}
+	run := first["run"].([]any)[0].(map[string]any)
+	tip := gitIn(t, b.code, "rev-parse", b.branch)
+	eval := run["evals"].([]any)[0].(map[string]any)
+	if run["repository"] != "desk" || run["commit"] != tip || eval["unit"] != "model" || eval["eval"] != modelID+":invariant:1" {
+		t.Fatal(first)
+	}
+	ran := []any{map[string]any{"id": eval["eval"], "status": "fail", "detail": "`test -f model.txt` failed: exit status 1", "at": tip}}
+	second := b.step("record", "", map[string]any{"split": true, "ran": ran})
+	if second["run"] != nil || second["fail"] != 1.0 || len(second["broken"].([]any)) != 1 {
+		t.Fatal(second)
+	}
+}
+
+// What a run may run is fixed when it starts.
+func TestAPlanWithAProgramThatWasNotGivenBuildsNothing(t *testing.T) {
+	b := newBench(t)
+	b.unit("search").Evals = append(b.unit("search").Evals, command("LIB-search:invariant:2", "make test"))
+	b.save()
+	planIt := func(programs ...any) map[string]any {
+		answer, err := b.call("plan", map[string]any{"project": "PRJ-app", "max_cost_usd": 10, "programs": programs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return answer
+	}
+	refused := planIt("/h/bin/lgs", "/bin/test")
+	refusedAs(t, refused, "unprofiled")
+	if why := refused["why"].(string); !strings.Contains(why, "make") || !strings.Contains(why, "next lgs build") {
+		t.Fatal(why)
+	}
+	if answer := planIt("/h/bin/lgs", "/bin/test", "/usr/bin/make"); answer["refused"] != nil {
+		t.Fatal(answer)
+	}
+}
+
+// A script of the repository is run and approved by the project, the
+// repository and its path in the copy.
+func TestAScriptIsNamedByItsProjectAndRepository(t *testing.T) {
+	for argv0, want := range map[string]string{
+		"make": "make", "/usr/bin/make": "/usr/bin/make",
+		"./scripts/check": "PRJ-app/desk:./scripts/check", "scripts/check": "PRJ-app/desk:./scripts/check",
+	} {
+		if got, err := ProgramName("PRJ-app", "desk", argv0); err != nil || got != want {
+			t.Error(argv0, got, err)
+		}
+	}
+	for _, argv0 := range []string{"../check", "./a/../../check", "a/.."} {
+		if got, err := ProgramName("PRJ-app", "desk", argv0); err == nil {
+			t.Error(argv0, got)
+		}
+	}
+}
+
+// No copy is removed while a command still works in it: Centurion and the
+// command hold a shared lock on the folder.
+func TestACopyInUseIsNotRemoved(t *testing.T) {
+	b := newBench(t)
+	b.plan("")
+	at := b.took("model", map[string]string{"model.txt": "book\n"})
+	dir := b.step("copy", "model", at, map[string]any{"eval": modelID + ":invariant:1"})["dir"].(string)
+	held, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_SH); err != nil {
+		t.Fatal(err)
+	}
+	was := copyWait
+	copyWait = 300 * time.Millisecond
+	defer func() { copyWait = was }()
+	if left := b.step("remove", "", map[string]any{"dir": dir}); left["left"] != dir {
+		t.Fatal(left)
+	}
+	if kept := b.step("clean", "")["kept"].([]any); len(kept) != 1 || kept[0] != dir {
+		t.Fatal(kept)
+	}
+	if err := b.tools.Tidy(context.Background(), "PRJ-app"); err == nil || !strings.Contains(err.Error(), dir) {
+		t.Fatal("not named:", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "model.txt")); err != nil {
+		t.Fatal("removed under a command", err)
+	}
+	held.Close()
+	b.step("clean", "")
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatal("still there", err)
+	}
+}

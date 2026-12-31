@@ -150,7 +150,16 @@ func Step(plan string, args []string, in io.Reader, out io.Writer) error {
 	case "build-write":
 		answer = map[string]any{"not_written": none}
 	case "build-take":
-		answer = map[string]any{"tree": commit, "base": commit, "files": []string{"stand-in"}}
+		answer = map[string]any{"tree": commit, "base": commit, "files": []string{"stand-in"}, "run": []string{"rehearsal"}}
+	// A command that the run starts itself, as it does a project's: it is this
+	// program, in the work folder.
+	case "build-copy":
+		answer = map[string]any{"dir": "", "cwd": ".", "commit": commit, "checked": commit, "commands": []any{
+			map[string]any{"argv": []string{"lgs", "step", "rehearsed-command"}, "program": "lgs", "deadline_ms": 60000}}}
+	case "rehearsed-command", "build-remove":
+		answer = map[string]any{}
+	case "build-results":
+		answer = map[string]any{"results": none}
 	case "build-check":
 		answer = map[string]any{"checked": commit, "results": none}
 	case "build-settle":

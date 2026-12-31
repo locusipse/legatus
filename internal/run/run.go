@@ -610,7 +610,7 @@ func (c *Client) Join(ctx context.Context, req Request) (bool, error) {
 
 // input is what a run of req is given. Legatus's own workflows are also told
 // which program is lgs and which folder they run it in: their manifests grant
-// those two by these fields. Both are written as they resolve, which is what
+// those two by these fields, or lgs in a list of programs. Both are written as they resolve, which is what
 // Centurion compares with what the person has allowed.
 func (c *Client) input(req Request) (json.RawMessage, error) {
 	data, err := json.Marshal(req.Input)
@@ -629,12 +629,25 @@ func (c *Client) input(req Request) (json.RawMessage, error) {
 	if err := os.MkdirAll(work, 0o700); err != nil {
 		return nil, err
 	}
-	for field, path := range map[string]string{"lgs": program, "work": work} {
+	paths := map[string]string{"lgs": program, "work": work}
+	for field, path := range paths {
 		to, err := filepath.EvalSymlinks(path)
 		if err != nil {
 			return nil, fmt.Errorf("find %s: %w", path, err)
 		}
+		paths[field] = to
 		if fields[field], err = json.Marshal(to); err != nil {
+			return nil, err
+		}
+	}
+	// A list of programs is granted as one, and lgs is one of them.
+	if list, ok := fields["programs"]; ok {
+		var others []string
+		if err := json.Unmarshal(list, &others); err != nil {
+			return nil, fmt.Errorf("the programs of %s are not a list", req.Workflow)
+		}
+		others = slices.DeleteFunc(others, func(p string) bool { return p == paths["lgs"] })
+		if fields["programs"], err = json.Marshal(append([]string{paths["lgs"]}, others...)); err != nil {
 			return nil, err
 		}
 	}

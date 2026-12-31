@@ -83,6 +83,16 @@ type stepInput struct {
 	Profiles string `json:"profiles"`
 	// The step holds a slot of the pool of heavy work.
 	Held bool `json:"held"`
+	// Of the steps of commands. Split is that the workflow runs them itself; a
+	// run of an earlier version leaves it out, and the step runs them.
+	Split     bool      `json:"split"`
+	Eval      string    `json:"eval"`      // of copy
+	Commit    string    `json:"commit"`    // of copy: what to check, when it is made
+	Dir       string    `json:"dir"`       // of remove
+	Ran       []ranEval `json:"ran"`       // of results, and of record
+	Rechecked bool      `json:"rechecked"` // of commit
+	// Of plan: the programs the run was started with.
+	Programs []string `json:"programs"`
 	// The commits whose results the last step of the build recorded.
 	RecordedTips map[string]string `json:"recorded_tips"`
 	// Of settle and commit.
@@ -140,6 +150,9 @@ var needs = map[string][]string{
 	"build-record":  {"graph", "branch"},
 	"build-clean":   {"branch"},
 	"build-gives":   {"unit", "graph", "base"},
+	"build-copy":    {"unit", "graph", "branch"},
+	"build-results": nil,
+	"build-remove":  {"branch"},
 	"build-say":     nil,
 	"build-steer":   {"graph"},
 	"build-answers": nil,
@@ -206,6 +219,14 @@ func (x *step) dispatch(name string) (any, error) {
 		}
 		x.u.Project.ID = x.in.Project
 		return x.clean()
+	case "build-results":
+		return map[string]any{"results": results(x.in.Ran)}, nil
+	case "build-remove":
+		if !plainName(x.in.Project) {
+			return nil, fmt.Errorf("%q is no project's ID", x.in.Project)
+		}
+		x.u.Project.ID = x.in.Project
+		return x.remove()
 	case "review-scope":
 		return x.reviewScope()
 	case "review-look":
@@ -243,7 +264,7 @@ func (x *step) dispatch(name string) (any, error) {
 		return nil, fmt.Errorf("the design has no unit %q", x.in.Unit)
 	}
 	switch name {
-	case "build-unit", "build-look", "build-check", "build-settle", "build-commit":
+	case "build-unit", "build-look", "build-take", "build-check", "build-copy", "build-settle", "build-commit":
 		// Which accept lines can be run depends on what is built by now.
 		if u.Evals, err = x.evals(u); err != nil {
 			return nil, err
@@ -270,6 +291,8 @@ func (x *step) dispatch(name string) (any, error) {
 		return x.take(u, repo)
 	case "build-check":
 		return x.check(u, repo)
+	case "build-copy":
+		return x.copyOf(u, repo)
 	case "build-commit":
 		return x.commit(u, repo)
 	case "build-gives":

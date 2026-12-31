@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -59,6 +60,8 @@ func (x *step) profiles() (map[string]profile.Entry, error) {
 // again, holding one. So only the steps that run such a command wait, and the
 // steps that decide it are those that know what they are about to run.
 var errNeedsSlot = errors.New("the step needs a slot for a heavy command")
+
+func profileHeavy(e profile.Entry, argv []string) bool { return profile.Heavy(e.Commands, argv) }
 
 // slot refuses to run evals of a repository with a heavy command among them in
 // a step that holds no slot.
@@ -136,7 +139,7 @@ func (x *step) unprofiled() (string, error) {
 		}
 	}
 	if len(none) == 0 {
-		return "", nil
+		return x.unapproved(), nil
 	}
 	return fmt.Sprintf("there is no profile of %s yet, and a build runs no command without one: the next lgs build drafts it",
 		strings.Join(none, ", ")), nil
@@ -169,4 +172,35 @@ func (x *step) outdated(ctx context.Context) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// unapproved says which programs the commands name that the run was not
+// started with, as after a change of the design: what a run may run is fixed
+// when it starts. "" when there is none, and for a run that runs no command
+// itself.
+func (x *step) unapproved() string {
+	if x.in.Programs == nil {
+		return ""
+	}
+	var missing []string
+	for repository, commands := range x.u.Commands(true) {
+		for _, argv := range commands {
+			name, err := ProgramName(x.u.Project.ID, repository, argv[0])
+			if err != nil {
+				name = argv[0]
+			}
+			given := slices.ContainsFunc(x.in.Programs, func(p string) bool {
+				return p == name || !strings.Contains(name, "/") && filepath.Base(p) == name
+			})
+			if !given && !slices.Contains(missing, name) {
+				missing = append(missing, name)
+			}
+		}
+	}
+	if len(missing) == 0 {
+		return ""
+	}
+	slices.Sort(missing)
+	return fmt.Sprintf("a command needs %s, which this build was not started with: the next lgs build asks you to approve it "+
+		"and goes on", tool.Line(strings.Join(missing, ", "), maxText))
 }

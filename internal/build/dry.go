@@ -273,7 +273,7 @@ func (t Tools) run(ctx context.Context, j job, made string, units int) error {
 	}
 
 	input, err := json.Marshal(map[string]any{"project": "rehearsal", "node": "", "max_cost_usd": j.MaxUSD, "drafts": true,
-		"lgs": d.path("lgs"), "work": d.path("w"),
+		"lgs": d.path("lgs"), "work": d.path("w"), "programs": []string{d.path("lgs")},
 		"env": map[string]string{"LEGATUS_HOME": dir}})
 	if err != nil {
 		return err

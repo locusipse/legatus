@@ -102,10 +102,12 @@ func (b *builds) committed(unit, branch string) {
 }
 
 func (b *builds) built(id string) (in struct {
-	Project string            `json:"project"`
-	Node    string            `json:"node"`
-	MaxUSD  float64           `json:"max_cost_usd"`
-	Env     map[string]string `json:"env"`
+	Project  string            `json:"project"`
+	Node     string            `json:"node"`
+	MaxUSD   float64           `json:"max_cost_usd"`
+	Env      map[string]string `json:"env"`
+	LGS      string            `json:"lgs"`
+	Programs []string          `json:"programs"`
 }) {
 	b.t.Helper()
 	if err := json.Unmarshal([]byte(b.linked.d.Input(id)), &in); err != nil {
@@ -347,6 +349,45 @@ func TestABuildIsStartedOnceAndJoined(t *testing.T) {
 	b.linked.d.End("run-1", "completed", `{"summary":"Built."}`)
 	finished(t, term, "Built.")
 	if n := len(b.linked.d.Runs()); n != 1 {
+		t.Fatal(n, "runs")
+	}
+}
+
+// A build is started with the programs its commands name: what it may run is
+// fixed when it starts.
+func TestABuildIsStartedWithTheProgramsOfItsCommands(t *testing.T) {
+	b := newBuilds(t)
+	b.linked.d.Script(func(id string) { b.linked.d.End(id, "completed", `{"summary":"Nothing was changed."}`) }, nil)
+	b.d.Units[1].Evals[0].Commands = [][]string{{"true"}, {"scripts/check", "-v"}}
+	b.d.Save(t, b.design)
+	if code, out := b.run(b.code, "build", "app"); code != ExitOK {
+		t.Fatal(code, out)
+	}
+	in := b.built("run-1")
+	found, err := exec.LookPath("true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{in.LGS, found, "PRJ-app/desk:./scripts/check"}; !slices.Equal(in.Programs, want) {
+		t.Errorf("%q, want %q", in.Programs, want)
+	}
+}
+
+// What a build could never run is said before anything is paid.
+func TestACommandThatCannotBeRunStartsNoBuild(t *testing.T) {
+	b := newBuilds(t)
+	b.write("bin/claude", "#!/bin/sh\n", 0o755)
+	for word, want := range map[string]string{
+		"claude": "claude or codex", "no-such-program": "not found", "../check": "inside the repository",
+	} {
+		b.d.Units[1].Evals[0].Commands = [][]string{{word}}
+		b.d.Save(t, b.design)
+		code, out := b.run(b.code, "build", "app")
+		if code != ExitFailed || !strings.Contains(out, want) || !strings.Contains(out, word) {
+			t.Error(word, code, out)
+		}
+	}
+	if n := len(b.linked.d.Runs()); n != 0 {
 		t.Fatal(n, "runs")
 	}
 }
