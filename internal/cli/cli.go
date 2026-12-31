@@ -360,16 +360,39 @@ func (a *app) close(res install.Result) {
 // mayGoOn gives an install what decides whether it goes on past the check of
 // the installed workflows: --go-on, or a person at the terminal.
 func (a *app) mayGoOn(in *install.Installer, goOn bool) {
-	in.GoOn = goOn
+	in.GoOn = goOn || os.Getenv(install.GoOnEnv) == "1"
+	in.Again = commandLine(append([]string{filepath.Join(in.Home, "bin", install.Program)}, a.args...))
 	if !onTerminal(a.stdout) {
 		return
 	}
-	in.Ask = func() bool {
+	in.Ask = func(ctx context.Context) bool {
 		fmt.Fprint(a.stderr, "lgs: go on all the same? [y/N] ")
-		var answer string
-		_, _ = fmt.Fscanln(os.Stdin, &answer)
-		return answer == "y" || answer == "yes"
+		answered := make(chan string, 1)
+		go func() {
+			var answer string
+			_, _ = fmt.Fscanln(os.Stdin, &answer)
+			answered <- answer
+		}()
+		select {
+		case answer := <-answered:
+			return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes")
+		case <-ctx.Done():
+			fmt.Fprintln(a.stderr)
+			return false
+		}
 	}
+}
+
+// commandLine is argv as a shell takes it.
+func commandLine(argv []string) string {
+	words := make([]string, len(argv))
+	for i, w := range argv {
+		if w == "" || strings.Trim(w, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./=:@") != "" {
+			w = "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
+		}
+		words[i] = w
+	}
+	return strings.Join(words, " ")
 }
 
 // daemonHint says that a daemon of an earlier release is still running: an

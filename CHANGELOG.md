@@ -12,8 +12,8 @@
   ([the database](docs/install.md#the-database-and-going-back)).
 - **`lgs update` asks first when a workflow of yours would stop working** with
   the release's Centurion, or could not be checked. Without a terminal it then
-  changes nothing and exits with 1; `--go-on` goes on. `lgs install` over an
-  older release does the same
+  changes nothing and exits with 1; `--go-on` or `LGS_GO_ON=1` goes on.
+  `lgs install` over an older release, or over a kept database, does the same
   ([workflows that would stop](docs/install.md#workflows-that-would-stop)).
 - **`lgs repair`, `lgs catch-up` and `lgs .` are now short names of Forma's
   `forma repair`, `forma catch-up` and `forma project onboard`**, and `lgs new`

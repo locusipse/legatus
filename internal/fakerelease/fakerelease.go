@@ -99,8 +99,14 @@ fi
 const checking = `if [ "${1:-} ${2:-} ${3:-}" = "--json workflow check" ]; then
   if [ -n "${FAKE_OLD_CENTURION:-}" ]; then echo "error: unrecognized option '$4'" >&2; exit 2; fi
   if [ -f "${CENTURION_HOME:-}/check.json" ]; then
-    while IFS= read -r line || [ -n "$line" ]; do printf '%s\n' "$line"; done <"$CENTURION_HOME/check.json"
-    exit 1
+    all=
+    while IFS= read -r line || [ -n "$line" ]; do all="$all$line "; done <"$CENTURION_HOME/check.json"
+    printf '%s\n' "$all"
+    [ -z "${FAKE_CHECK_KILLED:-}" ] || kill -KILL $$
+    [ -z "${FAKE_CHECK_EXIT:-}" ] || exit "$FAKE_CHECK_EXIT"
+    # As Centurion does: 1 when something stops or could not be checked.
+    case "$all" in *'"stops":true'*|*cannot_be_read*|*not_checked*|*'"unread":[{'*) exit 1 ;; esac
+    exit 0
   fi
   echo '{"format":"centurion.workflow-check.v1","workflows":[],"unread":[],"installed":{"state":"no_database","workflows":[]}}'
   exit 0

@@ -79,7 +79,9 @@ type Installer struct {
 	// check of the release's Centurion. Ask, when set, asks a person that and
 	// reports a yes.
 	GoOn bool
-	Ask  func() bool
+	Ask  func(context.Context) bool
+	// Again is the command line of this run, for a message that names it.
+	Again string
 	// Checked is the release for which that was decided already: Install sets
 	// it, and the lgs that is restarted is given it.
 	Checked string
@@ -180,7 +182,7 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	// Before anything changes, also lgs itself, unless the lgs that runs or
 	// restarted this one has asked already.
 	if in.toolsChange(old, m) && !in.DatabaseByCaller && in.Checked != m.Release {
-		if err := in.askTools(ctx, m, tmp); err != nil {
+		if err := in.askUnlessStopped(ctx, old, m, tmp); err != nil {
 			// An lgs from before this check has put this one in bin/.
 			if in.Restarted {
 				err = errors.Join(err, in.putProgramBack(old))

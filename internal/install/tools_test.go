@@ -1,6 +1,7 @@
 package install
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -72,10 +73,10 @@ func TestAnUpdateAsksBeforeWorkflowsOfThePersonsStop(t *testing.T) {
 			f.unchanged(t, before)
 			// A person who says no is not told of the flag, and one who says yes
 			// goes on, as does --go-on.
-			if _, err := f.update(t, func(in *Installer) { in.Ask = func() bool { return false } }); !errors.Is(err, ErrNotGoneOn) || strings.Contains(err.Error(), "--go-on") {
+			if _, err := f.update(t, func(in *Installer) { in.Ask = func(context.Context) bool { return false } }); !errors.Is(err, ErrNotGoneOn) || strings.Contains(err.Error(), "--go-on") {
 				t.Fatal(err)
 			}
-			if _, err := f.update(t, func(in *Installer) { in.Ask = func() bool { return true } }); err != nil {
+			if _, err := f.update(t, func(in *Installer) { in.Ask = func(context.Context) bool { return true } }); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -93,7 +94,7 @@ func TestAnUpdateAsksBeforeWorkflowsOfThePersonsStop(t *testing.T) {
 
 func TestAnUpdateGoesOnWhereNothingOfThePersonsStops(t *testing.T) {
 	f := newFixture(t)
-	f.install(t, "1", fake.Standard("1"))
+	f.install(t, "1", full("1"))
 	// What the set ships, by its folder or its name, is replaced by the update.
 	shipped := `{"name":"legatus/build","version":1,"folder":"` + folders.Path(f.home, "legatus") + `/build","verdict":"must_change",
 		"findings":[{"finding":"must_change","tool":"x@1","stops":true,"what":"x@1 is gone"}]}`
@@ -204,6 +205,99 @@ func TestTheCheckOfABuiltCenturion(t *testing.T) {
 	said := strings.Join(*f.said, "\n")
 	t.Log(string(installed), said)
 	if !errors.Is(err, ErrNotGoneOn) || !strings.Contains(said, "assess@4 (installed): ") || !strings.Contains(said, "mine/old@4 in ") || strings.Contains(said, "could not check the installed") {
+		t.Fatal(err, said)
+	}
+}
+
+// Whatever is not a clear and whole answer is a check that could not be made.
+func TestAnAnswerThatDoesNotSayFineIsNotFine(t *testing.T) {
+	const head = `{"format":"centurion.workflow-check.v1","workflows":[`
+	const tail = `],"unread":[],"installed":{"state":"read","workflows":[]}}`
+	one := func(rest string) string {
+		return head + `{"name":"mine/a","version":1,"folder":"/x",` + rest + `}` + tail
+	}
+	for name, c := range map[string]struct {
+		answer string
+		env    string
+	}{
+		"no workflows":            {answer: `{"format":"centurion.workflow-check.v1","unread":[],"installed":{"state":"read","workflows":[]}}`},
+		"no unread":               {answer: `{"format":"centurion.workflow-check.v1","workflows":[],"installed":{"state":"read","workflows":[]}}`},
+		"no installed workflows":  {answer: `{"format":"centurion.workflow-check.v1","workflows":[],"unread":[],"installed":{"state":"read"}}`},
+		"an unknown state":        {answer: `{"format":"centurion.workflow-check.v1","workflows":[],"unread":[],"installed":{"state":"half","workflows":[]}}`},
+		"a failed exit":           {answer: head + tail, env: "FAKE_CHECK_EXIT=1"},
+		"another exit":            {answer: one(`"verdict":"must_change","findings":[{"finding":"must_change","before":"9.0","what":"w"}]`), env: "FAKE_CHECK_EXIT=2"},
+		"killed":                  {answer: head + tail, env: "FAKE_CHECK_KILLED=1"},
+		"must change, no finding": {answer: one(`"verdict":"must_change","findings":[]`)},
+		"cannot tell, no finding": {answer: one(`"verdict":"cannot_tell","findings":[]`)},
+		"no verdict":              {answer: one(`"findings":[]`)},
+		"an unknown verdict":      {answer: one(`"verdict":"refused","findings":[]`)},
+		"an unknown finding":      {answer: one(`"verdict":"fine","findings":[{"finding":"new_kind","what":"w"}]`)},
+		"announced without when":  {answer: one(`"verdict":"must_change","findings":[{"finding":"must_change","what":"w"}]`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.install(t, "1", fake.Standard("1"))
+			write(t, f.path("centurion/check.json"), c.answer)
+			if k, v, ok := strings.Cut(c.env, "="); ok {
+				t.Setenv(k, v)
+			}
+			said, err := f.update(t, func(*Installer) {})
+			if !errors.Is(err, ErrNotGoneOn) || !strings.Contains(said, "could not be checked") && !strings.Contains(said, "could not check") {
+				t.Fatal(err, said)
+			}
+		})
+	}
+}
+
+// A workflow in the database is the set's by what lgs recorded of what it
+// installed, not by its name.
+func TestAPersonsWorkflowWithTheSetsPrefixIsNamed(t *testing.T) {
+	stops := func(name, digest string) string {
+		return `{"name":"` + name + `","version":1,"digest":"` + digest + `","verdict":"must_change",
+			"findings":[{"finding":"must_change","stops":true,"what":"x@1 is gone"}]}`
+	}
+	ours := strings.Repeat("a", 64)
+	for name, c := range map[string]struct {
+		workflow string
+		asks     bool
+		says     string
+	}{
+		"a name the set has not":        {stops("legatus/mine", ""), true, "legatus/mine@1 (installed)"},
+		"the set's, by its record":      {stops("legatus/build", ours), false, ""},
+		"the set's name, another files": {stops("legatus/build", strings.Repeat("b", 64)), true, "legatus/build@1 (installed)"},
+		// Installed before digests were stored: taken by its name, and said.
+		"the set's name, no digest": {stops("legatus/build", ""), false, "taken for lgs's own by name"},
+		"another tool's prefix":     {stops("forma/mine", ""), true, "forma/mine@1 (installed)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.install(t, "1", full("1"))
+			text := f.config(t)
+			text += "\n[grant_folder.\"lgs-1 legatus/build folder\"]\npath = \"/w\"\nworkflow = \"legatus/build@1\"\ndigest = \"" + ours + "\"\n"
+			write(t, f.path("centurion/config.toml"), text)
+			f.answering(t, "", c.workflow)
+			in := f.installer(releaseDir(t, "2", full("2")))
+			*f.said = nil
+			_, err := in.Install(t.Context())
+			said := strings.Join(*f.said, "\n")
+			if errors.Is(err, ErrNotGoneOn) != c.asks || !c.asks && err != nil || !strings.Contains(said, c.says) {
+				t.Fatal(err, said)
+			}
+		})
+	}
+}
+
+// An install over the database an uninstall kept is checked like an update.
+func TestAnInstallOverAKeptDatabaseIsChecked(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "1", fake.Standard("1"))
+	f.run(t, 1, "a")
+	if err := f.installer("").Uninstall(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.answering(t, "", stopping)
+	said, err := f.update(t, func(*Installer) {})
+	if !errors.Is(err, ErrNotGoneOn) || !strings.Contains(said, "x@1 is gone") {
 		t.Fatal(err, said)
 	}
 }

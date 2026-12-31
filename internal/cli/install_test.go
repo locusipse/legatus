@@ -201,7 +201,7 @@ func TestAnUpdateAsksAtATerminal(t *testing.T) {
 		answer  string
 		code    int
 		release string
-	}{{"n\r", ExitFailed, "1"}, {"y\r", ExitOK, "2"}} {
+	}{{"n\r", ExitFailed, "1"}, {"\x03", ExitFailed, "1"}, {"Y\r", ExitOK, "2"}} {
 		term := faketerm.Start(t, exec.Command(filepath.Join(home, "bin", "lgs"), "update"))
 		term.Wait("go on all the same?")
 		term.Send(c.answer)
