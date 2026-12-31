@@ -119,7 +119,7 @@ func Find(user, home string) (*Old, error) {
 	real := resolve(home)
 	itself := sameFolder(dir, real)
 	// The link lgs suggests leads to this install's own Centurion home.
-	if own := resolve(filepath.Join(home, "centurion")); sameFolder(dir, own) || within(dir, own) {
+	if inside(dir, resolve(filepath.Join(home, "centurion"))) {
 		return nil, nil
 	}
 	found := false
@@ -137,7 +137,7 @@ func Find(user, home string) (*Old, error) {
 		}
 		return nil, fmt.Errorf("the Legatus home %s is the old install %s, which holds data; choose another LEGATUS_HOME", home, path)
 	}
-	if within(real, dir) {
+	if inside(real, dir) {
 		return nil, fmt.Errorf("the Legatus home %s is inside the old install %s; choose another LEGATUS_HOME", home, path)
 	}
 	return &Old{Path: path, Dir: dir}, nil
@@ -160,6 +160,20 @@ func resolve(p string) string {
 	return p
 }
 
+// inside reports whether p is the folder dir or lies in it, however the two are
+// spelled, by walking up from p, which may not be there yet.
+func inside(p, dir string) bool {
+	for !sameFolder(p, dir) {
+		up := filepath.Dir(p)
+		if up == p {
+			return false
+		}
+		p = up
+	}
+	return true
+}
+
+// within compares the text of two paths, for those that are read as written.
 func within(p, dir string) bool {
 	return p == dir || strings.HasPrefix(p, dir+string(filepath.Separator))
 }
@@ -344,7 +358,7 @@ func (m *Import) database() (rel, outside string, err error) {
 			return rel, "", err
 		}
 	}
-	if within(resolve(db), m.Old.Dir) {
+	if inside(resolve(db), m.Old.Dir) {
 		return "", "", fmt.Errorf("[daemon] database %s in config.toml reaches into %s by another path, which the copy would not rewrite; "+
 			"write it as a path under %s and run again", db, m.Old.Path, m.Old.Path)
 	}
@@ -667,7 +681,7 @@ func (m *Import) Close() {
 		}
 		if done {
 			m.say("copied the data and settings of %s into %s", m.Old.Path, m.path("centurion"))
-			if set := os.Getenv("CENTURION_HOME"); set != "" && within(resolve(set), m.Old.Dir) {
+			if set := os.Getenv("CENTURION_HOME"); set != "" && inside(resolve(set), m.Old.Dir) {
 				m.say("do not delete the old folder: CENTURION_HOME is set to %s, so the tools still use it", set)
 			} else {
 				m.say("paths stored inside databases still name the old folder; it was not changed, and you may delete it once you are satisfied: %s", m.Old.Path)
