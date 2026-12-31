@@ -241,14 +241,6 @@ type Draft struct {
 	Why     string      `json:"why"`
 }
 
-// A DraftEdit is an edit of one node as a model gives it. Its manifest is the
-// JSON text of the keys to write.
-type DraftEdit struct {
-	Node     string `json:"node"`
-	Manifest string `json:"manifest"`
-	Text     string `json:"text"`
-}
-
 // edits turns the draft into edits of the touched nodes, and words what they
 // change.
 func (b Behind) edits(x Draft) ([]Edit, []string, error) {

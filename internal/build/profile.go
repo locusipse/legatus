@@ -25,7 +25,7 @@ import (
 func (a Answer) Commands(running bool) map[string][][]string {
 	out := map[string][][]string{}
 	for _, u := range a.Units {
-		if running && !u.Built.holds() && !slices.Contains(a.Selected, u.Unit) {
+		if running && !u.Built.Holds() && !slices.Contains(a.Selected, u.Unit) {
 			continue
 		}
 		for _, e := range slices.Concat(u.Evals, u.Shared) {

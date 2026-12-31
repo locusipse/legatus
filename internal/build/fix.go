@@ -21,15 +21,7 @@ import (
 const (
 	// fixRounds is how many times a run fixes and reviews again.
 	fixRounds = 2
-	// maxPatched is the most findings one patch is given.
-	maxPatched = 10
-	// maxSaid is how much of a builder's reason for making no patch is kept.
-	maxSaid = 600
 )
-
-// fixable reports whether a finding is one that is patched: it blocks, and it
-// is the code of one unit that breaks a line of its spec.
-func fixable(f Finding) bool { return f.Blocking && f.Kind == KindCode && len(f.Units) == 1 }
 
 // A fixUnit is a unit a round of fixing may work on: one with findings, or one
 // that requires such a unit.
@@ -91,7 +83,7 @@ func (x *step) fixes(r *reviewing, findings []Finding, held map[string]bool) ([]
 	// Also a merged unit: a finding of it that is still owed is patched.
 	var seeds []string
 	for _, u := range r.a.Units {
-		if of[u.Unit] != nil && u.Built.holds() {
+		if of[u.Unit] != nil && u.Built.Holds() {
 			seeds = append(seeds, u.Unit)
 		}
 	}
@@ -123,34 +115,10 @@ func (x *step) fixes(r *reviewing, findings []Finding, held map[string]bool) ([]
 	return out, nil
 }
 
-// requiring are the built units that are named or require one of those named,
-// also through others, and their names.
-func requiring(units []*Unit, names []string) ([]*Unit, map[string]bool) {
-	in := map[string]bool{}
-	for _, name := range names {
-		in[name] = true
-	}
-	for grew := true; grew; {
-		grew = false
-		for _, u := range units {
-			if !in[u.Unit] && u.Built.holds() && slices.ContainsFunc(u.Waits, func(w string) bool { return in[w] }) {
-				in[u.Unit], grew = true, true
-			}
-		}
-	}
-	var out []*Unit
-	for _, u := range units {
-		if in[u.Unit] {
-			out = append(out, u)
-		}
-	}
-	return out, in
-}
-
 // fixUnitOf is a unit of a round, of the units in it.
 func fixUnitOf(a Answer, u *Unit, in map[string]bool) fixUnit {
 	f := fixUnit{Unit: u.Unit, Repository: u.Repository, Was: u.Built.Commit, Waits: []string{}, Findings: []fixed{},
-		Required: slices.ContainsFunc(a.Units, func(w *Unit) bool { return w.Built.holds() && slices.Contains(w.Waits, u.Unit) })}
+		Required: slices.ContainsFunc(a.Units, func(w *Unit) bool { return w.Built.Holds() && slices.Contains(w.Waits, u.Unit) })}
 	for _, repo := range a.Repositories {
 		if repo.Name == u.Repository {
 			f.Base = repo.Base
@@ -170,7 +138,7 @@ func (x *step) pending(owed Owed) [][]fixUnit {
 	if len(owed.Patches) == 0 {
 		return nil
 	}
-	patches, held := map[string]OwedPatch{}, held(owed.findings())
+	patches, held := map[string]OwedPatch{}, held(owed.All())
 	var names []string
 	for _, p := range owed.Patches {
 		patches[p.Unit], names = p, append(names, p.Unit)
