@@ -275,7 +275,7 @@ func (g Green) NotGreen(node, project string) string {
 		case g.Unread:
 			advice = "See in " + g.Folder + " that nothing under the specs is left uncommitted, then run lgs build again."
 		default:
-			advice = "Write the specs with 'forma spec', and commit them."
+			advice = "Write the specs with 'lgs forma spec " + g.Folder + "', and commit them."
 		}
 	}
 	return what + " is not green, so nothing is built. What is open:\n  " + strings.Join(g.Lacking(), "\n  ") + "\n" + advice

@@ -1,10 +1,12 @@
 package build
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -29,5 +31,17 @@ func TestUncommittedSpecsAreTheMarkdownFiles(t *testing.T) {
 	got, err := uncommitted(t.Context(), folder, []string{"generated/specs"})
 	if err != nil || !slices.Equal(got, []string{"generated/specs/a.md"}) {
 		t.Fatalf("%q %v", got, err)
+	}
+}
+
+// What a person is told to run is what an lgs user can type.
+func TestTheSpecsAreWrittenThroughLgs(t *testing.T) {
+	var g Green
+	if err := json.Unmarshal([]byte(`{"missing":{"specs":[{"path":"generated/specs/a.md"}]}}`), &g); err != nil {
+		t.Fatal(err)
+	}
+	g.Folder = "/p/desk"
+	if why := g.NotGreen("", "desk"); !strings.Contains(why, "Write the specs with 'lgs forma spec /p/desk', and commit them.") {
+		t.Fatal(why)
 	}
 }
