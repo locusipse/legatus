@@ -209,12 +209,6 @@ type reviewing struct {
 	asked []links.Asked // about those units, before
 }
 
-// A goneUnit is a unit the design no longer has, whose build is on a branch.
-type goneUnit struct {
-	Repository string `json:"repository"`
-	Unit       string `json:"unit"`
-}
-
 // removed finds the builds on the branches of units that the design no longer
 // has.
 func (r *reviewing) removed() ([]goneUnit, error) {
@@ -234,7 +228,7 @@ func (r *reviewing) removed() ([]goneUnit, error) {
 				continue
 			}
 			seen[id] = true
-			out = append(out, goneUnit{s.Repository, tool.Line(strings.TrimPrefix(subject, "Build: "), tool.MaxName)})
+			out = append(out, goneUnit{Repository: s.Repository, Unit: tool.Line(strings.TrimPrefix(subject, "Build: "), tool.MaxName)})
 		}
 	}
 	slices.SortFunc(out, func(a, b goneUnit) int {
@@ -518,27 +512,6 @@ func roomsAt(shift int) rooms {
 	return rooms{reviewDiff >> shift, reviewSpecs >> shift, reviewEvals >> shift, reviewOpened >> shift, maxListing >> shift}
 }
 
-// named adds name to a list while it has room for it.
-func named(list *[]string, more *int, size *int, limit int, name string) {
-	if *size += len(name) + 3; *size > limit {
-		*more++
-		return
-	}
-	*list = append(*list, name)
-}
-
-// capped is a list as far as it fits, with how many names it leaves out.
-func capped(list []string) []string {
-	out, more, size := []string{}, 0, 0
-	for _, name := range list {
-		named(&out, &more, &size, maxListing, tool.Line(name, maxEvidenced))
-	}
-	if more > 0 {
-		out = append(out, fmt.Sprintf("and %d more", more))
-	}
-	return out
-}
-
 // difference fills in what changed in a span, with room bytes of the
 // difference left and listing bytes for names, and gives every file that is
 // left out. A submodule that moved is changed, whatever the repository says to
@@ -626,14 +599,6 @@ func (r *reviewing) results(u *Unit) []reviewedEval {
 		out = append(out, reviewedEval{e.ID, cut(e.Text, maxEvalSaid), x.Status, cut(x.Detail, maxEvalSaid)})
 	}
 	return out
-}
-
-// cut is at most n bytes of s, with no half of a character.
-func cut(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return strings.ToValidUTF8(s[:n], "") + " ..."
 }
 
 // encoded is a step's answer as it is written.
@@ -831,140 +796,6 @@ func (r *reviewing) unasked(findings []Finding) map[string]string {
 	return out
 }
 
-// A verdict is what a review comes to.
-type verdict struct {
-	Ready bool     `json:"ready"`
-	Why   string   `json:"why"` // why it is not ready
-	Lines []string `json:"lines"`
-}
-
-// evidence is what a review comes to besides its findings.
-type evidence struct {
-	notShown, failing, unknown, unjudged, notRun []string
-	broken                                       []string // units not checked, or failing, with a patched unit they require
-	open, unfollowed                             []string // what Forma holds and no finding here is
-	gone                                         []goneUnit
-	cut                                          int               // blocking findings that were found and are not here
-	unasked                                      map[string]string // by finding ID, how one no reviewer is asked of leaves
-}
-
-// reviewSaid words a review of these findings, the blocking first, of which
-// the first listed are written out: what keeps the branch from being ready, the
-// findings, and what the review was not shown.
-func reviewSaid(findings []Finding, listed int, e evidence) verdict {
-	blocking := 0
-	for _, f := range findings {
-		if f.Blocking {
-			blocking++
-		}
-	}
-	var reasons []string
-	if len(e.failing) > 0 {
-		reasons = append(reasons, "an eval does not pass on the final code ("+strings.Join(capped(e.failing), ", ")+")")
-	}
-	if len(e.unknown) > 0 {
-		reasons = append(reasons, "it is not known whether the evals pass on the final code ("+strings.Join(capped(e.unknown), ", ")+")")
-	}
-	if len(e.broken) > 0 {
-		reasons = append(reasons, "a unit that requires a patched one was not checked, or does not pass, with it ("+strings.Join(capped(e.broken), ", ")+")")
-	}
-	if len(e.open) > 0 {
-		reasons = append(reasons, "what was asked in Forma is not decided ("+strings.Join(capped(e.open), ", ")+")")
-	}
-	if len(e.unfollowed) > 0 {
-		reasons = append(reasons, "the change that follows from an answer in Forma is not made ("+strings.Join(capped(e.unfollowed), ", ")+")")
-	}
-	if len(e.notShown) > 0 {
-		reasons = append(reasons, "part of the branch was not shown to the reviewer (named at the end)")
-	}
-	if e.cut > 0 {
-		reasons = append(reasons, "the review found "+count(e.cut, "more blocking finding")+" than are kept, and is made again")
-	}
-	v := verdict{Ready: blocking == 0 && len(reasons) == 0}
-	switch {
-	case v.Ready:
-		v.Lines = []string{"Review: no blocking finding."}
-	case blocking > 0:
-		v.Why = strings.Join(append([]string{count(blocking, "blocking finding")}, reasons...), "; ")
-		v.Lines = []string{"Review: the branch is not ready to merge: " + v.Why + "."}
-	default:
-		v.Why = "no blocking finding in what it was shown, but " + strings.Join(reasons, "; ")
-		v.Lines = []string{"Review: no blocking finding in what it was shown, but the branch is not ready to merge: " + strings.Join(reasons, "; ") + "."}
-	}
-	head, held := "", held(findings)
-	for _, f := range findings[:listed] {
-		now := "Other findings:"
-		switch {
-		case f.Blocking:
-			now = "Blocking:"
-		case f.Standing == standsDown:
-			now = "Turned down before, so they block nothing:"
-		}
-		if now != head {
-			head = now
-			v.Lines = append(v.Lines, head)
-		}
-		of := strings.Join(f.Units, ", ")
-		var what string
-		switch f.Kind {
-		case KindCode:
-			what = "the code of " + of + " breaks its spec"
-		case KindBetween:
-			what = "between units: " + of
-		default:
-			what = "about the design"
-			if of != "" {
-				what += ": " + of
-			}
-		}
-		v.Lines = append(v.Lines, fmt.Sprintf("- %s (%s)", f.Title, what))
-		if f.Detail != "" {
-			v.Lines = append(v.Lines, "  "+f.Detail)
-		}
-		if f.Kind == KindCode {
-			v.Lines = append(v.Lines, "  The spec says: "+f.Quote)
-		}
-		for _, e := range f.Evidence {
-			v.Lines = append(v.Lines, "  In "+e.File+": "+e.What)
-		}
-		if f.Note != "" {
-			v.Lines = append(v.Lines, "  Note: "+f.Note+".")
-		}
-		switch {
-		case f.Standing == standsDown:
-			v.Lines = append(v.Lines, "  In Forma: "+f.Asked+": "+f.Said)
-		case f.Standing == standsDecided:
-			v.Lines = append(v.Lines, "  Decided in Forma, and the change is not made: "+f.Asked)
-		case designed(f) && f.Asked != "":
-			v.Lines = append(v.Lines, "  For you to decide in Forma: "+f.Asked)
-		case fixable(f) && held[f.Units[0]]:
-			v.Lines = append(v.Lines, "  It is patched once you have decided what is asked about "+f.Units[0]+".")
-		case f.Blocking && e.unasked[f.ID] != "":
-			v.Lines = append(v.Lines, "  Note: "+e.unasked[f.ID]+".")
-		}
-	}
-	if over := len(findings) - listed; over > 0 {
-		v.Lines = append(v.Lines, fmt.Sprintf("%d more findings are not listed.", over))
-	}
-	if len(e.unjudged) > 0 {
-		v.Lines = append(v.Lines, "These evals are judged, and no judgement of the code as it is stands: "+strings.Join(capped(e.unjudged), ", "))
-	}
-	if len(e.notRun) > 0 {
-		v.Lines = append(v.Lines, "These evals cannot be run, and are not checked: "+strings.Join(capped(e.notRun), ", "))
-	}
-	if len(e.gone) > 0 {
-		var names []string
-		for _, u := range e.gone {
-			names = append(names, u.Unit+" ("+u.Repository+")")
-		}
-		v.Lines = append(v.Lines, "The design no longer has these units, and the branch holds builds of them: "+strings.Join(capped(names), ", "))
-	}
-	if len(e.notShown) > 0 {
-		v.Lines = append(v.Lines, "The review was not shown: "+strings.Join(capped(e.notShown), ", "))
-	}
-	return v
-}
-
 // review loads the design at the commits of the spans.
 func (x *step) review(spans []Span) (*reviewing, *stepRefusal, error) {
 	at := map[string]string{}
@@ -1149,19 +980,19 @@ func (x *step) reviewSettle() (any, error) {
 			findings[i].ID = "F" + strconv.Itoa(last)
 		}
 	}
-	said := evidence{notShown: notShown, gone: r.gone, unasked: r.unasked(findings)}
+	said := evidence{NotShown: notShown, Gone: r.gone, Unasked: r.unasked(findings)}
 	if x.in.Again && x.in.Prior != nil {
-		said.cut = x.in.Prior.Cut
+		said.Cut = x.in.Prior.Cut
 	}
 	for _, p := range owed.Patches {
 		for _, name := range p.Unchecked {
-			if line := tool.Line(name, maxEvidenced); !slices.Contains(said.broken, line) {
-				said.broken = append(said.broken, line)
+			if line := tool.Line(name, maxEvidenced); !slices.Contains(said.Broken, line) {
+				said.Broken = append(said.Broken, line)
 			}
 		}
 	}
-	said.failing, said.unknown, said.unjudged, said.notRun = r.proven(x.in.RecordedTips)
-	said.open, said.unfollowed = besides(owed.Open, findings), besides(owed.Unfollowed, findings)
+	said.Failing, said.Unknown, said.Unjudged, said.NotRun = r.proven(x.in.RecordedTips)
+	said.Open, said.Unfollowed = besides(owed.Open, findings), besides(owed.Unfollowed, findings)
 	units := []string{}
 	for _, u := range r.units {
 		units = append(units, u.Unit)
@@ -1178,7 +1009,7 @@ func (x *step) reviewSettle() (any, error) {
 	// Fewer findings are written out while the answer is too large.
 	for listed := min(len(findings), maxFindings); ; listed-- {
 		v := reviewSaid(findings, listed, said)
-		cut := said.cut
+		cut := said.Cut
 		for _, f := range findings[listed:] {
 			if f.Blocking {
 				cut++
@@ -1196,7 +1027,7 @@ func (x *step) reviewSettle() (any, error) {
 			"lines": v.Lines, "ready": v.Ready, "why": v.Why, "units": units, "fix": fix,
 			"waits": owed.Waits(), "open": append([]string{}, owed.Open...), "cut": cut,
 			// Whether checking the evals again could change the verdict.
-			"evals_open": len(said.failing)+len(said.unknown) > 0}
+			"evals_open": len(said.Failing)+len(said.Unknown) > 0}
 		text, err := encoded(answer)
 		if err != nil {
 			return nil, err

@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"github.com/locusipse/legatus/internal/build/rules"
 	"io/fs"
 	"os"
 	"path"
@@ -20,9 +21,9 @@ import (
 
 // The most a turn is given of a worktree, in bytes.
 const (
-	maxListing = 12000 // of the names of its files
-	maxFile    = 40000 // of one file: a larger one is not given, and not written over
-	maxOpened  = 60000 // of all the files of a turn
+	maxListing = rules.MaxListing // of the names of its files
+	maxFile    = 40000            // of one file: a larger one is not given, and not written over
+	maxOpened  = 60000            // of all the files of a turn
 	maxWrite   = 200000
 	maxWrites  = 50
 )

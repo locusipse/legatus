@@ -13,7 +13,6 @@ import (
 	"os"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/locusipse/legatus/internal/links"
@@ -383,12 +382,4 @@ func unusable(repositories map[string]Repository, name string) string {
 		return "the repository " + name + " is not on this machine"
 	}
 	return ""
-}
-
-// count is n and what it counts.
-func count(n int, what string) string {
-	if n != 1 {
-		what += "s"
-	}
-	return strconv.Itoa(n) + " " + what
 }

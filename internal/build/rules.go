@@ -26,6 +26,9 @@ type (
 	Recorded  = rules.Recorded
 	commit    = rules.Commit
 	since     = rules.Since
+	verdict   = rules.Verdict
+	evidence  = rules.Proof
+	goneUnit  = rules.GoneUnit
 )
 
 const (
@@ -88,4 +91,10 @@ var (
 	over         = rules.Over
 	besides      = rules.Besides
 	owedPatches  = rules.OwedPatches
+
+	reviewSaid = rules.ReviewSaid
+	named      = rules.Named
+	capped     = rules.Capped
+	cut        = rules.Cut
+	count      = rules.Count
 )

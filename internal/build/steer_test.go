@@ -210,7 +210,7 @@ func TestWhatIsPatchedBesideADesignFinding(t *testing.T) {
 	silent.ID, silent.Asked = "F1", "silent-of-clock"
 	mended := code("model")
 	mended.ID = "F2"
-	v = reviewSaid([]Finding{silent, mended}, 2, evidence{unasked: map[string]string{"F1": "no reviewer", "F2": "no reviewer"}})
+	v = reviewSaid([]Finding{silent, mended}, 2, evidence{Unasked: map[string]string{"F1": "no reviewer", "F2": "no reviewer"}})
 	if n := strings.Count(strings.Join(v.Lines, "\n"), "Note: no reviewer."); n != 1 {
 		t.Error(v.Lines)
 	}
@@ -218,7 +218,7 @@ func TestWhatIsPatchedBesideADesignFinding(t *testing.T) {
 
 // What a review found and did not keep is never forgotten.
 func TestACutReviewIsNotReady(t *testing.T) {
-	if v := reviewSaid(nil, 0, evidence{cut: 1}); v.Ready || !strings.Contains(v.Why, "1 more blocking finding than are kept") {
+	if v := reviewSaid(nil, 0, evidence{Cut: 1}); v.Ready || !strings.Contains(v.Why, "1 more blocking finding than are kept") {
 		t.Errorf("%+v", v)
 	}
 }
@@ -306,7 +306,7 @@ func TestWhatIsDecidedInFormaIsOwed(t *testing.T) {
 	}
 	// The verdict says once what a finding and a question both are.
 	open := besides([]string{"found", "open"}, []Finding{{Blocking: true, Asked: "found"}})
-	if v := reviewSaid(nil, 0, evidence{open: open, unfollowed: []string{"answered"}}); v.Ready || !strings.Contains(v.Why, "is not decided (open)") ||
+	if v := reviewSaid(nil, 0, evidence{Open: open, Unfollowed: []string{"answered"}}); v.Ready || !strings.Contains(v.Why, "is not decided (open)") ||
 		!strings.Contains(v.Why, "is not made (answered)") {
 		t.Errorf("%+v", v)
 	}
