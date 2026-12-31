@@ -5,6 +5,7 @@ package cli
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -81,6 +82,19 @@ func TestTheScreenWithTheRealPrograms(t *testing.T) {
 		t.Fatal(err, string(out))
 	}
 	before := files(t, w.root)
+	database := filepath.Join(w.root, ".legatus", "centurion", "data", "centurion.db")
+	held := func() string {
+		var all []byte
+		for _, p := range []string{database, strings.TrimSuffix(database, ".db") + "-store.db"} {
+			data, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			all = append(all, data...)
+		}
+		return string(all)
+	}
+	stood := held()
 	screen = w.start()
 	at = seen(t, screen, 0, "It is the project of the current directory.")
 	for _, shows := range []string{"Nothing is under way.", "No services are running.", "release 1"} {
@@ -95,8 +109,14 @@ func TestTheScreenWithTheRealPrograms(t *testing.T) {
 			t.Error("looking changed or removed", p)
 		}
 	}
-	for p := range after {
-		if _, ok := before[p]; !ok {
+	if held() != stood {
+		t.Error("looking changed what the databases hold")
+	}
+	// Centurion, when it only reads, leaves an empty -wal and a -shm beside the
+	// database. Nothing else may appear.
+	for p, is := range after {
+		_, was := before[p]
+		if !was && p != database+"-shm" && (p != database+"-wal" || !strings.HasPrefix(is, "0 ")) {
 			t.Error("looking made", p)
 		}
 	}

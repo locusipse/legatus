@@ -16,11 +16,11 @@ shift 5
 work=$(mktemp -d "${TMPDIR:-/tmp}/forma-release.XXXXXX")
 trap 'rm -rf "$work"' EXIT INT TERM
 (cd "$viewer" && npm ci --no-fund --no-audit && npm run build)
-# Copy the source to avoid including stale ignored files in the embed.
+# The whole of the commit that is checked out, so that whatever Forma's program
+# embeds is there, and nothing Git ignores.
 mkdir -p "$work/src"
-cp -R "$src/cmd" "$src/internal" "$src/schema" "$src/vendor" "$src/go.mod" "$src/go.sum" "$work/src/"
-# Forma's workflows, which its program embeds.
-[ ! -d "$src/loops" ] || cp -R "$src/loops" "$work/src/"
+git -C "$src" archive -o "$work/src.tar" HEAD
+tar -xf "$work/src.tar" -C "$work/src"
 assets="$work/src/internal/cli/explorer_dist"
 rm -rf "$assets"
 mkdir -p "$assets" "$work/stage/bin"

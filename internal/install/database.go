@@ -89,15 +89,38 @@ func (d databases) present() bool {
 // database unwritten until release is called.
 func (in *Installer) quiet(ctx context.Context, d databases) (locks []*os.File, release func(), err error) {
 	served, _ := service.Locked(d.Name + ".serve.lock")
-	locks, release, err = service.Set{
-		Centurion: in.path("centurion"),
-		CLI:       in.path("current", "centurion", "bin", "centurion"),
-	}.Quiet(ctx, d.Name)
+	locks, release, err = in.daemons().Quiet(ctx, d.Name)
 	if err == nil && served {
 		in.stopped = true
 		in.say("stopped Centurion's daemon, which was running")
 	}
 	return locks, release, err
+}
+
+// daemons is how this install's daemon is asked and stopped.
+func (in *Installer) daemons() service.Set {
+	return service.Set{Centurion: in.path("centurion"), CLI: in.path("current", "centurion", "bin", "centurion")}
+}
+
+// atWork is why the database of release old cannot be had just now, or nil. An
+// update asks before it downloads; an idle daemon is stopped only for the
+// backup.
+func (in *Installer) atWork(ctx context.Context, old manifest.Manifest) error {
+	// An update cut off in the switch is finished or undone first.
+	if old.Release == "" || !in.isCurrent(old.Release) {
+		return nil
+	}
+	d, err := in.databases()
+	if err != nil || !d.present() {
+		return nil
+	}
+	return in.daemons().AtWork(ctx, d.Name)
+}
+
+// isCurrent says whether current points at release rel.
+func (in *Installer) isCurrent(rel string) bool {
+	at, err := os.Readlink(in.path("current"))
+	return err == nil && at == filepath.Join("versions", rel)
 }
 
 // older says whether release a comes before b: their names are numbers with
@@ -316,19 +339,21 @@ func fitting(c checked, version string) (folder, made, why string) {
 
 // sayBack says what going back to release rel, with Centurion target, means,
 // when there is a backup to put back. It only reads, so that it can be said
-// before anything is asked.
-func (in *Installer) sayBack(ctx context.Context, rel, target string) {
+// before anything is asked, and reports whether there is one.
+func (in *Installer) sayBack(ctx context.Context, rel, target string) bool {
 	d, err := in.databases()
 	if err != nil || !d.present() {
-		return
+		return false
 	}
 	_, c, u, err := in.tool(ctx, d, "", "")
 	if err != nil || u != nil || c.Version == target || !back(c, target, true) {
-		return
+		return false
 	}
-	if from, made, _ := fitting(c, target); from != "" {
+	from, made, _ := fitting(c, target)
+	if from != "" {
 		in.say("going back to release %s puts Centurion's database back as backed up on %s, in %s. Runs since then are not shown (%s says how to get at them), and a run that was open then is open again, also one that has ended since: look at what it did before you answer it", rel, made, from, takingUp)
 	}
+	return from != ""
 }
 
 // endRestore finishes a restore that was begun for the Centurion that is to use
@@ -432,7 +457,7 @@ func (in *Installer) byHand(d databases) string {
 		"(" + move(filepath.Join(aside, "store"), files[1]) + ")",
 		"(" + move(aside, d.Name+".restore.json") + ")",
 	}
-	return "To go on with an empty database, paste this, then run the same lgs command again. The first line stops the daemon, also one at work. Your runs stay in " + aside +
+	return "To go on with an empty database, paste this, then run the same lgs command again. The first line stops the daemon, also one at work: a model turn under way is lost and still paid, so waiting for the run to end is the safe way. Your runs stay in " + aside +
 		" (to have them again: update, stop the daemon, and move the files back):\n\n    " + strings.Join(steps, " && \\\n    ") + "\n"
 }
 
@@ -467,6 +492,11 @@ func (in *Installer) Settle(ctx context.Context) error {
 	// The older release stayed out: nothing is owed.
 	if old.Release == in.owedFrom {
 		return nil
+	}
+	if keepsNoFormaTable(old.Release) {
+		if _, err := in.unlistFormaHome(); err != nil {
+			in.say("the workflows of Forma's folder stay listed, which release %s cannot read: %v", old.Release, err)
+		}
 	}
 	failed := func(err error) error {
 		// bin/lgs may be an older one that knows nothing of this.
