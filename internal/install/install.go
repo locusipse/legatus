@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -291,6 +292,7 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 		p.dropStagedShares()
 		return Result{}, err
 	}
+	unquiet = sync.OnceFunc(unquiet)
 	defer unquiet()
 
 	// Nothing installed has changed up to here: only staging, and the
@@ -343,7 +345,6 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 		}
 	}
 	unquiet()
-	unquiet = func() {}
 	if approved {
 		in.carry(ctx, old, m.Release, formaBefore, filepath.Join(tmp, formaNow))
 	}
