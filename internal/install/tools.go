@@ -43,6 +43,9 @@ const (
 // replaces itself with.
 const GoOnEnv = "LGS_GO_ON"
 
+// errNoCheck means a Centurion from before the check.
+var errNoCheck = errors.New("this Centurion has no workflow check")
+
 // ErrNotGoneOn means an update was not made because of what it would stop.
 var ErrNotGoneOn = errors.New("nothing was changed")
 
@@ -157,7 +160,10 @@ func (in *Installer) askUnlessStopped(ctx context.Context, old manifest.Manifest
 // says what it found, and returns nil when the install may go on.
 func (in *Installer) askTools(ctx context.Context, old manifest.Manifest, m release.Manifest, tmp string) error {
 	r, err := in.checkTools(ctx, m, tmp)
-	if err != nil {
+	switch {
+	case errors.Is(err, errNoCheck):
+		r = report{ask: true, lines: []string{fmt.Sprintf("the Centurion of release %s has no check of the installed workflows, so what would stop working is not known", m.Release)}}
+	case err != nil:
 		r = report{ask: true, lines: []string{fmt.Sprintf("could not check the installed workflows with the Centurion of release %s: %s. What would stop working is not known", m.Release, tool.Line(err.Error(), saidBytes))}}
 	}
 	if ctx.Err() != nil {
@@ -166,8 +172,16 @@ func (in *Installer) askTools(ctx context.Context, old manifest.Manifest, m rele
 	for _, line := range r.lines {
 		in.say("%s", line)
 	}
-	if in.goingBack(old, m) {
-		in.sayBack(ctx, m.Release, centurionOf(m, in.Platform))
+	// What going on does to the database, for the question.
+	does := ""
+	d, err := in.databases()
+	switch {
+	case in.goingBack(old, m):
+		if in.sayBack(ctx, m.Release, centurionOf(m, in.Platform)) {
+			does = "Centurion's database is put back from the backup named above, and what stands now is set aside."
+		}
+	case err == nil && d.present():
+		does = "Centurion's database is backed up first, and the runs that wait are kept."
 	}
 	switch {
 	case !r.ask:
@@ -175,7 +189,7 @@ func (in *Installer) askTools(ctx context.Context, old manifest.Manifest, m rele
 	case in.GoOn:
 		in.say("going on, as --go-on says")
 		return nil
-	case in.Ask != nil && in.Ask(ctx):
+	case in.Ask != nil && in.Ask(ctx, does):
 		return nil
 	case in.Ask != nil:
 		return fmt.Errorf("release %s was not installed: %w", m.Release, ErrNotGoneOn)
@@ -240,6 +254,9 @@ func (in *Installer) checkTools(ctx context.Context, m release.Manifest, tmp str
 	var a checkAnswer
 	var exit *exec.ExitError
 	switch err := json.Unmarshal([]byte(out.String()), &a); {
+	// A usage error: it knows no such command or option.
+	case errors.As(ran, &exit) && exit.ExitCode() == 2 && strings.Contains(said.String(), "unrecognized "):
+		return report{}, errNoCheck
 	case ran != nil && (!errors.As(ran, &exit) || exit.ExitCode() != 1):
 		return report{}, fmt.Errorf("%w %s", ran, said.String())
 	case err != nil || a.Format != checkFormat || !a.whole():
@@ -348,16 +365,16 @@ func (in *Installer) of(set theSet, w checkedWorkflow) (own, byName bool) {
 	return own, own
 }
 
-// reportOf is what is said of a whole answer: Centurion's lines, and of the
-// workflows the update replaces only the runs that wait on them.
+// reportOf is what is said of a whole answer: first Centurion's lines about
+// what is to be decided, then its other lines, and of the workflows the update
+// replaces only the runs that wait on them.
 func (in *Installer) reportOf(a checkAnswer, rel string, set theSet) report {
-	var decide, know, waits, taken []string
+	var decide, know, waiting, taken []string
+	runs := map[string][]string{} // by the workflow they wait on
 	ask := false
-	add := func(list *[]string, lines ...string) {
-		for _, l := range lines {
-			if l = tool.Line(l, lineBytes); !slices.Contains(*list, l) {
-				*list = append(*list, l)
-			}
+	add := func(list *[]string, l string) {
+		if l = tool.Line(l, lineBytes); !slices.Contains(*list, l) {
+			*list = append(*list, l)
 		}
 	}
 	said := func(x answer, what string) {
@@ -368,25 +385,33 @@ func (in *Installer) reportOf(a checkAnswer, rel string, set theSet) report {
 				lines = []string{what + ": Centurion gave no reason"}
 			}
 		}
-		add(list, lines...)
+		for _, l := range lines {
+			add(list, l)
+		}
 	}
 	for _, w := range append(slices.Clone(a.Workflows), a.Installed.Workflows...) {
+		name := fmt.Sprintf("%s@%d", w.Name, w.Version)
 		own, byName := in.of(set, w)
 		if !own {
-			said(w.answer, fmt.Sprintf("%s@%d", w.Name, w.Version))
+			said(w.answer, name)
 			continue
 		}
 		// The update replaces it; what waits goes on with its old form.
-		name := fmt.Sprintf("%s@%d", w.Name, w.Version)
 		if byName && *w.Asks {
 			add(&taken, name)
 		}
+		on := name
+		if *w.Asks {
+			on += ", which may not go on as it is"
+		}
 		for _, r := range w.Waiting {
-			how := r.Run + " (" + r.Status + "): waits on the old form of " + name
-			if *w.Asks {
-				how += ", which may not go on as it is"
+			if runs[on] == nil {
+				waiting = append(waiting, on)
 			}
-			add(&waits, how)
+			run := tool.Line(r.Run+" ("+r.Status+")", saidBytes)
+			if !slices.Contains(runs[on], run) {
+				runs[on] = append(runs[on], run)
+			}
 		}
 	}
 	said(a.Installed.answer, "the installed workflows")
@@ -405,7 +430,13 @@ func (in *Installer) reportOf(a checkAnswer, rel string, set theSet) report {
 	}
 	part("with release "+rel+", these are for you to decide:", decide)
 	part("with release "+rel+", to know:", know)
-	part("these runs wait on a workflow that this update replaces:", waits)
-	part("these are taken for lgs's own by name, since an earlier Centurion kept no digest of them; one you made yourself under such a name would stop:", taken)
+	for i, on := range waiting {
+		waiting[i] = on + ": " + strings.Join(runs[on], ", ")
+	}
+	part("kept, and waiting on a workflow that this update replaces:", waiting)
+	if len(taken) > 0 {
+		taken = []string{strings.Join(taken, ", ")}
+	}
+	part("taken for lgs's own by name, as an earlier Centurion kept no digest (one you made under such a name would stop):", taken)
 	return r
 }

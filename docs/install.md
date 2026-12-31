@@ -205,7 +205,8 @@ or what the database holds cannot be read. Other lines are printed and nothing i
 asked. An answer that is not whole, or no check at all, such as with a Centurion
 that has none, is asked about too.
 
-At a terminal `lgs` asks whether to go on; Ctrl-C is a no. Without one it
+At a terminal `lgs` asks whether to go on, and the question says what going on
+does to the database; Ctrl-C is a no. Without one it
 changes nothing and exits with 1, unless `--go-on` is given or `LGS_GO_ON=1` is
 set. From an `lgs` of 2027.1.1 or earlier, which knows no such flag, run the
 same command with `LGS_GO_ON=1` before it, as the message says. The person can

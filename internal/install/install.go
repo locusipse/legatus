@@ -80,10 +80,10 @@ type Installer struct {
 	// database.
 	DatabaseByCaller bool
 	// GoOn says to install also when the installed workflows do not pass the
-	// check of the release's Centurion. Ask, when set, asks a person that and
-	// reports a yes.
+	// check of the release's Centurion. Ask, when set, asks a person that, told
+	// what going on does, and reports a yes.
 	GoOn bool
-	Ask  func(context.Context) bool
+	Ask  func(ctx context.Context, does string) bool
 	// Checked is the release for which that was decided already: Install sets
 	// it, and the lgs that is restarted is given it.
 	Checked string

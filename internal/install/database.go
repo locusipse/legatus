@@ -339,19 +339,21 @@ func fitting(c checked, version string) (folder, made, why string) {
 
 // sayBack says what going back to release rel, with Centurion target, means,
 // when there is a backup to put back. It only reads, so that it can be said
-// before anything is asked.
-func (in *Installer) sayBack(ctx context.Context, rel, target string) {
+// before anything is asked, and reports whether there is one.
+func (in *Installer) sayBack(ctx context.Context, rel, target string) bool {
 	d, err := in.databases()
 	if err != nil || !d.present() {
-		return
+		return false
 	}
 	_, c, u, err := in.tool(ctx, d, "", "")
 	if err != nil || u != nil || c.Version == target || !back(c, target, true) {
-		return
+		return false
 	}
-	if from, made, _ := fitting(c, target); from != "" {
+	from, made, _ := fitting(c, target)
+	if from != "" {
 		in.say("going back to release %s puts Centurion's database back as backed up on %s, in %s. Runs since then are not shown (%s says how to get at them), and a run that was open then is open again, also one that has ended since: look at what it did before you answer it", rel, made, from, takingUp)
 	}
+	return from != ""
 }
 
 // endRestore finishes a restore that was begun for the Centurion that is to use
