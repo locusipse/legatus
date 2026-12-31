@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -43,6 +44,10 @@ const repoEnv = "LEGATUS_REPO"
 // that copy does not try again.
 const (
 	noSelfUpdate = "LGS_NO_SELF_UPDATE"
+	// toolsChecked names the release for which the check of the installed
+	// workflows was decided, to the lgs that is run in this one's place.
+	toolsChecked = "LGS_TOOLS_CHECKED"
+	goOnName     = "--go-on"
 	// databaseByCaller tells an lgs that the one running it sees to
 	// Centurion's database.
 	databaseByCaller = "LGS_DATABASE_BY_CALLER"
@@ -64,11 +69,15 @@ type installArgs struct {
 	ModifyPath        bool
 	CopyFromCenturion bool
 	Fresh             bool
+	GoOn              bool
 }
 
 type stopArgs struct{ Tool *string }
 
-type updateArgs struct{ Release *string }
+type updateArgs struct {
+	Release *string
+	GoOn    bool
+}
 
 type noArgs struct{}
 
@@ -80,6 +89,7 @@ type followArgs struct {
 // tree is the command tree.
 func (a *app) tree() etcli.Cmd {
 	releaseFlag := etcli.Flag{Long: "--release", ValueName: "NAME", Desc: "Install release NAME (tag vNAME) instead of the latest"}
+	goOnFlag := etcli.Flag{Long: goOnName, Kind: etcli.Bool, Default: false, Desc: "Go on also when workflows of yours would stop working or could not be checked"}
 	root := etcli.Cmd{
 		Name: "lgs",
 		LongDesc: "lgs installs Forma, Planar and Centurion, with the web pages Planar Explorer\n" +
@@ -95,10 +105,11 @@ func (a *app) tree() etcli.Cmd {
 					{Long: "--modify-path", Kind: etcli.Bool, Default: false, Desc: "Add the programs to PATH in the shell's startup file"},
 					{Long: copyFlag, Kind: etcli.Bool, Default: false, Desc: "Copy the data and settings of an install under ~/.centurion"},
 					{Long: freshFlag, Kind: etcli.Bool, Default: false, Desc: "Start empty, leaving an install under ~/.centurion alone"},
+					goOnFlag,
 				},
 				Run: etcli.Handle(a.install),
 			},
-			{Name: "update", Desc: "Update lgs and the tools", Flags: []etcli.Flag{releaseFlag}, Run: etcli.Handle(a.update)},
+			{Name: "update", Desc: "Update lgs and the tools", Flags: []etcli.Flag{releaseFlag, goOnFlag}, Run: etcli.Handle(a.update)},
 			{Name: "check", Desc: "Verify the install and look for another release", Run: etcli.Handle(a.check)},
 			{Name: "uninstall", Desc: "Remove the programs; keep data and settings", Run: etcli.Handle(a.uninstall)},
 			{Name: "here", Desc: "Also 'lgs .': forma . in a repository, else forma project onboard"},
@@ -314,6 +325,7 @@ func (a *app) install(ctx context.Context, args *installArgs) error {
 		return err
 	}
 	in.Source, in.Repo = src, repo
+	a.mayGoOn(in, args.GoOn)
 	if err := a.oldInstall(in, args.CopyFromCenturion, args.Fresh); err != nil {
 		return err
 	}
@@ -334,7 +346,40 @@ func (a *app) install(ctx context.Context, args *installArgs) error {
 		a.say("%s", n)
 	}
 	a.daemonHint(ctx)
+	a.close(res)
 	return nil
+}
+
+// close says what an install leaves for the end.
+func (a *app) close(res install.Result) {
+	for _, line := range res.Closing {
+		a.say("%s", line)
+	}
+}
+
+// mayGoOn gives an install what decides whether it goes on past the check of
+// the installed workflows: --go-on, or a person at the terminal.
+func (a *app) mayGoOn(in *install.Installer, goOn bool) {
+	in.GoOn = goOn || os.Getenv(install.GoOnEnv) == "1"
+	if !onTerminal(a.stdout) {
+		return
+	}
+	in.Ask = func(ctx context.Context) bool {
+		fmt.Fprint(a.stderr, "lgs: go on all the same? [y/N] ")
+		answered := make(chan string, 1)
+		go func() {
+			var answer string
+			_, _ = fmt.Fscanln(os.Stdin, &answer)
+			answered <- answer
+		}()
+		select {
+		case answer := <-answered:
+			return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes")
+		case <-ctx.Done():
+			fmt.Fprintln(a.stderr)
+			return false
+		}
+	}
 }
 
 // daemonHint says that a daemon of an earlier release is still running: an
@@ -366,7 +411,9 @@ func (a *app) update(ctx context.Context, args *updateArgs) error {
 		return err
 	}
 	had := pluginVersion(in.Home)
-	if _, err := a.apply(ctx, in, args.Release); errors.Is(err, errHandedBack) {
+	a.mayGoOn(in, args.GoOn)
+	res, err := a.apply(ctx, in, args.Release)
+	if errors.Is(err, errHandedBack) {
 		return nil
 	} else if err != nil {
 		return err
@@ -374,6 +421,7 @@ func (a *app) update(ctx context.Context, args *updateArgs) error {
 	a.pathHint(in.Home, false)
 	a.pluginHint(in.Home, had)
 	a.daemonHint(ctx)
+	a.close(res)
 	return nil
 }
 
@@ -393,6 +441,7 @@ func (a *app) apply(ctx context.Context, in *install.Installer, rel *string) (in
 	}
 	in.Restarted = os.Getenv(noSelfUpdate) != ""
 	in.DatabaseByCaller = os.Getenv(databaseByCaller) != ""
+	in.Checked = os.Getenv(toolsChecked)
 	res, err := in.Install(ctx)
 	if errors.Is(err, install.ErrRestart) {
 		program := filepath.Join(in.Home, "bin", install.Program)
@@ -400,7 +449,8 @@ func (a *app) apply(ctx context.Context, in *install.Installer, rel *string) (in
 			program = res.Program
 			// The older lgs runs beside this one, which puts the database back
 			// once it has installed.
-			cmd := exec.Command(program, a.args...)
+			// The older lgs may not know the flag.
+			cmd := exec.Command(program, slices.DeleteFunc(slices.Clone(a.args), func(v string) bool { return v == goOnName })...)
 			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 			cmd.Env = append(os.Environ(), noSelfUpdate+"=1", databaseByCaller+"=1")
 			if err = in.HandBack(ctx, cmd); err == nil {
@@ -409,7 +459,7 @@ func (a *app) apply(ctx context.Context, in *install.Installer, rel *string) (in
 			}
 			return res, err
 		}
-		err = syscall.Exec(program, append([]string{program}, a.args...), append(os.Environ(), noSelfUpdate+"=1"))
+		err = syscall.Exec(program, append([]string{program}, a.args...), append(os.Environ(), noSelfUpdate+"=1", toolsChecked+"="+in.Checked))
 		return res, fmt.Errorf("run %s: %w", program, err)
 	}
 	if err != nil {

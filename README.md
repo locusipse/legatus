@@ -60,7 +60,7 @@ If you have an install under `~/.centurion`, read
 | `lgs` | On a terminal, opens the screen: projects, work under way, services and the install ([the screen](docs/running.md#the-screen)). Elsewhere, prints help |
 | `lgs forma ...`, `lgs planar ...`, `lgs centurion ...` | Runs that tool with everything that follows. Without an install, runs the one on `PATH` |
 | `lgs install` | Installs Forma, Planar, Planar Explorer, Centurion and Centurion Explorer at the versions one release names; run again, it repairs |
-| `lgs update` | Replaces `lgs`, then the tools. `--release NAME` goes to a named release |
+| `lgs update` | Replaces `lgs`, then the tools. `--release NAME` goes to a named release. [Asks first](docs/install.md#workflows-that-would-stop) when a change could affect a workflow of yours |
 | `lgs check` | Verifies the install and says whether another release is available. Changes nothing |
 | `lgs uninstall` | Removes the programs and keeps each tool's data and settings |
 | `lgs ps` | Lists the running local services |

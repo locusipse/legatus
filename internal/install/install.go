@@ -16,6 +16,7 @@
 package install
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -60,6 +62,10 @@ var reached = func(step string) error { return nil }
 
 // Installer is one run against one home.
 type Installer struct {
+	stopped  bool   // a daemon that served the database was stopped
+	ended    string // how an earlier restore that had not ended was ended
+	owedFrom string // the release that was installed when an older lgs was run
+
 	Home     string       // absolute
 	Platform string       // such as darwin-arm64
 	Source   fetch.Source // where releases come from
@@ -72,8 +78,16 @@ type Installer struct {
 	// DatabaseByCaller says that the lgs that runs this one sees to the
 	// database.
 	DatabaseByCaller bool
-	Log              func(format string, args ...any)
-	Now              func() time.Time
+	// GoOn says to install also when the installed workflows do not pass the
+	// check of the release's Centurion. Ask, when set, asks a person that and
+	// reports a yes.
+	GoOn bool
+	Ask  func(context.Context) bool
+	// Checked is the release for which that was decided already: Install sets
+	// it, and the lgs that is restarted is given it.
+	Checked string
+	Log     func(format string, args ...any)
+	Now     func() time.Time
 	// Import, when set, brings an older install's data into the home as part
 	// of the transaction.
 	Import Import
@@ -98,6 +112,9 @@ type Result struct {
 	HandBack bool
 	// Program is then the older lgs to run.
 	Program string
+	// Closing is what the caller says after everything else: the database
+	// and the runs that wait.
+	Closing []string
 }
 
 func (in *Installer) say(format string, args ...any) {
@@ -159,6 +176,25 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	// A release that has no program for this platform is said to be that.
+	if _, err := m.For(in.Platform); err != nil {
+		return Result{}, err
+	}
+	// Before anything changes, also lgs itself, unless the lgs that runs or
+	// restarted this one has asked already.
+	if in.toolsChange(old, m) && !in.DatabaseByCaller && in.Checked != m.Release {
+		if err := in.askUnlessStopped(ctx, old, m, tmp); err != nil {
+			if errors.Is(err, ErrNotGoneOn) {
+				err = in.cutOff(old, m.Release, err)
+			}
+			// An lgs from before this check has put this one in bin/.
+			if in.Restarted {
+				err = errors.Join(err, in.putProgramBack(old))
+			}
+			return Result{}, err
+		}
+		in.Checked = m.Release
+	}
 	// An installed lgs is replaced first, so that a release can change how
 	// it is installed. A first install puts it in bin/ with everything else.
 	if old.Release != "" && !in.Restarted && !sameContent(program, in.Self) {
@@ -166,7 +202,7 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 		// back is found out before it takes over, and it is put back after.
 		handBack := false
 		if !in.DatabaseByCaller && older(m.Release, old.Release) {
-			if handBack, err = in.oweRestore(ctx, old, m); err != nil {
+			if handBack, err = in.canGoBack(ctx, old, m); err != nil {
 				return Result{}, err
 			}
 		}
@@ -236,32 +272,31 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	// going back, put in place once they have. No daemon starts in between.
 	var n need
 	if !in.DatabaseByCaller {
-		n, err = in.needs(ctx, old, m)
+		n, err = in.needs(ctx, m.Release, centurionOf(m, in.Platform), installedCenturionOf(old), in.goingBack(old, m), root)
 	}
 	unquiet := func() {}
+	backup := ""
 	switch {
 	case err != nil:
-	case n.keep != nil:
-		unquiet, err = in.keepDatabase(ctx, n.databases, *n.keep)
-	case n.take != nil:
-		if unquiet, err = in.quiet(ctx, n.databases); err == nil {
-			err = in.writeJSON(restoreName, n.take)
+	case n.backup:
+		backup, unquiet, err = in.backUp(ctx, n)
+		if err != nil {
+			unquiet = func() {}
+		}
+	case n.from != "":
+		var release func()
+		if n.tool.locks, release, err = in.quiet(ctx, n.databases); err == nil {
+			unquiet = release
 		} else {
-			err = fmt.Errorf("go back to release %s: %w; nothing was changed", m.Release, err)
+			err = fmt.Errorf("go back to release %s: %w; %s", m.Release, err, in.untouched())
 		}
 	}
 	if err != nil {
 		p.dropStagedShares()
 		return Result{}, err
 	}
-	switched := false
-	defer func() {
-		// A switch that failed leaves the databases to the release that stands.
-		if n.take != nil && !switched && n.take.Aside == "" && n.take.From.Release == old.Release {
-			in.remove(restoreName)
-		}
-		unquiet()
-	}()
+	unquiet = sync.OnceFunc(unquiet)
+	defer unquiet()
 
 	// Nothing installed has changed up to here: only staging, and the
 	// share/.<name>.new copies beside their slots.
@@ -301,24 +336,20 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, errors.Join(err, undoDir())
 	}
-	switched = true
-	in.remove(openerName)
-	if n.take == nil && !in.DatabaseByCaller {
-		in.remove(restoreName)
-	}
-	if n.take != nil {
-		if err := in.put(ctx, n.take, n.take.Copy); err != nil {
-			return Result{}, fmt.Errorf("release %s is installed, but Centurion's database was not put back: %w; run this again, or 'lgs update' to return to the newer release", m.Release, err)
+	if n.from != "" {
+		// The program may just have been moved, with its release.
+		if rest, ok := strings.CutPrefix(n.tool.program, dest+string(filepath.Separator)); ok && moved {
+			n.tool.program = filepath.Join(aside, rest)
+		} else if rest, ok := strings.CutPrefix(n.tool.program, root+string(filepath.Separator)); ok && newDir {
+			n.tool.program = filepath.Join(dest, rest)
 		}
-		in.wentBack(n.take)
+		if err := in.restoreDatabase(ctx, n); err != nil {
+			return Result{}, fmt.Errorf("release %s is installed, but Centurion's database was not put back: %w; run 'lgs install --release %s' again, or 'lgs update' to return to the newer release", m.Release, err, m.Release)
+		}
 	}
 	unquiet()
-	unquiet = func() {}
 	if approved {
 		in.carry(ctx, old, m.Release, formaBefore, filepath.Join(tmp, formaNow))
-	}
-	if now, err := manifest.Read(in.Home); err == nil && !in.DatabaseByCaller {
-		in.announce(now)
 	}
 	// The install has succeeded; what is left aside costs only space.
 	if err := os.RemoveAll(aside); err != nil {
@@ -326,7 +357,23 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	}
 	in.prune(m.Release, previous)
 	in.reportComponents(old, m, assets)
-	return Result{Before: old.Release, Release: m.Release}, nil
+	var closing []string
+	if backup = cmp.Or(backup, n.unopened); backup != "" && !older(m.Release, old.Release) {
+		closing = in.openDatabase(ctx, m, n.databases, backup)
+	}
+	if in.stopped {
+		closing = append(closing, "Centurion's daemon was running before and is stopped: lgs does not start it again")
+	}
+	return Result{Before: old.Release, Release: m.Release, Closing: closing}, nil
+}
+
+// putProgramBack puts the installed release's own lgs into bin/.
+func (in *Installer) putProgramBack(old manifest.Manifest) error {
+	kept := in.path("versions", old.Release, cachedName)
+	if !isExecutable(kept) {
+		return fmt.Errorf("bin/%s is the newer one; the tools are those of release %s", Program, old.Release)
+	}
+	return in.replaceProgram(kept, old)
 }
 
 func (in *Installer) reportComponents(old manifest.Manifest, m release.Manifest, assets []release.Asset) {
@@ -496,20 +543,27 @@ func (in *Installer) fetchProgram(ctx context.Context, rel, tmp string) (string,
 	return p, nil
 }
 
-// oweRestore writes down, before an older lgs takes over, the copy that is to
-// be put in place once it has installed m, and says whether there is one.
-func (in *Installer) oweRestore(ctx context.Context, old manifest.Manifest, m release.Manifest) (bool, error) {
-	n, err := in.needs(ctx, old, m)
-	if err != nil || n.take == nil {
+// canGoBack looks, before an older lgs takes over, at whether the database
+// can be put back once it has installed m, and says whether that is needed.
+func (in *Installer) canGoBack(ctx context.Context, old manifest.Manifest, m release.Manifest) (bool, error) {
+	n, err := in.needs(ctx, m.Release, centurionOf(m, in.Platform), installedCenturionOf(old), in.goingBack(old, m), "")
+	if err != nil || n.from == "" {
 		return false, err
 	}
 	// Centurion at work is refused now, not after the switch.
-	unlock, err := in.quiet(ctx, n.databases)
+	_, unlock, err := in.quiet(ctx, n.databases)
 	if err != nil {
-		return false, fmt.Errorf("go back to release %s: %w; nothing was changed", m.Release, err)
+		return false, fmt.Errorf("go back to release %s: %w; %s", m.Release, err, in.untouched())
 	}
 	unlock()
-	return true, in.writeJSON(restoreName, n.take)
+	in.owedFrom = old.Release
+	return true, nil
+}
+
+// goingBack says whether m is older than what is installed, with another
+// Centurion.
+func (in *Installer) goingBack(old manifest.Manifest, m release.Manifest) bool {
+	return old.Release != "" && older(m.Release, old.Release) && installedCenturionOf(old) != centurionOf(m, in.Platform)
 }
 
 // replaceProgram puts program in bin/ and records it in manifest.json.
@@ -571,21 +625,12 @@ func (in *Installer) stage(ctx context.Context, rel string, assets []release.Ass
 		return "", err
 	}
 	for _, a := range assets {
-		in.say("downloading %s %s (%s)", a.Component, a.Version, a.File)
-		p := filepath.Join(dl, a.File)
-		got, err := in.Source.Fetch(ctx, a.Repo, a.Tag, a.File, p)
-		if err != nil {
-			return "", err
-		}
-		if got != a.SHA256 {
-			return "", fmt.Errorf("checksum mismatch for %s: expected %s, got %s", a.File, a.SHA256, got)
-		}
 		dir := filepath.Join(staging, a.Component)
 		if err := os.Mkdir(dir, 0o755); err != nil {
 			return "", err
 		}
-		if err := unpackFile(p, dir); err != nil {
-			return "", fmt.Errorf("could not unpack %s: %w", a.File, err)
+		if err := in.fetchAsset(ctx, a, dl, dir); err != nil {
+			return "", err
 		}
 		want := "bin"
 		if a.Component == release.Workflows {
@@ -605,6 +650,27 @@ func (in *Installer) stage(ctx context.Context, rel string, assets []release.Ass
 		return "", err
 	}
 	return staging, nil
+}
+
+// fetchAsset downloads one component into the folder dl, verifies it and
+// unpacks it into dir.
+func (in *Installer) fetchAsset(ctx context.Context, a release.Asset, dl, dir string) error {
+	p := filepath.Join(dl, a.File)
+	// The check before an update may have fetched it.
+	if got, err := fetch.SHA256(p); err != nil || got != a.SHA256 {
+		in.say("downloading %s %s (%s)", a.Component, a.Version, a.File)
+		got, err := in.Source.Fetch(ctx, a.Repo, a.Tag, a.File, p)
+		if err != nil {
+			return err
+		}
+		if got != a.SHA256 {
+			return fmt.Errorf("checksum mismatch for %s: expected %s, got %s", a.File, a.SHA256, got)
+		}
+	}
+	if err := unpackFile(p, dir); err != nil {
+		return fmt.Errorf("could not unpack %s: %w", a.File, err)
+	}
+	return nil
 }
 
 func unpackFile(p, dir string) error {

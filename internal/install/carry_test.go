@@ -111,7 +111,12 @@ func TestNothingIsCarriedFromACenturionWithoutApprovals(t *testing.T) {
 	f.install(t, "1", full("1"))
 	t.Setenv("FAKE_OLD_CENTURION", "1")
 	*f.said = nil
-	f.install(t, "2", full("2"))
+	// It cannot check the workflows either, which the person goes on past.
+	in := f.installer(releaseDir(t, "2", full("2")))
+	in.GoOn = true
+	if _, err := in.Install(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if got := f.carried(t); got != nil {
 		t.Errorf("carried %v", got)
 	}
