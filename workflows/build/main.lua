@@ -452,7 +452,8 @@ local function run_command(c, cwd)
   }), { attempt_timeout_ms = c.deadline_ms + 60000, retry = { max_attempts = 1 }, uses = c.heavy and { heavy = 1 } or nil })
   local one = { argv = json.array(c.argv), deadline_ms = c.deadline_ms }
   if answered == nil then
-    local code = tostring(type(lost) == "table" and lost.code or lost)
+    -- The failure is a text of JSON.
+    local code = type(lost) == "string" and json.decode(lost).code or tostring(lost)
     if UNRUN[code] then
       one.error = code
       return one

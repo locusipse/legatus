@@ -35,6 +35,10 @@ func (w *world) allowed(names ...string) {
 	}
 	text := string(data)
 	for _, name := range names {
+		// A label that is not of lgs is set once.
+		if strings.Contains(text, `"test `+name+`"`) {
+			continue
+		}
 		// As lgs finds it on the PATH of a world.
 		path := "/usr/bin/" + name
 		if _, err := os.Stat(path); err != nil {

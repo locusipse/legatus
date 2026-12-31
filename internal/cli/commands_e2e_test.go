@@ -178,8 +178,6 @@ func TestAChangeThatNeedsANewProgramIsAskedAboutByTheNextBuild(t *testing.T) {
 	w.answers(folder, w.open(folder, "question"), sayIt)
 	term := w.begin(repo)
 	approve(term)
-	term.Wait("Approve to start.")
-	approve(term)
 	term.Wait("a command needs")
 	term.Exit()
 	says(t, term, "grep", "the next lgs build asks you to approve it")
