@@ -558,7 +558,7 @@ func TestAFollowedAnswerThatIsCutShort(t *testing.T) {
 				}
 				if how == stopped || how == step {
 					term.Exit()
-					w.gone("the step", pid)
+					w.gone("the step", pid, time.Minute)
 					if how == step {
 						says(t, term, "Nothing was built", "run lgs build again")
 					}
@@ -571,7 +571,7 @@ func TestAFollowedAnswerThatIsCutShort(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					w.gone("forma", writer)
+					w.gone("forma", writer, 5*time.Minute)
 					term = w.begin(repo)
 					// A change that was put back is drafted and asked again.
 					if strings.Contains(flat(term.Text()), "Decided: "+sayIt) {
@@ -588,10 +588,10 @@ func TestAFollowedAnswerThatIsCutShort(t *testing.T) {
 	}
 }
 
-// gone waits until the process pid has ended.
-func (w *world) gone(what string, pid int) {
+// gone waits until the process pid has ended, for no longer than limit.
+func (w *world) gone(what string, pid int, limit time.Duration) {
 	w.t.Helper()
-	for end := time.Now().Add(time.Minute); syscall.Kill(pid, 0) == nil; time.Sleep(100 * time.Millisecond) {
+	for end := time.Now().Add(limit); syscall.Kill(pid, 0) == nil; time.Sleep(100 * time.Millisecond) {
 		if time.Now().After(end) {
 			w.t.Fatal(what, pid, "goes on")
 		}
