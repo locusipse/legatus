@@ -347,6 +347,9 @@ func (s Set) idle(ctx context.Context) (serves bool, err error) {
 		// says "active_work" for about a second after its last work has ended.
 		passing := len(d.Holds) > 0 || d.Reason == "request_in_flight" || d.Reason == "active_work"
 		if !passing || time.Now().After(deadline) {
+			if len(d.Holds) > 0 {
+				why += s.Holders
+			}
 			return false, errors.New(why)
 		}
 		time.Sleep(100 * time.Millisecond)

@@ -52,6 +52,10 @@ func TestADaemonAtWorkRefusesBeforeTheDownloads(t *testing.T) {
 		for _, want := range []string{"release 2 was not installed", "busy (armed_timer)", "lost and still paid", "nothing was changed"} {
 			wantError(t, err, want)
 		}
+		// The line an older lgs printed, "replaced lgs", is taken back.
+		if restarted != strings.Contains(err.Error(), "the old lgs is back") {
+			t.Error(restarted, err)
+		}
 		if strings.Contains(err.Error(), "but lgs itself") {
 			t.Error(err)
 		}
@@ -62,6 +66,21 @@ func TestADaemonAtWorkRefusesBeforeTheDownloads(t *testing.T) {
 		if after := f.files(t); after != before {
 			t.Errorf("changed:\n%s\nwas:\n%s", after, before)
 		}
+	}
+}
+
+// A daemon that a client holds says who that may be, and how to let it go.
+func TestAHeldDaemonSaysWhoMayHoldIt(t *testing.T) {
+	f := newFixture(t)
+	c := atWorkRelease()
+	c["centurion"]["bin/centurion"] = strings.Replace(c["centurion"]["bin/centurion"], `"holds":[]`, `"holds":[{}]`, 1)
+	f.install(t, "1", c)
+	f.run(t, 1, "a")
+	held(t, f.path(engine+".serve.lock"))
+	in := f.installer(fake.Write(t, t.TempDir(), "2", plat, full("2"), []byte("program v2")))
+	_, err := in.Install(t.Context())
+	for _, want := range []string{"held by 1 client(s)", "'lgs repair'", "'lgs catch-up'", "waits at a question", "Ctrl-C there keeps the run"} {
+		wantError(t, err, want)
 	}
 }
 

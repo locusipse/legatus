@@ -189,6 +189,8 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 			if in.Restarted {
 				if back := in.putProgramBack(old); back != nil {
 					changed += in.butItself() + " (" + back.Error() + ")"
+				} else {
+					changed += ": the old lgs is back in bin/"
 				}
 			}
 			return Result{}, fmt.Errorf("release %s was not installed: %w; %s", m.Release, err, changed)

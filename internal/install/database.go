@@ -99,7 +99,8 @@ func (in *Installer) quiet(ctx context.Context, d databases) (locks []*os.File, 
 
 // daemons is how this install's daemon is asked and stopped.
 func (in *Installer) daemons() service.Set {
-	return service.Set{Centurion: in.path("centurion"), CLI: in.path("current", "centurion", "bin", "centurion")}
+	return service.Set{Centurion: in.path("centurion"), CLI: in.path("current", "centurion", "bin", "centurion"),
+		Holders: ", such as an 'lgs repair', an 'lgs catch-up' or the screen of lgs that waits at a question (Ctrl-C there keeps the run)"}
 }
 
 // atWork is why the database of release old cannot be had just now, or nil. An
