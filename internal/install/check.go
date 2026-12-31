@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/locusipse/legatus/internal/fetch"
 	"github.com/locusipse/legatus/internal/home"
 	"github.com/locusipse/legatus/internal/manifest"
 )
@@ -41,11 +42,38 @@ func (in *Installer) Check(ctx context.Context) (Report, error) {
 	if err != nil {
 		return Report{Problems: []string{err.Error()}}, nil
 	}
-	r := Report{Release: old.Release, Problems: in.verify(ctx, old)}
+	ahead := in.ahead(old)
+	r := Report{Release: old.Release, Problems: in.verify(ctx, old, ahead)}
 	r.Problems = append(r.Problems, in.databaseProblems(ctx, old)...)
 	in.say("release %s is installed in %s", old.Release, in.Home)
+	if ahead {
+		in.sayAhead(ctx, old, len(r.Problems) == 0)
+	}
 	in.available(ctx, old)
 	return r, nil
+}
+
+// ahead says that bin/lgs was replaced and the tools were not: an update
+// stopped between the two.
+func (in *Installer) ahead(m manifest.Manifest) bool {
+	have, err := fetch.SHA256(in.path("bin", Program))
+	kept, errKept := fetch.SHA256(in.path("versions", m.Release, cachedName))
+	return err == nil && errKept == nil && have == m.ProgramSHA256 && have != kept &&
+		in.isCurrent(m.Release) && !isFile(in.path(journalName))
+}
+
+// sayAhead says what such an update left, and the step that ends it.
+func (in *Installer) sayAhead(ctx context.Context, m manifest.Manifest, sound bool) {
+	fine := ""
+	if sound {
+		fine = " Nothing is broken: the launchers, workflows and grants are checked once the update is done."
+	}
+	in.say("an update did not finish: the new lgs is in place, and the tools are still those of release %s.%s", m.Release, fine)
+	step := "to finish it, run 'lgs update'"
+	if err := in.atWork(ctx, m); err != nil {
+		step += ". While Centurion is at work it may refuse: " + err.Error()
+	}
+	in.say("%s", step)
 }
 
 // sharedLock refuses to look while an install or uninstall is changing the
@@ -69,8 +97,9 @@ func (in *Installer) sharedLock() (func(), error) {
 }
 
 // verify returns what is wrong with the installed release. It runs a tool
-// only when the tool's launcher and files are as installed.
-func (in *Installer) verify(ctx context.Context, m manifest.Manifest) []string {
+// only when the tool's launcher and files are as installed. ahead leaves out what
+// this lgs words otherwise than the one that installed the tools.
+func (in *Installer) verify(ctx context.Context, m manifest.Manifest, ahead bool) []string {
 	var problems []string
 	add := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
 
@@ -107,9 +136,9 @@ func (in *Installer) verify(ctx context.Context, m manifest.Manifest) []string {
 			switch {
 			case !ok:
 				add("%s is missing or is not a file", p)
-			case digest(data) != digest(launcher(in.Home, c.Name, n)) || mode&0o100 == 0:
+			case mode&0o100 == 0 || !ahead && digest(data) != digest(launcher(in.Home, c.Name, n)):
 				add("%s is not the launcher lgs wrote", p)
-			default:
+			case !ahead:
 				intact[n] = true
 			}
 		}
@@ -131,7 +160,7 @@ func (in *Installer) verify(ctx context.Context, m manifest.Manifest) []string {
 			add("the %s home %s is missing", t.Name, in.path(t.Name))
 		}
 	}
-	if len(files) > 0 {
+	if len(files) > 0 || ahead {
 		return problems
 	}
 	problems = append(problems, in.verifyFolders(ctx, m, intact["centurion"])...)

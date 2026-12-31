@@ -190,23 +190,8 @@ func (a advised) Error() string { return string(a) }
 // stopDaemon stops the daemon with its own command when it is idle and no
 // run is unfinished.
 func (s Set) stopDaemon(ctx context.Context) error {
-	deadline := time.Now().Add(settleWait)
-	for {
-		d, ok, err := s.status(ctx)
-		if err != nil || !ok {
-			return err
-		}
-		why := d.busy()
-		if why == "" {
-			break
-		}
-		// A viewer that has just stopped is let go a moment later, and a daemon
-		// says "active_work" for about a second after its last work has ended.
-		passing := len(d.Holds) > 0 || d.Reason == "request_in_flight" || d.Reason == "active_work"
-		if !passing || time.Now().After(deadline) {
-			return errors.New(why)
-		}
-		time.Sleep(100 * time.Millisecond)
+	if serves, err := s.idle(ctx); err != nil || !serves {
+		return err
 	}
 	runs, err := s.unfinished(ctx)
 	if err != nil {
@@ -271,18 +256,14 @@ func isProgram(p string) bool {
 // the database until release is called. Runs that wait, such as at a gate, are
 // kept in the database and do not stand in the way.
 func (s Set) Quiet(ctx context.Context, database string) (locks []*os.File, release func(), err error) {
-	served, err := Locked(database + ".serve.lock")
+	served, err := s.atWork(ctx, database)
+	if err == nil && served {
+		if _, err = s.centurion(ctx, "serve", "stop"); err != nil {
+			err = cannotStop(err)
+		}
+	}
 	if err != nil {
 		return nil, nil, err
-	}
-	if served {
-		if s.CLI == "" || !isProgram(s.CLI) {
-			return nil, nil, fmt.Errorf("a daemon serves %s and there is no centurion program to ask about it; stop it", database)
-		}
-		s.database = database
-		if err := s.stopIdle(ctx); err != nil {
-			return nil, nil, fmt.Errorf("cannot stop the daemon of Centurion: %w; finish or stop the work, or run 'lgs centurion serve stop' (an unfinished run goes on under the next daemon, but "+turnLost+")", err)
-		}
 	}
 	var held []*os.File
 	release = func() {
@@ -302,30 +283,72 @@ func (s Set) Quiet(ctx context.Context, database string) (locks []*os.File, rele
 		held = append(held, f)
 		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 			release()
-			return nil, nil, fmt.Errorf("a run is at work on %s (%s is held); wait for it to end", database, lock)
+			return nil, nil, runAtWork(database, lock)
 		}
 	}
 	return held, release, nil
 }
 
-// stopIdle stops the daemon when stopping it interrupts no work.
-func (s Set) stopIdle(ctx context.Context) error {
+// AtWork says why Quiet would refuse database, or returns nil. It stops nothing
+// and writes nothing.
+func (s Set) AtWork(ctx context.Context, database string) error {
+	served, err := s.atWork(ctx, database)
+	if err != nil || served {
+		return err
+	}
+	lock := database + ".centuriond.lock"
+	working, err := Locked(lock)
+	if err == nil && working {
+		err = runAtWork(database, lock)
+	}
+	return err
+}
+
+// atWork says whether a daemon serves database, and fails when stopping it
+// would interrupt work.
+func (s Set) atWork(ctx context.Context, database string) (served bool, err error) {
+	served, err = Locked(database + ".serve.lock")
+	if err != nil || !served {
+		return false, err
+	}
+	if s.CLI == "" || !isProgram(s.CLI) {
+		return false, fmt.Errorf("a daemon serves %s and there is no centurion program to ask about it; stop it", database)
+	}
+	s.database = database
+	served, err = s.idle(ctx)
+	if err != nil {
+		return false, cannotStop(err)
+	}
+	return served, nil
+}
+
+func cannotStop(err error) error {
+	return fmt.Errorf("cannot stop the daemon of Centurion: %w; finish or stop the work, or run 'lgs centurion serve stop' (an unfinished run goes on under the next daemon, but "+turnLost+")", err)
+}
+
+func runAtWork(database, lock string) error {
+	return fmt.Errorf("a run is at work on %s (%s is held); wait for it to end", database, lock)
+}
+
+// idle says whether a daemon answers, once what passes in a moment has passed,
+// and fails when it is at work.
+func (s Set) idle(ctx context.Context) (serves bool, err error) {
 	deadline := time.Now().Add(settleWait)
 	for {
 		d, ok, err := s.status(ctx)
 		if err != nil || !ok {
-			return err
+			return false, err
 		}
 		why := d.busy()
 		if why == "" {
-			break
+			return true, nil
 		}
+		// A viewer that has just stopped is let go a moment later, and a daemon
+		// says "active_work" for about a second after its last work has ended.
 		passing := len(d.Holds) > 0 || d.Reason == "request_in_flight" || d.Reason == "active_work"
 		if !passing || time.Now().After(deadline) {
-			return errors.New(why)
+			return false, errors.New(why)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	_, err := s.centurion(ctx, "serve", "stop")
-	return err
 }

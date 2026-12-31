@@ -183,6 +183,16 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	// Before anything changes, also lgs itself, unless the lgs that runs or
 	// restarted this one has asked already.
 	if in.toolsChange(old, m) && !in.DatabaseByCaller && in.Checked != m.Release {
+		if err := in.atWork(ctx, old); err != nil {
+			changed := "nothing was changed"
+			// An lgs from before this has put this one in bin/.
+			if in.Restarted {
+				if back := in.putProgramBack(old); back != nil {
+					changed += in.butItself() + " (" + back.Error() + ")"
+				}
+			}
+			return Result{}, fmt.Errorf("release %s was not installed: %w; %s", m.Release, err, changed)
+		}
 		if err := in.askUnlessStopped(ctx, old, m, tmp); err != nil {
 			if errors.Is(err, ErrNotGoneOn) {
 				err = in.cutOff(old, m.Release, err)

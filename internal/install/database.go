@@ -89,15 +89,38 @@ func (d databases) present() bool {
 // database unwritten until release is called.
 func (in *Installer) quiet(ctx context.Context, d databases) (locks []*os.File, release func(), err error) {
 	served, _ := service.Locked(d.Name + ".serve.lock")
-	locks, release, err = service.Set{
-		Centurion: in.path("centurion"),
-		CLI:       in.path("current", "centurion", "bin", "centurion"),
-	}.Quiet(ctx, d.Name)
+	locks, release, err = in.daemons().Quiet(ctx, d.Name)
 	if err == nil && served {
 		in.stopped = true
 		in.say("stopped Centurion's daemon, which was running")
 	}
 	return locks, release, err
+}
+
+// daemons is how this install's daemon is asked and stopped.
+func (in *Installer) daemons() service.Set {
+	return service.Set{Centurion: in.path("centurion"), CLI: in.path("current", "centurion", "bin", "centurion")}
+}
+
+// atWork is why the database of release old cannot be had just now, or nil. An
+// update asks before it downloads; an idle daemon is stopped only for the
+// backup.
+func (in *Installer) atWork(ctx context.Context, old manifest.Manifest) error {
+	// An update cut off in the switch is finished or undone first.
+	if old.Release == "" || !in.isCurrent(old.Release) {
+		return nil
+	}
+	d, err := in.databases()
+	if err != nil || !d.present() {
+		return nil
+	}
+	return in.daemons().AtWork(ctx, d.Name)
+}
+
+// isCurrent says whether current points at release rel.
+func (in *Installer) isCurrent(rel string) bool {
+	at, err := os.Readlink(in.path("current"))
+	return err == nil && at == filepath.Join("versions", rel)
 }
 
 // older says whether release a comes before b: their names are numbers with

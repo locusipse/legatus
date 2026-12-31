@@ -244,6 +244,10 @@ keeps no copy or note of its own.
   so.
 - A daemon that was running is stopped for the update and not started again,
   which the update says.
+- Before it downloads the tools, `lgs` asks whether the daemon is at work, and
+  then changes nothing. An update that stops later, such as at a backup that
+  cannot be made, may leave the new `lgs` with the old tools: `lgs check` says
+  so, and `lgs update` run again finishes it.
 - The daemon is stopped only when it is not at work. Runs that wait, such as at
   an approval, are in the database and stay. While Centurion is at work, or
   when the backup cannot be made, such as for want of disk space, the update
