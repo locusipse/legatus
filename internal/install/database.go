@@ -264,7 +264,7 @@ func (in *Installer) needs(ctx context.Context, rel, target, now string, goingBa
 	switch {
 	case c.Standing == standingDamaged && c.Version != target:
 		// The steps end the message, so that they can be pasted as they are.
-		return n, fmt.Errorf("Centurion's database %s is damaged, so it can be neither backed up nor set aside; nothing was changed%s.\n%s",
+		return n, fmt.Errorf("the database %s of Centurion is damaged, so it can be neither backed up nor set aside; nothing was changed%s.\n%s",
 			d.Name, in.butItself(), in.byHand(d))
 	case c.Standing == standingNone:
 		return n, nil
