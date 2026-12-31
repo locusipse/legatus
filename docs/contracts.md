@@ -144,10 +144,31 @@ For the profile, a build also reads each repository with `symbolic-ref`,
 `ls-tree`, `cat-file`, `rev-parse`, `rev-list` and `merge-base`, and writes
 nothing there.
 The profiles a run starts with are the text `profiles` of its input, which every
-step that runs commands is given.
-A step that holds no slot of the pool `heavy` and finds a heavy command to run
-answers `needs_slot`, and the workflow asks for it again with
-`uses = { heavy = 1 }`.
+step that reads them is given.
+
+### The commands of an eval
+
+A build runs no command itself. For each eval that names one, the step
+`build-copy` makes a working copy, the workflow runs each command there as a
+step `centurion.check@1` of its own, `build-results` composes what they did and
+`build-remove` takes the copy away.
+
+- A command's step is tried once (`retry = { max_attempts = 1 }`): a second
+  attempt would run in a folder where the first may still work. One that was
+  lost, as with the daemon, is run again in a new copy, at most five times, and
+  is not a failed attempt at the unit.
+- A command is asked for with `output_bytes = 2000` and `output_keep = "end"`.
+- A bare program name, or a path, is found on `PATH` by `lgs build` and given to
+  the run as a whole path. A script of the repository, such as `./scripts/check`,
+  is given as `<project>/<repository>:./scripts/check`, and `argv[0]` of the call
+  is that whole entry. A script that is missing, outside its folder or not
+  executable fails its eval.
+- A command is asked for with `hold_folder = true`: it and Centurion hold a
+  shared lock on the folder it works in, and one that cannot be taken fails the
+  call, which counts as lost. A copy is removed only under the exclusive lock on the same folder; when it is not free
+  in a minute the copy is kept and named, and a later clean-up takes it.
+- A command marked heavy holds a slot of the pool `heavy` for that command
+  alone (`uses = { heavy = 1 }`).
 
 The record of what is built is the commits of the branches `forma/build-<n>`,
 numbered over all of a project's repositories. One commit is one unit, also
@@ -269,10 +290,11 @@ on the daemon's socket `<database>.sock`, with the scope `local`
 | `centurion.turn@1` over `turn.call` with `response_schema` and `max_budget_usd`; `workflow.children` with narrowed `grants`; `wf.gate`, whose answer has the reason | the model turns and approvals |
 | A run starts at most 64 child runs | putting a large build's units in fewer of them |
 | `centurion --daemon never --database D delivery start <name> --input J --key K --local --wait --json` runs in its own process up to a gate or the end; `gate approve <run> --local`; `workflow install` | a build's rehearsal |
-| `workflow.children` of `legatus/build-draft@2`, `legatus/build-unit@6`, `legatus/review@4` and `legatus/assess-draft@3`; a bundle's version rises with every change to its files: `legatus/build` is at 9, `legatus/assess` at 3, `legatus/assess-draft` at 3, `legatus/build-draft` at 2, `legatus/build-unit` at 6, `legatus/review` at 4 | the drafts that follow from answers, the units, the patches and the reviews of a build, and the drafts of a profile |
+| `workflow.children` of `legatus/build-draft@2`, `legatus/build-unit@8`, `legatus/review@5` and `legatus/assess-draft@3`; a bundle's version rises with every change to its files: `legatus/build` is at 12, `legatus/assess` at 4, `legatus/assess-draft` at 3, `legatus/build-draft` at 2, `legatus/build-unit` at 8, `legatus/review` at 5 | the drafts that follow from answers, the units, the patches and the reviews of a build, and the drafts of a profile |
 | `centurion pool list --help` prints `Usage: centurion pool list `, and `delivery start --help` `Usage: centurion delivery start ` (a command Centurion does not know gets its own help, with status 0); a manifest's `pools` and `engine_version` `lua-5.5-v12`; `uses` of an activity, whose wait counts against no time limit of its attempt or its run | heavy commands waiting their turn |
 | `pool.list` on the socket answers `pools`, each with `name`, `holders` and `waiters` (`run_id`, `label`, `waits_for_slot`); asked only when `welcome.ops` lists it | saying what a run waits for |
 | `CENTURION_POOL_LEASE` and `CENTURION_POOL_DATABASE` in a step's environment, which the commands of its evals keep | a command that runs `centurion pool run` not waiting for its own step |
+| A grant's `programs` may hold `<label>:./<path>`; `centurion.check@1` takes `output_bytes`, `output_keep`, `hold_folder` and `retry`; with `hold_folder` a command and Centurion hold a shared `flock` on the folder it works in; `script_missing`, `script_outside_folder` and `script_not_executable` as failure codes | the commands of an eval |
 | `workflow rehearse --help` prints `Usage: centurion workflow rehearse `: the first Centurion after 0.4.0, which reads a manifest's `needs`, `options`, `steps`, `gates` and `children`, fills the options' defaults and holds a result to `output_contract` | every workflow of `lgs`, and saying that an older Centurion is too old |
 | `centurion workflow rehearse <folder>` runs a bundle's `rehearsal.json` with no model, and names what a case took that the manifest does not list | the tests of the workflows |
 | `centurion version` prints `centurion <version>` first, which is what a daemon's `welcome` names in `server` | not starting a run on a daemon that an update left running |
