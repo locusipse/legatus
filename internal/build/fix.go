@@ -138,7 +138,7 @@ func (x *step) pending(owed Owed) [][]fixUnit {
 	if len(owed.Patches) == 0 {
 		return nil
 	}
-	patches, held := map[string]OwedPatch{}, held(owed.findings())
+	patches, held := map[string]OwedPatch{}, held(owed.All())
 	var names []string
 	for _, p := range owed.Patches {
 		patches[p.Unit], names = p, append(names, p.Unit)

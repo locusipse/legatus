@@ -19,6 +19,13 @@ type (
 	Finding  = rules.Finding
 	Draft    = rules.Draft
 	second   = rules.Second
+
+	Owed      = rules.Owed
+	OwedPatch = rules.OwedPatch
+	Did       = rules.Did
+	Recorded  = rules.Recorded
+	commit    = rules.Commit
+	since     = rules.Since
 )
 
 const (
@@ -73,4 +80,12 @@ var (
 	patchable = rules.Patchable
 	fixable   = rules.Fixable
 	requiring = rules.Requiring
+
+	identified   = rules.Identified
+	lastID       = rules.LastID
+	titled       = rules.Titled
+	owedFindings = rules.OwedFindings
+	over         = rules.Over
+	besides      = rules.Besides
+	owedPatches  = rules.OwedPatches
 )

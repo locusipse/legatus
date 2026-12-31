@@ -197,7 +197,7 @@ func TestWhatIsPatchedBesideADesignFinding(t *testing.T) {
 		"not blocking": {hint, 2},
 	} {
 		o := Owed{Stays: []Finding{code("clock"), c.beside}, Asked: []Finding{code("model")}}
-		if got := o.patchable(); len(got) != c.want || o.Patchable() != (c.want > 0) {
+		if got := o.ToPatch(); len(got) != c.want || o.Patchable() != (c.want > 0) {
 			t.Errorf("%s: %+v", why, got)
 		}
 	}
@@ -274,7 +274,7 @@ func TestWhatIsDecidedInFormaIsOwed(t *testing.T) {
 	} {
 		var o Owed
 		o.Stays, _ = owedFindings([]Finding{f, g}, keys, units, c.merged, nil, nil)
-		o.decided(units, c.merged, c.asked)
+		o.Decided(units, c.merged, c.asked)
 		if len(o.Stays) != c.stays || len(o.Down) != c.down || len(o.Open) != c.open || len(o.Unfollowed) != c.followed {
 			t.Errorf("%s: %+v", why, o)
 		}
@@ -288,7 +288,7 @@ func TestWhatIsDecidedInFormaIsOwed(t *testing.T) {
 		}
 	}
 	// The workflow is given a list, never null.
-	if (Owed{}).waits() == nil {
+	if (Owed{}).Waits() == nil {
 		t.Error("nothing that waits is no list")
 	}
 	code := Owed{Stays: []Finding{{Blocking: true, Kind: KindCode, Units: []string{"clock"}}}}
@@ -300,7 +300,7 @@ func TestWhatIsDecidedInFormaIsOwed(t *testing.T) {
 	stale := unit("tome", "9")
 	stale.ID, stale.Built.State = "LIB-model", "never"
 	var o Owed
-	o.decided([]*Unit{unit("clock", "1"), stale}, nil, []links.Asked{{Name: "of-it-00000000-00000000", Status: "answered", Units: []string{"LIB-model"}}})
+	o.Decided([]*Unit{unit("clock", "1"), stale}, nil, []links.Asked{{Name: "of-it-00000000-00000000", Status: "answered", Units: []string{"LIB-model"}}})
 	if len(o.Open) != 1 {
 		t.Errorf("%+v", o)
 	}
