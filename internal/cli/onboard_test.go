@@ -94,6 +94,47 @@ func TestAnEarlierPlanIsNotLost(t *testing.T) {
 	}
 }
 
+// otherCase is name in capitals, where the disk takes it for the same folder.
+func otherCase(dir, name string) (string, bool) {
+	upper := strings.ToUpper(name)
+	a, errA := os.Stat(filepath.Join(dir, name))
+	b, errB := os.Stat(filepath.Join(dir, upper))
+	if errA != nil || errB != nil || !os.SameFile(a, b) {
+		return name, false
+	}
+	return upper, true
+}
+
+// A plan is found however the folder is written: on a disk that ignores letter
+// case, the text of its path can differ.
+func TestAPlanIsFoundByTheFolderAndNotItsSpelling(t *testing.T) {
+	l := newFolder(t)
+	other, ok := otherCase(l.root, "w")
+	if !ok {
+		t.Skip("this disk tells letter case apart")
+	}
+	l.held()
+	tools := onboard.Tools{Home: l.root + "/l"}
+	for _, spelled := range [][2]string{{"w", other}, {other, "w"}} {
+		err := tools.Save(onboard.Record{Folder: l.root + "/" + spelled[0], Asked: "x", Done: true,
+			Extract: []onboard.Extraction{{Name: "shop", ID: "PRJ-shop", USD: 2.5, State: onboard.Pending}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// A record with nothing left, of the same folder as typed, hides nothing.
+		if err := tools.Save(onboard.Record{Folder: l.root + "/" + spelled[1], Asked: "y", Done: true}); err != nil {
+			t.Fatal(err)
+		}
+		out, err := l.in(".", ".", spelled[1]).CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "lgs forma extract --max-cost 2.50 PRJ-shop") {
+			t.Fatal(spelled, err, string(out))
+		}
+		if err := os.RemoveAll(l.root + "/l/work/onboard"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // What is left of a plan and fails again is not said to be done.
 func TestARestThatStillFailsIsNotSaidDone(t *testing.T) {
 	l := newFolder(t)

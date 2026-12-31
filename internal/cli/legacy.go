@@ -233,12 +233,24 @@ func (a *app) leftOnFolder(ctx context.Context, folder string, s short) (done bo
 	if err != nil {
 		return false, err
 	}
-	of := func(of string, _ []string) bool { return of == "onboard:"+folder }
+	// An open run is found by the folder itself, however its path was written.
+	ran := ""
+	of := func(of string, _ []string) bool {
+		path, ok := strings.CutPrefix(of, "onboard:")
+		if !ok || path != folder && !tool.SameFile(path, folder) {
+			return false
+		}
+		ran = path
+		return true
+	}
 	if s.has("stop") {
 		return a.stopLeft(ctx, c, onboardWork, of)
 	}
 	t, err := onboardTools()
 	if err != nil {
+		return false, err
+	}
+	if folder, err = t.RecordedAs(folder); err != nil {
 		return false, err
 	}
 	before, err := t.Load(folder)
@@ -256,6 +268,8 @@ func (a *app) leftOnFolder(ctx context.Context, folder string, s short) (done bo
 			return false, err
 		}
 		if joined {
+			// The run keeps its record under the path it was started with.
+			folder = ran
 			// The run may have been left before its end, or have made nothing.
 			after, err := t.Load(folder)
 			if err != nil || after.Applied == before.Applied {

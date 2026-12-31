@@ -207,6 +207,13 @@ var (
 // what it is.
 func Plain(name string) bool { return Line(name, MaxName) == name }
 
+// SameFile reports whether two paths name one file or folder that is there.
+func SameFile(a, b string) bool {
+	x, errx := os.Stat(a)
+	y, erry := os.Stat(b)
+	return errx == nil && erry == nil && os.SameFile(x, y)
+}
+
 // Random is a name no one else has.
 func Random() string {
 	b := make([]byte, 6)
