@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,6 +24,7 @@ import (
 	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/service"
 	"github.com/locusipse/legatus/internal/sqlitecheck"
+	"github.com/locusipse/legatus/internal/textual"
 )
 
 const (
@@ -41,7 +43,7 @@ var programs = []string{"bin", "share", "current", "versions", "manifest.json", 
 // ctrnState is what ctrn kept beside the data, and why it is not copied.
 var ctrnState = map[string]string{
 	"ctrn.json":           "ctrn's own port and project settings; lgs has none",
-	"forma-projects.json": "ctrn's list of Forma projects; lgs keeps none",
+	"forma-projects.json": "ctrn's list of Forma projects; the commands to have them here follow",
 	"forma-projects.lock": "the lock of that list",
 }
 
@@ -681,6 +683,7 @@ func (m *Import) Close() {
 		}
 		if done {
 			m.say("copied the data and settings of %s into %s", m.Old.Path, m.path("centurion"))
+			m.sayProjects()
 			if set := os.Getenv("CENTURION_HOME"); set != "" && inside(resolve(set), m.Old.Dir) {
 				m.say("do not delete the old folder: CENTURION_HOME is set to %s, so the tools still use it", set)
 			} else {
@@ -692,6 +695,30 @@ func (m *Import) Close() {
 		f.Close()
 	}
 	m.locks = nil
+}
+
+// sayProjects names the command that makes each of ctrn's Forma projects one of
+// this install's.
+func (m *Import) sayProjects() {
+	data, err := os.ReadFile(filepath.Join(m.Old.Dir, "forma-projects.json"))
+	if err != nil {
+		return
+	}
+	var list struct{ Projects map[string]string }
+	if err := json.Unmarshal(data, &list); err != nil {
+		m.say("ctrn's list of Forma projects, %s, cannot be read: %v", filepath.Join(m.Old.Path, "forma-projects.json"), err)
+		return
+	}
+	var commands []string
+	for _, name := range slices.Sorted(maps.Keys(list.Projects)) {
+		dir := list.Projects[name]
+		if textual.Plain(name) && textual.Plain(dir) {
+			commands = append(commands, "  lgs forma project new --name "+textual.ShellWord(name)+" "+textual.ShellWord(dir))
+		}
+	}
+	if len(commands) > 0 {
+		m.say("Forma's projects did not come along. For each, run:\n%s", strings.Join(commands, "\n"))
+	}
 }
 
 // clean removes what an interrupted run left. It runs under the home's lock.

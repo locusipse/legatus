@@ -401,13 +401,47 @@ func (in *Installer) backUp(ctx context.Context, n need) (backup string, release
 		release()
 		return "", nil, refused(err)
 	}
-	in.say("backed up Centurion's database, as Centurion %s used it, in %s", b.Version, b.Folder)
+	in.sayBackedUp(b, said)
+	return b.Folder, release, nil
+}
+
+// backUpMoved backs up what an import has put into this install's home, so that
+// it can be brought up to date. A database elsewhere is left as it is: the old
+// install may go on using it.
+func (in *Installer) backUpMoved(ctx context.Context, m release.Manifest) (backup string, d databases, err error) {
+	d, err = in.databases()
+	if err != nil || d.Store != "" || !strings.HasPrefix(d.Name, in.path("centurion")+string(filepath.Separator)) {
+		return "", d, err
+	}
+	n, err := in.needs(ctx, m.Release, centurionOf(m, in.Platform), "", false, "")
+	if err != nil || !n.backup {
+		return n.unopened, d, err
+	}
+	locks, release, err := in.quiet(ctx, d)
+	if err != nil {
+		return "", d, err
+	}
+	defer release()
+	n.tool.locks = locks
+	b, said, err := n.tool.backup(ctx)
+	if err != nil {
+		return "", d, err
+	}
+	in.sayBackedUp(b, said)
+	return b.Folder, d, nil
+}
+
+func (in *Installer) sayBackedUp(b backedUp, said string) {
+	by := ""
+	if b.Version != versionUnknown {
+		by = ", as Centurion " + b.Version + " used it,"
+	}
+	in.say("backed up Centurion's database%s in %s", by, b.Folder)
 	for _, l := range strings.Split(strings.TrimSpace(said), "\n") {
 		if l != "" {
 			in.say("%s", tool.Line(l, saidBytes))
 		}
 	}
-	return b.Folder, release, nil
 }
 
 // restoreDatabase restores the backup the need names, under the locks the caller holds.

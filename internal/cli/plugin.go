@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/locusipse/legatus/internal/textual"
 )
 
 // The hosts, and what loads the plugin into each and takes a new version over.
@@ -62,7 +64,7 @@ func (a *app) pluginHint(dir, had string) {
 			commands = pluginHosts[i].update
 		}
 		for _, line := range commands {
-			lines = append(lines, strings.Replace(line, "%s", shellWord(filepath.Join(dir, "share", "legatus")), 1))
+			lines = append(lines, strings.Replace(line, "%s", textual.ShellWord(filepath.Join(dir, "share", "legatus")), 1))
 		}
 	}
 	what := "lgs has a plugin for Claude Code and Codex, which reads this machine and proposes settings. To load it, run"

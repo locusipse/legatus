@@ -564,6 +564,85 @@ func TestAnotherSpellingOfAnInstallIsNoWayAround(t *testing.T) {
 	})
 }
 
+// What is moved is backed up and brought up to date by the move itself, so that
+// its runs can be listed when it says installed.
+func TestTheMoveBringsTheCopiedDatabaseUpToDate(t *testing.T) {
+	for _, used := range []string{"0", "unknown"} {
+		t.Run(used, func(t *testing.T) {
+			f := newFixture(t)
+			t.Setenv("FAKE_UNRECORDED", used)
+			old := snapshot(t, f.legacy)
+			said, err := f.installed(f.migration())
+			if err != nil {
+				t.Fatal(err)
+			}
+			to := filepath.Join(f.home, "centurion")
+			migrated, err := os.ReadFile(filepath.Join(to, "migrated"))
+			if err != nil || !strings.Contains(string(migrated), "database="+to+"/data/centurion.db") {
+				t.Fatal("not brought up to date:", string(migrated), err, said)
+			}
+			if !strings.Contains(said, "backed up Centurion's database") || strings.Contains(said, "Centurion unknown") {
+				t.Error(said)
+			}
+			if snapshot(t, f.legacy) != old {
+				t.Error("the old install changed")
+			}
+		})
+	}
+	t.Run("it cannot be opened", func(t *testing.T) {
+		f := newFixture(t)
+		t.Setenv("FAKE_UNRECORDED", "0")
+		t.Setenv("FAKE_DB_FAIL", "migrate")
+		said, err := f.installed(f.migration())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(said, "lgs update") || strings.Contains(said, "release before") {
+			t.Error(said)
+		}
+	})
+	t.Run("it cannot be backed up", func(t *testing.T) {
+		f := newFixture(t)
+		t.Setenv("FAKE_UNRECORDED", "0")
+		t.Setenv("FAKE_DB_FAIL", "backup")
+		said, err := f.installed(f.migration())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(said, "not brought up to date") || !strings.Contains(said, "'lgs update'") || strings.Contains(said, "nothing was changed") {
+			t.Error(said)
+		}
+	})
+}
+
+// The move names the command that brings each of ctrn's Forma projects along.
+func TestTheMoveSaysHowToBringTheFormaProjects(t *testing.T) {
+	f := newFixture(t)
+	f.write("forma-projects.json", `{"default":"app","projects":{"shop":"/srv/my shop","app":"/srv/app","bad":"/srv/a\u001b[2J"}}`)
+	said, err := f.installed(f.migration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := strings.Index(said, "lgs forma project new --name app /srv/app")
+	shop := strings.Index(said, "lgs forma project new --name shop '/srv/my shop'")
+	if app < 0 || shop < app {
+		t.Error(said)
+	}
+	if strings.Contains(said, "\x1b") {
+		t.Errorf("%q", said)
+	}
+}
+
+// installed installs with imp and returns everything that was said.
+func (f *fixture) installed(imp *Import) (string, error) {
+	in := &install.Installer{
+		Home: f.home, Platform: plat, Source: fetch.Dir{Path: f.release}, Self: filepath.Join(f.root, "self"), Import: imp,
+		Log: func(format string, a ...any) { f.said = append(f.said, fmt.Sprintf(format, a...)) },
+	}
+	res, err := in.Install(context.Background())
+	return strings.Join(append(f.said, res.Closing...), "\n"), err
+}
+
 // linkOut moves a path of the old install to outside it and links to it.
 func (f *fixture) linkOut(rel, to string, relative bool) string {
 	f.t.Helper()

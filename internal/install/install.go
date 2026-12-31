@@ -365,6 +365,13 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 		}
 	}
 	unquiet()
+	var closing []string
+	if in.Import != nil && !in.DatabaseByCaller {
+		var err error
+		if backup, n.databases, err = in.backUpMoved(ctx, m); err != nil {
+			closing = append(closing, fmt.Sprintf("release %s is installed, but the copied database is not brought up to date, so its runs cannot be listed yet: %v. Run 'lgs update'", m.Release, err))
+		}
+	}
 	if approved {
 		in.carry(ctx, old, m.Release, formaBefore, filepath.Join(tmp, formaNow))
 	}
@@ -374,9 +381,8 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	}
 	in.prune(m.Release, previous)
 	in.reportComponents(old, m, assets)
-	var closing []string
 	if backup = cmp.Or(backup, n.unopened); backup != "" && !older(m.Release, old.Release) {
-		closing = in.openDatabase(ctx, m, n.databases, backup)
+		closing = in.openDatabase(ctx, old, m, n.databases, backup)
 	}
 	if in.stopped {
 		closing = append(closing, "Centurion's daemon was running before and is stopped: lgs does not start it again")
