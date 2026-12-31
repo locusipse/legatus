@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/locusipse/legatus/internal/fakedaemon"
 	fake "github.com/locusipse/legatus/internal/fakerelease"
+	"github.com/locusipse/legatus/internal/faketerm"
+	"github.com/locusipse/legatus/internal/manifest"
 )
 
 // installed is a home with release 1 of the fake tools, from a folder. The
@@ -161,5 +164,53 @@ func TestAnUpdateThatStopsAWorkflowNeedsGoOn(t *testing.T) {
 	}
 	if said := lgs(t, "update", "--go-on"); !strings.Contains(said, "x@1 is gone") || !strings.Contains(said, "release 2") {
 		t.Fatal(said)
+	}
+}
+
+// At a terminal the person is asked, and a no changes nothing.
+func TestAnUpdateAsksAtATerminal(t *testing.T) {
+	built := filepath.Join(t.TempDir(), "lgs")
+	if out, err := exec.Command("go", "build", "-o", built, "../../cmd/lgs").CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	program, err := os.ReadFile(built)
+	if err != nil {
+		t.Fatal(err)
+	}
+	platform, err := hostPlatform()
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := t.TempDir()
+	t.Setenv("HOME", user)
+	t.Setenv("TERM", "xterm")
+	for _, v := range []string{"LEGATUS_HOME", "LEGATUS_REPO", "FORMA_HOME", "PLANAR_HOME", "CENTURION_HOME", "CENTURION_DATABASE"} {
+		t.Setenv(v, "")
+	}
+	release := fake.Write(t, t.TempDir(), "1", platform, fake.Standard("1"), program)
+	if out, err := exec.Command(built, "install", "--from-dir", release).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	home := filepath.Join(user, ".legatus")
+	fake.Write(t, release, "2", platform, fake.Standard("2"), program)
+	answer := `{"format":"centurion.workflow-check.v1","workflows":[],"unread":[{"folder":"/srv/gone","why":"it is not there"}],"installed":{"state":"no_database"}}`
+	if err := os.WriteFile(filepath.Join(home, "centurion", "check.json"), []byte(answer), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		answer  string
+		code    int
+		release string
+	}{{"n\r", ExitFailed, "1"}, {"y\r", ExitOK, "2"}} {
+		term := faketerm.Start(t, exec.Command(filepath.Join(home, "bin", "lgs"), "update"))
+		term.Wait("go on all the same?")
+		term.Send(c.answer)
+		if code := term.Exit(); code != c.code {
+			t.Fatal(c.answer, code, term.Text())
+		}
+		m, err := manifest.Read(home)
+		if err != nil || m.Release != c.release {
+			t.Fatal(c.answer, err, m.Release, term.Text())
+		}
 	}
 }
