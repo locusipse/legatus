@@ -7,21 +7,18 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
-	"unicode"
-	"unicode/utf8"
+
+	"github.com/locusipse/legatus/internal/textual"
 )
 
 // CommandWait is how long one command may take.
@@ -197,40 +194,18 @@ func WaitFree(ctx context.Context, file string, limit time.Duration) error {
 	}
 }
 
-// MaxName is how many bytes of a name are shown.
-const MaxName = 200
+// As internal/textual has them.
+const MaxName = textual.MaxName
+
+var (
+	Quoted = textual.Quoted
+	Line   = textual.Line
+	Digest = textual.Digest
+)
 
 // Plain reports whether a name is one line as it is, so that it is shown as
 // what it is.
 func Plain(name string) bool { return Line(name, MaxName) == name }
-
-// Quoted is a name in quotes on one line.
-func Quoted(name string) string { return strconv.Quote(Line(name, MaxName)) }
-
-// Line makes text one line of at most max bytes, so that it cannot pose as
-// other lines of what a person is shown.
-func Line(text string, max int) string {
-	text = strings.Join(strings.FieldsFunc(text, func(r rune) bool {
-		return unicode.IsSpace(r) || unicode.IsControl(r)
-	}), " ")
-	if len(text) <= max {
-		return text
-	}
-	for max > 0 && !utf8.RuneStart(text[max]) {
-		max--
-	}
-	return text[:max] + " [cut]"
-}
-
-// Digest names a value by its content.
-func Digest(v any) string {
-	data, err := json.Marshal(v)
-	if err != nil {
-		panic(err) // only plain values are given
-	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
-}
 
 // Random is a name no one else has.
 func Random() string {
