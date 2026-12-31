@@ -41,6 +41,9 @@
   checked, and both installs use it. A relative path that leads out is
   refused; write it as an absolute one.
 - Runs an integrity check on every copied SQLite database.
+- Backs up the copied database and brings it up to date with Centurion's own
+  commands (`db backup`, `db migrate`), so that its runs can be listed. A
+  database outside the old install is left as it is.
 - Puts the copy in place with the install. Any failure leaves the old folder
   and the new home as they were; services already stopped start again when
   next used.
@@ -55,7 +58,7 @@ while the new home holds no data.
 |---|---|
 | `bin/`, `share/`, `current`, `versions/`, `manifest.json`, `tools/`, `commands/`, `run/` | The old programs and their records; move a file of your own out of them before deleting the old folder |
 | `ctrn.json` | ctrn's port and project settings; `lgs` has none |
-| `forma-projects.json` | ctrn's list of Forma projects; `lgs` keeps none |
+| `forma-projects.json` | ctrn's list of Forma projects; `lgs` keeps none, and prints the `lgs forma project new` command for each repository in it |
 | Sockets, daemon locks, SQLite shared-memory files | Made again when needed |
 
 Paths stored **inside** databases are not rewritten and still name the old

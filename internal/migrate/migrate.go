@@ -717,7 +717,7 @@ func (m *Import) sayProjects() {
 		}
 	}
 	if len(commands) > 0 {
-		m.say("Forma's projects did not come along. For each, run:\n%s", strings.Join(commands, "\n"))
+		m.say("Forma's projects did not come along. For each, run this; its project starts with a new graph, and a graph/ folder in the repository stays as it is:\n%s", strings.Join(commands, "\n"))
 	}
 }
 
