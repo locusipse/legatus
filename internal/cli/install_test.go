@@ -216,7 +216,8 @@ func TestAnUpdateAsksAtATerminal(t *testing.T) {
 }
 
 // After an update that replaced only lgs, check has not looked at everything: it
-// does not call the install sound, and exits as for an install to be mended.
+// does not call the install sound. Nothing it looked at is broken, so it exits
+// as it does after any update that failed.
 func TestCheckOfAnUnfinishedUpdateIsNotSound(t *testing.T) {
 	home, _ := installed(t)
 	program := filepath.Join(home, "bin", "lgs")
@@ -234,7 +235,7 @@ func TestCheckOfAnUnfinishedUpdateIsNotSound(t *testing.T) {
 	var out bytes.Buffer
 	code := Run(context.Background(), []string{"check"}, &out, &out, "test")
 	said := out.String()
-	if code != ExitFailed || strings.Contains(said, "the install is sound") || strings.Contains(said, "broken") {
+	if code != ExitOK || strings.Contains(said, "the install is sound") || strings.Contains(said, "broken") {
 		t.Fatal(code, said)
 	}
 	for _, want := range []string{"what could be checked is in order", "were not checked", "'lgs update'"} {

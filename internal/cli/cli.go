@@ -512,7 +512,7 @@ func (a *app) check(ctx context.Context, _ *noArgs) error {
 	}
 	if report.Unfinished {
 		in.Log("what could be checked is in order")
-		return errors.New("the install is not finished; run 'lgs update'")
+		return nil
 	}
 	in.Log("the install is sound")
 	return nil

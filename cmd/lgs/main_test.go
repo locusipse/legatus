@@ -319,7 +319,8 @@ func TestAFailedUpdateLeavesTheInstall(t *testing.T) {
 	}
 	expect(t, m.lgs("update"), 1, "checksum mismatch")
 	expect(t, m.lgs("forma", "go"), 0, "release=1")
-	expect(t, m.lgs("check"), 0, "release 1 is installed", "the install is sound")
+	// Only lgs was replaced, so check says what it did not look at.
+	expect(t, m.lgs("check"), 0, "release 1 is installed", "what could be checked is in order")
 }
 
 func TestCheckTellsBrokenFromFine(t *testing.T) {

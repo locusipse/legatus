@@ -312,8 +312,10 @@ not run. A release source it cannot reach is reported and is not an error.
 After an update or a going back that replaced only `lgs`, `check` verifies the
 release's files, `share/`, `bin/lgs` and the homes, but not the launchers'
 contents, the workflow tables or the grants, and runs no tool: that `lgs` words
-them otherwise. It says so, does not call the install sound, and exits with 1,
-as the install still has to be finished, with `lgs update`.
+them otherwise. It says so, names `lgs update` and does not call the install sound.
+It exits with 0 if what it did check is in order, as after any update that
+failed, since 1 means a broken install; a script that needs the whole install
+checked runs `lgs update` first.
 
 ## uninstall
 
