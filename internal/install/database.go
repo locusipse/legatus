@@ -257,10 +257,16 @@ var errKilled = errors.New("killed")
 // quiet stops this install's daemon when it is not at work and keeps the
 // database unwritten until release is called.
 func (in *Installer) quiet(ctx context.Context, d databases) (release func(), err error) {
-	return service.Set{
+	served, _ := service.Locked(d.Lock + ".serve.lock")
+	release, err = service.Set{
 		Centurion: in.path("centurion"),
 		CLI:       in.path("current", "centurion", "bin", "centurion"),
 	}.Quiet(ctx, d.Lock)
+	if err == nil && served {
+		in.stopped = true
+		in.say("stopped Centurion's daemon, which was running")
+	}
+	return release, err
 }
 
 // older says whether release a comes before b: their names are numbers with
@@ -435,7 +441,7 @@ func (in *Installer) needs(ctx context.Context, old manifest.Manifest, m release
 
 // keepDatabase copies the databases before a release with another Centurion,
 // with the daemon stopped. The returned release lets a daemon start again.
-func (in *Installer) keepDatabase(ctx context.Context, d databases, last opener) (release func(), err error) {
+func (in *Installer) keepDatabase(ctx context.Context, d databases, last opener) (release func(), dir, kind string, err error) {
 	refused := func(err error) error {
 		self := ""
 		if in.Restarted {
@@ -444,21 +450,22 @@ func (in *Installer) keepDatabase(ctx context.Context, d databases, last opener)
 		return fmt.Errorf("copy Centurion's database before the update: %w; nothing was changed%s", err, self)
 	}
 	if release, err = in.quiet(ctx, d); err != nil {
-		return nil, refused(err)
+		return nil, "", "", refused(err)
 	}
 	// A switch that was killed, to another Centurion than the databases are of
 	// or to one it does not name, may have let that one open them.
-	kind, use := beforeUpdate, "for going back"
+	use := "for going back"
+	kind = beforeUpdate
 	if isFile(in.path(journalName)) {
 		j, err := in.readJournal()
 		if err != nil || len(j.Centurions) == 0 || slices.ContainsFunc(j.Centurions, func(c string) bool { return c != last.Centurion }) {
 			kind, use = cutOff, "but not for going back: an earlier install was cut off, and the newer Centurion may have opened it"
 		}
 	}
-	dir, err := in.makeCopy(ctx, d, last, kind)
+	dir, err = in.makeCopy(ctx, d, last, kind)
 	if err != nil {
 		release()
-		return nil, refused(err)
+		return nil, "", "", refused(err)
 	}
 	all, _ := in.copies()
 	many := "1 copy"
@@ -467,7 +474,7 @@ func (in *Installer) keepDatabase(ctx context.Context, d databases, last opener)
 	}
 	in.say("kept Centurion's database as it was in %s, %s; %s holds %s, which lgs does not remove",
 		dir, use, in.path(copiesDir), many)
-	return release, nil
+	return release, dir, kind, nil
 }
 
 // put replaces the databases by those of the copy from, under locks the caller

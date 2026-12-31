@@ -346,7 +346,15 @@ func (a *app) install(ctx context.Context, args *installArgs) error {
 		a.say("%s", n)
 	}
 	a.daemonHint(ctx)
+	a.close(res)
 	return nil
+}
+
+// close says what an install leaves for the end.
+func (a *app) close(res install.Result) {
+	for _, line := range res.Closing {
+		a.say("%s", line)
+	}
 }
 
 // mayGoOn gives an install what decides whether it goes on past the check of
@@ -394,7 +402,8 @@ func (a *app) update(ctx context.Context, args *updateArgs) error {
 	}
 	had := pluginVersion(in.Home)
 	a.mayGoOn(in, args.GoOn)
-	if _, err := a.apply(ctx, in, args.Release); errors.Is(err, errHandedBack) {
+	res, err := a.apply(ctx, in, args.Release)
+	if errors.Is(err, errHandedBack) {
 		return nil
 	} else if err != nil {
 		return err
@@ -402,6 +411,7 @@ func (a *app) update(ctx context.Context, args *updateArgs) error {
 	a.pathHint(in.Home, false)
 	a.pluginHint(in.Home, had)
 	a.daemonHint(ctx)
+	a.close(res)
 	return nil
 }
 

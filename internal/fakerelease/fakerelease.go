@@ -107,13 +107,29 @@ const checking = `if [ "${1:-} ${2:-} ${3:-}" = "--json workflow check" ]; then
 fi
 `
 
+// opening answers `centurion --daemon never db migrate` and `--daemon never
+// --json run list`: it notes a migration in $CENTURION_HOME/migrated, fails it
+// with $FAKE_NO_MIGRATE set, and lists what $CENTURION_HOME/runs.json holds.
+const opening = `if [ "${1:-} ${2:-} ${3:-} ${4:-}" = "--daemon never db migrate" ]; then
+  [ -z "${FAKE_NO_MIGRATE:-}" ] || { echo "error: busy: it cannot be opened" >&2; exit 1; }
+  echo "release=@ database=${CENTURION_DATABASE:-}" >>"$CENTURION_HOME/migrated"
+  exit 0
+fi
+if [ "${1:-} ${2:-} ${3:-} ${4:-} ${5:-}" = "--daemon never --json run list" ]; then
+  if [ -f "$CENTURION_HOME/runs.json" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do printf '%s\n' "$line"; done <"$CENTURION_HOME/runs.json"
+  else echo '[]'; fi
+  exit 0
+fi
+`
+
 // Script is a fake program. It answers --version and version, records any
 // other centurion command in $CENTURION_HOME/calls, prints its settings and
 // arguments, and exits with $FAKE_EXIT.
 func Script(name, rel string) string {
 	s := "#!/bin/sh\ncase \"${1:-}\" in --version|version) echo '" + name + " " + rel + "'; exit 0 ;; esac\n"
 	if name == "centurion" {
-		s += listing + digesting + helping + checking
+		s += listing + digesting + helping + checking + strings.Replace(opening, "@", rel, 1)
 		s += `[ -z "${CENTURION_HOME:-}" ] || echo "$* database=${CENTURION_DATABASE:-}" >>"$CENTURION_HOME/calls"` + "\n" + carrying
 	}
 	s += "echo 'program=" + name + " release=" + rel + "'\n"

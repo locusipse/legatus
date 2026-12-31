@@ -60,6 +60,8 @@ var reached = func(step string) error { return nil }
 
 // Installer is one run against one home.
 type Installer struct {
+	stopped bool // a daemon that served the database was stopped
+
 	Home     string       // absolute
 	Platform string       // such as darwin-arm64
 	Source   fetch.Source // where releases come from
@@ -106,6 +108,9 @@ type Result struct {
 	HandBack bool
 	// Program is then the older lgs to run.
 	Program string
+	// Closing is what the caller says after everything else: the database
+	// and the runs that wait.
+	Closing []string
 }
 
 func (in *Installer) say(format string, args ...any) {
@@ -165,6 +170,10 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	}
 	program, err := in.fetchProgram(ctx, m.Release, tmp)
 	if err != nil {
+		return Result{}, err
+	}
+	// A release that has no program for this platform is said to be that.
+	if _, err := m.For(in.Platform); err != nil {
 		return Result{}, err
 	}
 	// Before anything changes, also lgs itself, unless the lgs that runs or
@@ -259,10 +268,22 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 		n, err = in.needs(ctx, old, m)
 	}
 	unquiet := func() {}
+	owed := false
+	var noted []byte // the note as it was before this install
 	switch {
 	case err != nil:
 	case n.keep != nil:
-		unquiet, err = in.keepDatabase(ctx, n.databases, *n.keep)
+		var dir, kind string
+		unquiet, dir, kind, err = in.keepDatabase(ctx, n.databases, *n.keep)
+		// Another Centurion's than the one that last opened it: it is opened
+		// once it is installed, which is owed until it was.
+		if err == nil && !older(m.Release, n.keep.Release) {
+			owed, noted = true, in.note()
+			if err = in.writeJSON(unopenedName, unopened{From: *n.keep, Centurion: centurionOf(m, in.Platform), Backup: dir, Kind: kind}); err != nil {
+				unquiet()
+				unquiet = func() {}
+			}
+		}
 	case n.take != nil:
 		if unquiet, err = in.quiet(ctx, n.databases); err == nil {
 			err = in.writeJSON(restoreName, n.take)
@@ -276,6 +297,9 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	}
 	switched := false
 	defer func() {
+		if owed && !switched {
+			in.putNoteBack(noted)
+		}
 		// A switch that failed leaves the databases to the release that stands.
 		if n.take != nil && !switched && n.take.Aside == "" && n.take.From.Release == old.Release {
 			in.remove(restoreName)
@@ -346,7 +370,16 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	}
 	in.prune(m.Release, previous)
 	in.reportComponents(old, m, assets)
-	return Result{Before: old.Release, Release: m.Release}, nil
+	var closing []string
+	if n.take != nil {
+		in.remove(unopenedName)
+	} else if !in.DatabaseByCaller {
+		closing = in.openDatabase(ctx, m)
+	}
+	if in.stopped {
+		closing = append(closing, "Centurion's daemon was running before and is stopped: lgs does not start it again")
+	}
+	return Result{Before: old.Release, Release: m.Release, Closing: closing}, nil
 }
 
 // putProgramBack puts the installed release's own lgs into bin/.

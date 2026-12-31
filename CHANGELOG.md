@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **An update to a newer Centurion brings its database up to date**, after the
+  copy of it, so that runs can still be listed. It starts no run and no daemon,
+  and ends by naming the runs that have not ended
+  ([the database](docs/install.md#the-database-and-going-back)).
 - **`lgs update` asks first when a workflow of yours would stop working** with
   the release's Centurion, or could not be checked. Without a terminal it then
   changes nothing and exits with 1; `--go-on` goes on. `lgs install` over an

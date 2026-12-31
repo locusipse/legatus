@@ -143,6 +143,11 @@ func (c *Client) unservedRuns(ctx context.Context, d *daemon, flags ...string) (
 		return nil, err
 	}
 	out, err := c.command(ctx, centurion, append([]string{"--database", d.database, "--daemon", "never", "--json", "run", "list"}, flags...)...)
+	// A Centurion that reads nothing of a database it has not written to yet.
+	if err != nil && strings.Contains(err.Error(), "older_database") {
+		return nil, fail(ExitFailed, "the runs cannot be listed yet: Centurion's database was last written by an earlier Centurion. "+
+			"Starting work with lgs brings it up to date, as does 'lgs centurion db migrate' (first 'lgs centurion db backup', to be able to go back)")
+	}
 	if err != nil {
 		return nil, fail(ExitFailed, "centurion run list failed: %v", err)
 	}

@@ -221,6 +221,15 @@ the daemon and copies the engine's database and Centurion's store into
 `centurion-copies/`, with what is still in their write-ahead logs. This also
 holds for an install after `uninstall`, which keeps the data.
 
+- A new Centurion reads nothing of an earlier one's database until it has
+  written to it: a command that only lists runs refuses. So after an update
+  that made the copy, `lgs` has the new Centurion bring the database up to date
+  (`db migrate`). That starts no daemon and no run. The update ends by naming
+  the runs that have not ended; they go on when a daemon next starts, such as
+  with `lgs follow <run>`. If the database cannot be opened, the update says
+  where the copy is and how to go back, and `lgs update` run again tries again.
+- A daemon that was running is stopped for the update and not started again,
+  which the update says.
 - The daemon is stopped only when it is not at work. Runs that wait, such as at
   an approval, are in the database and stay. While Centurion is at work, or
   when the copy cannot be made, such as for want of disk space, the update
