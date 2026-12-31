@@ -84,6 +84,43 @@ func (in *Installer) formaHome(text string, wanted bool) entry {
 	return e
 }
 
+// unlistFormaHome takes lgs's table of Forma's folder out of Centurion's
+// config.toml and returns what puts it back. A table of the person's stays.
+func (in *Installer) unlistFormaHome() (relist func() error, err error) {
+	relist = func() error { return nil }
+	p := in.path("centurion", "config.toml")
+	if !isFile(p) {
+		return relist, nil
+	}
+	file, release, err := in.holdConfig(p)
+	if err != nil {
+		return relist, err
+	}
+	defer release()
+	st, err := os.Stat(file)
+	if err != nil {
+		return relist, err
+	}
+	old, err := os.ReadFile(file)
+	if err != nil {
+		return relist, err
+	}
+	kind, label := folders.WorkflowFolder, folders.Label("forma-home")
+	text, err := folders.Remove(string(old), kind, label)
+	if err != nil {
+		in.say("left %s as it is for the workflows forma writes: %v", p, err)
+		return relist, nil
+	}
+	if text == string(old) {
+		return relist, nil
+	}
+	if err := atomicfile.Write(file, []byte(text), st.Mode().Perm()); err != nil {
+		return relist, err
+	}
+	undo := []change{{kind, label, tableOf(string(old), kind, label), table{folders.Grant{Kind: kind, Label: label}, false}}}
+	return func() error { return in.putBack(p, string(old), text, undo) }, nil
+}
+
 // resolved is where p leads, or p itself while it is not there.
 func resolved(p string) string {
 	if to, err := filepath.EvalSymlinks(p); err == nil {

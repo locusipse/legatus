@@ -132,11 +132,10 @@ is said.
 
 Going back to 2027.1.1 leaves in `centurion/config.toml` the approval tables of
 the newer release (`[grant_folder."lgs-…"]`, `[grant_program."lgs-…"]` and your
-own) and the table of Forma's folder, `[workflow_folder."lgs-forma-home"]`. The
-older Centurion ignores the approvals. Because of Forma's folder, `lgs check`
-and `centurion workflow list` may warn about the newer workflows that are still
-in `forma/workflows`; the install is sound, and you may remove that table, which
-an update writes again. What you approved is not carried from 2027.1.1 to a
+own), which the older Centurion ignores. Before it hands over to the older
+`lgs`, `lgs` removes its table of Forma's folder,
+`[workflow_folder."lgs-forma-home"]`, which the older Centurion cannot read; a
+release that keeps that table writes it again. A table of yours stays. What you approved is not carried from 2027.1.1 to a
 release after the one you left: its workflows ask again.
 
 ## The bundles' versions

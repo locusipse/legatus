@@ -489,6 +489,9 @@ func (in *Installer) Settle(ctx context.Context) error {
 	}
 	// The older release stayed out: nothing is owed.
 	if old.Release == in.owedFrom {
+		if in.relist != nil {
+			return in.relist()
+		}
 		return nil
 	}
 	failed := func(err error) error {

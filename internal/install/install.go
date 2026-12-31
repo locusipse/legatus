@@ -62,9 +62,10 @@ var reached = func(step string) error { return nil }
 
 // Installer is one run against one home.
 type Installer struct {
-	stopped  bool   // a daemon that served the database was stopped
-	ended    string // how an earlier restore that had not ended was ended
-	owedFrom string // the release that was installed when an older lgs was run
+	stopped  bool         // a daemon that served the database was stopped
+	ended    string       // how an earlier restore that had not ended was ended
+	owedFrom string       // the release that was installed when an older lgs was run
+	relist   func() error // puts back what was unlisted for that lgs
 
 	Home     string       // absolute
 	Platform string       // such as darwin-arm64
@@ -216,15 +217,25 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 				return Result{}, err
 			}
 		}
+		// The older lgs may not know the table of Forma's folder, and its
+		// Centurion cannot read the newer workflows there. One that knows the
+		// table writes it again.
+		relist := func() error { return nil }
+		if in.goingBack(old, m) {
+			if relist, err = in.unlistFormaHome(); err != nil {
+				return Result{}, err
+			}
+		}
 		if handBack {
 			p := in.path(olderName)
 			if err := atomicfile.Copy(program, p, 0o755); err != nil {
-				return Result{}, err
+				return Result{}, errors.Join(err, relist())
 			}
+			in.relist = relist
 			return Result{HandBack: true, Program: p}, ErrRestart
 		}
 		if err := in.replaceProgram(program, old); err != nil {
-			return Result{}, err
+			return Result{}, errors.Join(err, relist())
 		}
 		in.say("replaced lgs with the copy in release %s", m.Release)
 		return Result{}, ErrRestart
