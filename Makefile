@@ -18,6 +18,10 @@ PLANAR_EXPLORER_SRC = build/src/planar-explorer-$(PLANAR_EXPLORER_TAG)
 LINUX_PLATFORMS := $(filter linux-%,$(PLATFORMS))
 DARWIN_PLATFORMS := $(filter darwin-%,$(PLATFORMS))
 
+# internal/install installs releases in every test and takes many minutes, so it
+# runs in parts. Together they name every test: keep it so.
+INSTALL_TESTS := '^TestA' '^Test[B-F]' '^Test[^A-F]'
+
 .PHONY: help check go-check lint plugin-test release-doctor toolchain-image dist-lgs \
 	dist-centurion dist-explorer dist-forma dist-planar release-manifest release \
 	release-publish dist-workflows need-release need-centurion-tag need-explorer-tag \
@@ -58,7 +62,8 @@ go-check:
 	go vet ./...
 	go mod verify
 	go run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION) ./...
-	go test -race -count=1 -timeout 30m ./...
+	go test -race -count=1 -timeout 30m $$(go list ./... | grep -v '/internal/install$$')
+	for tests in $(INSTALL_TESTS); do go test -race -count=1 -timeout 10m -run "$$tests" ./internal/install || exit 1; done
 
 lint:
 	shellcheck -s sh -x -P SCRIPTDIR install.sh release/*.sh
