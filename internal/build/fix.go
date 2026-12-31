@@ -91,7 +91,7 @@ func (x *step) fixes(r *reviewing, findings []Finding, held map[string]bool) ([]
 	// Also a merged unit: a finding of it that is still owed is patched.
 	var seeds []string
 	for _, u := range r.a.Units {
-		if of[u.Unit] != nil && u.Built.holds() {
+		if of[u.Unit] != nil && u.Built.Holds() {
 			seeds = append(seeds, u.Unit)
 		}
 	}
@@ -133,7 +133,7 @@ func requiring(units []*Unit, names []string) ([]*Unit, map[string]bool) {
 	for grew := true; grew; {
 		grew = false
 		for _, u := range units {
-			if !in[u.Unit] && u.Built.holds() && slices.ContainsFunc(u.Waits, func(w string) bool { return in[w] }) {
+			if !in[u.Unit] && u.Built.Holds() && slices.ContainsFunc(u.Waits, func(w string) bool { return in[w] }) {
 				in[u.Unit], grew = true, true
 			}
 		}
@@ -150,7 +150,7 @@ func requiring(units []*Unit, names []string) ([]*Unit, map[string]bool) {
 // fixUnitOf is a unit of a round, of the units in it.
 func fixUnitOf(a Answer, u *Unit, in map[string]bool) fixUnit {
 	f := fixUnit{Unit: u.Unit, Repository: u.Repository, Was: u.Built.Commit, Waits: []string{}, Findings: []fixed{},
-		Required: slices.ContainsFunc(a.Units, func(w *Unit) bool { return w.Built.holds() && slices.Contains(w.Waits, u.Unit) })}
+		Required: slices.ContainsFunc(a.Units, func(w *Unit) bool { return w.Built.Holds() && slices.Contains(w.Waits, u.Unit) })}
 	for _, repo := range a.Repositories {
 		if repo.Name == u.Repository {
 			f.Base = repo.Base

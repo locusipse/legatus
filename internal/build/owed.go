@@ -186,7 +186,7 @@ func owedFindings(findings []Finding, then map[string]string, units []*Unit, mer
 // over reports whether a unit is merged with all that requires it.
 func over(units []*Unit, merged map[string]bool, name string) bool {
 	return merged[name] && !slices.ContainsFunc(units, func(w *Unit) bool {
-		return w.Built.holds() && slices.Contains(w.Waits, name) && !merged[w.Unit]
+		return w.Built.Holds() && slices.Contains(w.Waits, name) && !merged[w.Unit]
 	})
 }
 
@@ -280,12 +280,12 @@ func owedPatches(units []*Unit, logs map[string][]commit, did []Did, merged map[
 	}
 	var out []OwedPatch
 	for _, u := range units {
-		if !u.Built.holds() {
+		if !u.Built.Holds() {
 			continue
 		}
 		var requiring []string
 		for _, w := range units {
-			if w.Built.holds() && slices.Contains(w.Waits, u.Unit) {
+			if w.Built.Holds() && slices.Contains(w.Waits, u.Unit) {
 				requiring = append(requiring, w.Unit)
 			}
 		}
@@ -375,7 +375,7 @@ func (a Answer) Owes(ctx context.Context, prior *Recorded, spans []Span, did []D
 	for _, u := range a.Units {
 		merged[u.Unit] = u.Built.Commit != "" && landed(u.Repository, u.Built.Commit)
 		name := u.Repository
-		if tip := tips[name]; u.Built.holds() && logs[name] == nil && objectName.MatchString(tip) {
+		if tip := tips[name]; u.Built.Holds() && logs[name] == nil && objectName.MatchString(tip) {
 			log, err := commits(ctx, repositories[name].Path, "", tip)
 			if err != nil {
 				return owed, err

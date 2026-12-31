@@ -211,7 +211,7 @@ func (x *step) plan() (any, error) {
 	reasons := map[string]string{}
 	for _, u := range x.all {
 		selected := slices.Contains(x.u.Selected, u.Unit)
-		if u.Built.holds() {
+		if u.Built.Holds() {
 			// What was built before, anywhere in the project, is checked again at
 			// the end.
 			if _, no := x.repo(u.Repository); no == nil {
@@ -329,7 +329,7 @@ func (x *step) plan() (any, error) {
 func (x *step) commands(units []*Unit) []string {
 	there := map[string]bool{}
 	for _, u := range x.all {
-		there[u.Unit] = u.Built.holds()
+		there[u.Unit] = u.Built.Holds()
 	}
 	var out []string
 	for _, u := range units {
@@ -664,7 +664,7 @@ func (x *step) summary(waves [][]*Unit, again []*Unit, notAgain int, reasons map
 	// is built outside the node that is named.
 	there := map[string]bool{}
 	for _, u := range x.all {
-		if u.Built.holds() {
+		if u.Built.Holds() {
 			there[u.Unit] = true
 		}
 	}

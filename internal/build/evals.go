@@ -13,30 +13,6 @@ import (
 	"time"
 )
 
-// How an eval is run, as `forma units` says.
-const (
-	ByCommand = "command" // the commands it names are run
-	ByJudge   = "judge"   // another agent than the builder reads the code
-	NotRun    = "skip"    // nothing can run it
-)
-
-// An Eval is one eval of a unit and how it is run.
-type Eval struct {
-	ID       string     `json:"id"`
-	Node     string     `json:"node"`
-	Kind     string     `json:"kind"`
-	Text     string     `json:"text"`
-	Given    []string   `json:"given,omitempty"`
-	When     []string   `json:"when,omitempty"`
-	Then     []string   `json:"then,omitempty"`
-	Method   string     `json:"method"`
-	Commands [][]string `json:"commands,omitempty"`
-	Why      string     `json:"why,omitempty"` // of one that is not run
-	// The other units a feature's accept line is about. It is run only when
-	// they are built.
-	Needs []string `json:"needs,omitempty"`
-}
-
 // An Outcome is what was found of one eval.
 type Outcome struct {
 	ID       string   `json:"id"`

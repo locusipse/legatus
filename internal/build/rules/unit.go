@@ -1,10 +1,6 @@
-// Package build is what `lgs build` does without a model: the steps of its
-// workflows. Forma says what the units of a design are and which of them are
-// built; this package chooses their order, gives a builder and a judge their
-// turns, runs the commands of the evals, commits each unit that passes to a
-// branch of its own and gives Forma the results. A commit's trailers are the
-// only record of what was built.
-package build
+// Package rules is what a build decides from data alone: it is given what was
+// read and answers, and reads no file, no repository and no design itself.
+package rules
 
 import (
 	"fmt"
@@ -18,6 +14,30 @@ const (
 	StatusFail = "fail"
 	StatusSkip = "skip"
 )
+
+// How an eval is run, as `forma units` says.
+const (
+	ByCommand = "command" // the commands it names are run
+	ByJudge   = "judge"   // another agent than the builder reads the code
+	NotRun    = "skip"    // nothing can run it
+)
+
+// An Eval is one eval of a unit and how it is run.
+type Eval struct {
+	ID       string     `json:"id"`
+	Node     string     `json:"node"`
+	Kind     string     `json:"kind"`
+	Text     string     `json:"text"`
+	Given    []string   `json:"given,omitempty"`
+	When     []string   `json:"when,omitempty"`
+	Then     []string   `json:"then,omitempty"`
+	Method   string     `json:"method"`
+	Commands [][]string `json:"commands,omitempty"`
+	Why      string     `json:"why,omitempty"` // of one that is not run
+	// The other units a feature's accept line is about. It is run only when
+	// they are built.
+	Needs []string `json:"needs,omitempty"`
+}
 
 // A Result is one result of an eval, as `forma results` takes it.
 type Result struct {
@@ -61,14 +81,14 @@ type Built struct {
 
 // The states of a unit that is built, or was.
 const (
-	stateBuilt   = "built"
-	stateChanged = "changed"
-	stateUndone  = "undone"
+	StateBuilt   = "built"
+	StateChanged = "changed"
+	StateUndone  = "undone"
 )
 
-// holds reports whether the unit is built as it is now, with its code still
+// Holds reports whether the unit is built as it is now, with its code still
 // there.
-func (b Built) holds() bool { return b.State == stateBuilt }
+func (b Built) Holds() bool { return b.State == StateBuilt }
 
 // Within reports whether a file is at a placed path or under it. Letter case is
 // not told apart, as some file systems do not.

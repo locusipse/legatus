@@ -184,7 +184,7 @@ func (a Answer) Covers(ctx context.Context, tips map[string]string) (bool, error
 		}
 	}
 	for _, u := range a.Units {
-		if !u.Built.holds() || u.Built.Commit == "" {
+		if !u.Built.Holds() || u.Built.Commit == "" {
 			continue
 		}
 		tip := tips[u.Repository]
@@ -407,7 +407,7 @@ func (r *reviewing) proven(on map[string]string) (failing, unknown, unjudged, no
 	}
 	holds := map[string]bool{}
 	for _, u := range r.a.Units {
-		holds[u.Unit] = u.Built.holds()
+		holds[u.Unit] = u.Built.Holds()
 	}
 	seen := map[string]bool{}
 	add := func(u *Unit, e Eval, shared bool) {
@@ -431,7 +431,7 @@ func (r *reviewing) proven(on map[string]string) (failing, unknown, unjudged, no
 		}
 	}
 	for _, u := range r.a.Units {
-		if !u.Built.holds() {
+		if !u.Built.Holds() {
 			continue
 		}
 		for _, e := range u.Evals {
