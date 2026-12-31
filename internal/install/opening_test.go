@@ -27,7 +27,7 @@ func TestAnUpdateOpensTheDatabaseAfterACopy(t *testing.T) {
 	f := newFixture(t)
 	f.install(t, "1", schema("1", 1))
 	f.run(t, 1, "a")
-	write(t, f.path("centurion/runs.json"), `[{"id":"R-1","status":"waiting"}]`)
+	write(t, f.path("centurion/runs.txt"), "R-1  wait  waiting\n")
 	*f.said = nil
 	said := f.closing(t, "2")
 	if got := read(t, f.path("centurion/migrated")); !strings.HasPrefix(got, "release=2 ") || strings.Count(got, "\n") != 1 {
@@ -36,7 +36,7 @@ func TestAnUpdateOpensTheDatabaseAfterACopy(t *testing.T) {
 	if !strings.Contains(said, "backed up Centurion's database") {
 		t.Error(said)
 	}
-	for _, want := range []string{"runs that have not ended: R-1 (waiting)", "lgs started none of them", "'lgs follow <run>'"} {
+	for _, want := range []string{"runs that have not ended:\n  R-1 wait waiting", "lgs started none of them", "'lgs follow <run>'"} {
 		if !strings.Contains(said, want) {
 			t.Error(want, "is not said:\n"+said)
 		}
@@ -191,7 +191,7 @@ func TestASecondUpdateNamesWhatWaits(t *testing.T) {
 	f := newFixture(t)
 	f.install(t, "1", schema("1", 1))
 	f.run(t, 1, "a")
-	write(t, f.path("centurion/runs.json"), `[{"id":"R-1","status":"waiting"}]`)
+	write(t, f.path("centurion/runs.txt"), "R-1  wait  waiting\n")
 	t.Setenv("FAKE_DB_FAIL", "migrate")
 	f.install(t, "2", schema("2", 2))
 	t.Setenv("FAKE_DB_FAIL", "")
@@ -199,7 +199,56 @@ func TestASecondUpdateNamesWhatWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	said := f.closing(t, "2")
-	if !exists(f.path("centurion/migrated")) || !strings.Contains(said, "R-1 (waiting)") {
+	if !exists(f.path("centurion/migrated")) || !strings.Contains(said, "R-1 wait waiting") {
+		t.Error(said)
+	}
+}
+
+// Centurion writes its version before it migrates: cut off in between, the
+// database reads as brought up to date and is not. The next update does it.
+func TestACutOffMigrationIsTakenUp(t *testing.T) {
+	for name, without := range map[string]bool{"with the backup that is there": false, "after a new backup": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.install(t, "1", schema("1", 1))
+			f.run(t, 1, "a")
+			write(t, f.path("centurion/runs.txt"), "R-1  wait  waiting\n")
+			t.Setenv("FAKE_DB_FAIL", "cut")
+			f.install(t, "2", schema("2", 2))
+			t.Setenv("FAKE_DB_FAIL", "")
+			checked, err := f.installer(releaseDir(t, "2", schema("2", 2))).Check(t.Context())
+			if err != nil || !strings.Contains(strings.Join(checked.Problems, "\n"), "not brought up to date") {
+				t.Error(checked.Problems, err)
+			}
+			want := 1
+			if without {
+				if err := os.RemoveAll(f.path("centurion/data/backups")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			said := f.closing(t, "2")
+			if exists(f.path(engine+".unapplied")) || !strings.Contains(said, "R-1 wait waiting") {
+				t.Error(said)
+			}
+			if got := f.backups(t, backedUpKind); len(got) != want {
+				t.Error(got)
+			}
+			checked, err = f.installer(releaseDir(t, "2", schema("2", 2))).Check(t.Context())
+			if err != nil || strings.Contains(strings.Join(checked.Problems, "\n"), "brought up to date") {
+				t.Error(checked.Problems, err)
+			}
+		})
+	}
+}
+
+// What db backup says beside its answer, such as which backups it removed, is
+// passed on.
+func TestWhatABackupSaysIsPassedOn(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "1", schema("1", 1))
+	f.run(t, 1, "a")
+	t.Setenv("FAKE_DB_SAYS", "removed /b/000001, which this backup replaces")
+	if said := f.closing(t, "2"); !strings.Contains(said, "removed /b/000001, which this backup replaces") {
 		t.Error(said)
 	}
 }

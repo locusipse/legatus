@@ -145,9 +145,17 @@ func TestAnUpdateBacksUpAndGoingBackPutsItBack(t *testing.T) {
 		t.Errorf("set aside: %q", got)
 	}
 	said := strings.Join(*f.said, "\n")
-	for _, want := range []string{"is now as it was backed up in", "open again", "what stood in"} {
+	for _, want := range []string{"is now as it was backed up in", "what stood in"} {
 		if !strings.Contains(said, want) {
 			t.Error(want, "is not said:\n"+said)
+		}
+	}
+	// What going back means is said before anything is switched.
+	means, _, _ := strings.Cut(said, "moved from release")
+	means, _, _ = strings.Cut(means, "lgs: 2 -> 1")
+	for _, want := range []string{"backed up on 2026-01-02T03:04:05Z", "are not shown", "is open again"} {
+		if !strings.Contains(means, want) {
+			t.Error(want, "is not said before the switch:\n"+said)
 		}
 	}
 	f.run(t, 1, "c")
@@ -299,7 +307,7 @@ func TestGoingBackThatCannotWork(t *testing.T) {
 		"no room": {func(t *testing.T, _ fixture) { t.Setenv("FAKE_DB_ROOM", "false") }, "there is no room to put back"},
 		"a damaged database": {func(t *testing.T, f fixture) {
 			write(t, f.path(store), "damaged")
-		}, "is damaged, so it cannot be set aside"},
+		}, "is damaged"},
 		"a run without a daemon": {func(t *testing.T, f fixture) {
 			held(t, f.path(engine+".centuriond.lock"))
 		}, "a run is at work"},
@@ -325,7 +333,7 @@ func TestAnUpdateWithoutABackupChangesNothing(t *testing.T) {
 		"a backup that fails": {func(t *testing.T, _ fixture) { t.Setenv("FAKE_DB_FAIL", "backup") }, "disk full"},
 		"a damaged database": {func(t *testing.T, f fixture) {
 			write(t, f.path(store), "damaged")
-		}, "nothing was changed"},
+		}, "To go on with an empty database"},
 		"a run without a daemon": {func(t *testing.T, f fixture) {
 			held(t, f.path(engine+".centuriond.lock"))
 		}, "a run is at work"},
@@ -454,4 +462,20 @@ func (f fixture) files(t *testing.T) string {
 	return strings.Join(slices.DeleteFunc(strings.Split(f.snapshot(t), "\n"), func(l string) bool {
 		return strings.Contains(l, "-shm ") || strings.Contains(l, ".lock ") || strings.Contains(l, "centurion/calls") || strings.Contains(l, "centurion/data/backups")
 	}), "\n")
+}
+
+// A damaged database stops the update, and the steps that are printed lead on.
+func TestADamagedDatabaseHasAWayOut(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "1", schema("1", 1))
+	f.run(t, 1, "a")
+	write(t, f.path(store), "damaged")
+	err := f.to(t, "2", schema("2", 2))
+	wantError(t, err, "is damaged")
+	wantError(t, err, "also one at work")
+	_, steps, _ := strings.Cut(err.Error(), "move the files back):\n\n")
+	if out, err := exec.Command("/bin/sh", "-ec", steps).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out), steps)
+	}
+	f.install(t, "2", schema("2", 2))
 }

@@ -138,10 +138,10 @@ func (in *Installer) askTools(ctx context.Context, old manifest.Manifest, m rele
 		return fmt.Errorf("release %s was not installed: %w", m.Release, ErrNotGoneOn)
 	}
 	again := "run this again with --go-on"
-	if in.Restarted && in.Again != "" {
+	if in.Restarted {
 		// An lgs from before this check, which knows no flag for it, is back in
 		// place: it passes its environment on.
-		again = "run: " + GoOnEnv + "=1 " + in.Again
+		again = "run the same command with " + GoOnEnv + "=1 before it"
 	}
 	return fmt.Errorf("release %s was not installed: %w. To install it all the same, %s", m.Release, ErrNotGoneOn, again)
 }

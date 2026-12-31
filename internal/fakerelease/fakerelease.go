@@ -186,6 +186,7 @@ case "$words" in
   [ "$stands" != none ] || dbfail no_database "there is nothing to back up"
   [ "$stands" != damaged ] || dbfail damaged "$db"
   keep version
+  [ -z "${FAKE_DB_SAYS:-}" ] || echo "$FAKE_DB_SAYS" >&2
   printf '{"format":"centurion.db-backup.v1","folder":"%s","version":"%s","removed":[],"kept":[]}\n' "$new" "$version"
   exit 0 ;;
 " db restore")
@@ -199,7 +200,7 @@ case "$words" in
     while [ -e "$backups/$n" ]; do
       if [ -f "$backups/$n/version" ]; then
         read -r v <"$backups/$n/version"
-        list="{\"folder\":\"$backups/$n\",\"version\":\"$v\",\"sound\":true,\"problem\":\"\",\"room\":${FAKE_DB_ROOM:-true}}${list:+,$list}"
+        list="{\"folder\":\"$backups/$n\",\"version\":\"$v\",\"made\":\"2026-01-02T03:04:05Z\",\"sound\":true,\"problem\":\"\",\"room\":${FAKE_DB_ROOM:-true}}${list:+,$list}"
       fi
       n=$((n+1))
     done
@@ -225,20 +226,28 @@ case "$words" in
   /bin/rm -f "$note"
   printf '{"format":"centurion.db-restore.v1","done":true,"set_aside":"%s"}\n' "$aside"
   exit 0 ;;
+" db status")
+  applied=true
+  [ ! -f "$db.unapplied" ] || applied=false
+  printf '[{"version":1,"description":"engine core","applied":%s}]\n' "$applied"
+  exit 0 ;;
 " db migrate")
   [ "${FAKE_DB_FAIL:-}" != migrate ] || dbfail busy "it cannot be opened"
   echo "%REL%" >"$used"
+  # Cut off after its version is written and before the migrations are applied.
+  if [ "${FAKE_DB_FAIL:-}" = cut ]; then : >"$db.unapplied"; dbfail failed "killed"; fi
+  /bin/rm -f "$db.unapplied"
   echo "release=%REL% database=$db" >>"$CENTURION_HOME/migrated"
   exit 0 ;;
 esac
 `
 
-// waiting answers `centurion --daemon never --json run list` with what
-// $CENTURION_HOME/runs.json holds.
-const waiting = `if [ "${1:-} ${2:-} ${3:-} ${4:-} ${5:-}" = "--daemon never --json run list" ]; then
-  if [ -f "$CENTURION_HOME/runs.json" ]; then
-    while IFS= read -r line || [ -n "$line" ]; do printf '%s\n' "$line"; done <"$CENTURION_HOME/runs.json"
-  else echo '[]'; fi
+// waiting answers `centurion --daemon never run list` with what
+// $CENTURION_HOME/runs.txt holds.
+const waiting = `if [ "${1:-} ${2:-} ${3:-} ${4:-}" = "--daemon never run list" ]; then
+  if [ -f "$CENTURION_HOME/runs.txt" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do printf '%s\n' "$line"; done <"$CENTURION_HOME/runs.txt"
+  fi
   exit 0
 fi
 `

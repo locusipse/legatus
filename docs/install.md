@@ -208,7 +208,8 @@ folders `config.toml` lists and those of the database, and changes nothing
 At a terminal `lgs` asks whether to go on; Ctrl-C is a no. Without one it
 changes nothing and exits with 1, unless `--go-on` is given or `LGS_GO_ON=1` is
 set. From an `lgs` of 2027.1.1 or earlier, which knows no such flag, run the
-line that the message prints. The person can always go on.
+same command with `LGS_GO_ON=1` before it, as the message says. The person can
+always go on.
 
 The workflows of `lgs`, Forma and Planar that the update replaces are no reason
 to ask; runs that wait on their old form are named. In the database they are
@@ -236,8 +237,10 @@ keeps no copy or note of its own.
   (`db migrate`). That starts no daemon and no run. The update ends by naming
   the runs that have not ended; they go on when a daemon next starts, such as
   with `lgs follow <run>`. If the database cannot be opened, the update says
-  where the backup is and how to go back, and `lgs update` run again backs it
-  up and tries again.
+  where the backup is and how to go back, and `lgs update` run again tries
+  again. That also holds when it was cut off after Centurion had written its
+  version: `db status` still names what is to be applied, and `lgs check` says
+  so.
 - A daemon that was running is stopped for the update and not started again,
   which the update says.
 - The daemon is stopped only when it is not at work. Runs that wait, such as at
@@ -246,13 +249,15 @@ keeps no copy or note of its own.
   stops and the databases and the installed release stay as they were.
 - **Going back** (`lgs update --release <name>`) to a release with the same
   Centurion keeps the database as it is. To one with an older Centurion, `lgs`
-  asks `db restore --check` for a backup of that version, installs the release
+  asks `db restore --check` for a backup of that version, says when it was made
+  and what going back to it means, installs the release
   and then has the newer Centurion restore that very backup. What stood is set
   aside by Centurion, and `lgs` names the folder. If the release's own `lgs` is
   older, this `lgs` waits for it and puts the database back afterwards, also
   when a signal such as Ctrl-C arrives meanwhile.
-- **Without a backup of that version**, nothing is changed. `lgs` says why and
-  prints the commands that move the database aside, to begin with an empty one.
+- **Without a backup of that version**, or with a **damaged database**, nothing
+  is changed. `lgs` says why and prints the commands that stop the daemon and
+  move the database aside, to go on with an empty one.
 - What was run since the backup is not shown in the older release. A run that
   was open at the backup is open again there, also one that has ended since:
   look at what it did before you answer it, or it may do it again.

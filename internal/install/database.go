@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,6 +27,7 @@ import (
 	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/release"
 	"github.com/locusipse/legatus/internal/service"
+	"github.com/locusipse/legatus/internal/tool"
 )
 
 // What `db restore --check` says of what stands.
@@ -152,34 +154,31 @@ func (in *Installer) databaseEnv(d databases) []string {
 }
 
 // tool is a program that has the db commands, and what it says of the database:
-// that of root when it is given, else of a release that is unpacked here, the
-// newest first. A newer program reads what an older one cannot.
-func (in *Installer) tool(ctx context.Context, d databases, roots ...string) (dbTool, checked, *unfinished, error) {
+// of the releases unpacked here, and rel in root when that is given, the newest
+// first. A newer program reads what an older one cannot.
+func (in *Installer) tool(ctx context.Context, d databases, rel, root string) (dbTool, checked, *unfinished, error) {
 	entries, err := os.ReadDir(in.path("versions"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return dbTool{}, checked{}, nil, err
 	}
-	var kept []string
+	at := map[string]string{}
 	for _, e := range entries {
 		if !strings.HasPrefix(e.Name(), ".") {
-			kept = append(kept, e.Name())
+			at[e.Name()] = in.path("versions", e.Name())
 		}
 	}
-	slices.SortFunc(kept, func(a, b string) int {
+	if root != "" {
+		at[rel] = root
+	}
+	newest := slices.SortedFunc(maps.Keys(at), func(a, b string) int {
 		if older(a, b) {
 			return 1
 		}
 		return -1
 	})
-	for _, rel := range kept {
-		roots = append(roots, in.path("versions", rel))
-	}
-	first := errors.New("no release at hand has Centurion's db commands")
-	for i, root := range roots {
-		if root == "" {
-			continue
-		}
-		t := dbTool{program: filepath.Join(root, "centurion", "bin", "centurion"), env: in.databaseEnv(d), d: d}
+	why := errors.New("no release at hand has Centurion's db commands")
+	for _, r := range newest {
+		t := dbTool{program: filepath.Join(at[r], "centurion", "bin", "centurion"), env: in.databaseEnv(d), d: d}
 		if !isExecutable(t.program) {
 			continue
 		}
@@ -194,11 +193,9 @@ func (in *Installer) tool(ctx context.Context, d databases, roots ...string) (db
 		if err == nil {
 			return t, c, nil, nil
 		}
-		if i == 0 {
-			first = err
-		}
+		why = err
 	}
-	return dbTool{}, checked{}, nil, first
+	return dbTool{}, checked{}, nil, why
 }
 
 // back says whether release target's Centurion, going back from what is
@@ -214,17 +211,21 @@ func back(c checked, target string, goingBack bool) bool {
 }
 
 // What the database needs before and after release m is installed: backup is to
-// back it up first, from to put that backup back once it is installed.
+// back it up first, from to put that backup, made then, back once it is
+// installed, and unopened that a backup is there and the database is still to
+// be brought up to date.
 type need struct {
-	databases databases
-	tool      dbTool
-	backup    bool
-	from      string
+	databases  databases
+	tool       dbTool
+	backup     bool
+	from, made string
+	unopened   string
 }
 
 // needs looks at what stands, and ends what an earlier restore left unfinished.
-// root is the release being installed, or "" before it is unpacked.
-func (in *Installer) needs(ctx context.Context, old manifest.Manifest, m release.Manifest, root string) (need, error) {
+// Release rel, with Centurion target, is to be installed over now, the
+// installed Centurion; root is where rel is, or "" before it is unpacked.
+func (in *Installer) needs(ctx context.Context, rel, target, now string, goingBack bool, root string) (need, error) {
 	var n need
 	d, err := in.databases()
 	if err != nil {
@@ -237,17 +238,11 @@ func (in *Installer) needs(ctx context.Context, old manifest.Manifest, m release
 	if home, err := service.Database(in.path("centurion")); err == nil && home != d.Name {
 		in.say("CENTURION_DATABASE names %s, not the database of this install, %s: what is backed up or put back is the named one", d.Name, home)
 	}
-	target, now := centurionOf(m, in.Platform), installedCenturionOf(old)
-	goingBack := old.Release != "" && older(m.Release, old.Release) && target != now
 	refused := func(format string, args ...any) (need, error) {
 		return n, fmt.Errorf("release %s has another Centurion than the one that last used Centurion's database, "+format+"; nothing was changed%s",
-			append(append([]any{m.Release}, args...), in.butItself())...)
+			append(append([]any{rel}, args...), in.butItself())...)
 	}
-	first := root
-	if goingBack {
-		first = in.path("versions", old.Release)
-	}
-	t, c, u, toolErr := in.tool(ctx, d, first)
+	t, c, u, toolErr := in.tool(ctx, d, rel, root)
 	if toolErr == nil && u != nil {
 		if err := in.endRestore(ctx, t, u, target); err != nil {
 			return n, err
@@ -259,7 +254,7 @@ func (in *Installer) needs(ctx context.Context, old manifest.Manifest, m release
 		switch {
 		case target == now:
 			return n, nil
-		case now == "":
+		case now == "" && !goingBack:
 			in.say("Centurion's database in %s cannot be looked at with what is here (%v); it is left as it is", d.Name, toolErr)
 			return n, nil
 		}
@@ -267,26 +262,46 @@ func (in *Installer) needs(ctx context.Context, old manifest.Manifest, m release
 	}
 	n.tool = t
 	switch {
-	case c.Standing == standingNone || c.Version == target:
+	case c.Standing == standingDamaged && c.Version != target:
+		// The steps end the message, so that they can be pasted as they are.
+		return n, fmt.Errorf("Centurion's database %s is damaged, so it can be neither backed up nor set aside; nothing was changed%s.\n%s",
+			d.Name, in.butItself(), in.byHand(d))
+	case c.Standing == standingNone:
+		return n, nil
+	case c.Version == target:
+		// Cut off while it was brought up to date, it says its new version.
+		status := t.migrations
+		if now == target {
+			status = func(ctx context.Context) ([]byte, error) {
+				return in.installedCenturion(ctx, d, "--json", "db", "status")
+			}
+		}
+		if !unapplied(status(ctx)) {
+			return n, nil
+		}
+		for _, b := range c.Backups {
+			if b.Sound && older(b.Version, target) {
+				n.unopened = b.Folder
+				return n, nil
+			}
+		}
+		n.backup = true
 		return n, nil
 	case !back(c, target, goingBack):
 		n.backup = true
 		return n, nil
-	case c.Standing == standingDamaged:
-		return refused("and %s is damaged, so it cannot be set aside: %s says what to do", d.Name, takingUp)
 	}
-	from, why := fitting(c, target)
-	if from == "" {
-		// The steps end the message, so that they can be pasted as they are.
+	var why string
+	if n.from, n.made, why = fitting(c, target); n.from == "" {
 		return n, fmt.Errorf("release %s has another Centurion than the one that last used Centurion's database, and there is no backup that it can use%s; nothing was changed%s.\n%s",
-			m.Release, why, in.butItself(), in.byHand(d))
+			rel, why, in.butItself(), in.byHand(d))
 	}
-	n.from = from
 	return n, nil
 }
 
-// fitting is the newest backup of version that can be put back, or why none.
-func fitting(c checked, version string) (folder, why string) {
+// fitting is the newest backup of version that can be put back and when it was
+// made, or why there is none.
+func fitting(c checked, version string) (folder, made, why string) {
 	for _, b := range c.Backups {
 		switch {
 		case b.Version != version:
@@ -295,10 +310,15 @@ func fitting(c checked, version string) (folder, why string) {
 		case !b.Room:
 			why = fmt.Sprintf(" (there is no room to put back %s)", b.Folder)
 		default:
-			return b.Folder, ""
+			return b.Folder, b.Made, ""
 		}
 	}
-	return "", why
+	return "", "", why
+}
+
+// sayBack says what going back to release rel means, before it is done.
+func (in *Installer) sayBack(rel string, n need) {
+	in.say("going back to release %s puts Centurion's database back as backed up on %s, in %s. Runs since then are not shown (%s says how to get at them), and a run that was open then is open again, also one that has ended since: look at what it did before you answer it", rel, n.made, n.from, takingUp)
 }
 
 // endRestore finishes a restore that was begun for the Centurion that is to use
@@ -335,17 +355,16 @@ func (in *Installer) backUp(ctx context.Context, n need) (backup string, release
 		return "", nil, refused(err)
 	}
 	n.tool.locks = locks
-	b, err := n.tool.backup(ctx)
+	b, said, err := n.tool.backup(ctx)
 	if err != nil {
 		release()
 		return "", nil, refused(err)
 	}
 	in.say("backed up Centurion's database, as Centurion %s used it, in %s", b.Version, b.Folder)
-	for _, o := range b.Removed {
-		in.say("removed the older backup %s, which this one replaces", o.Folder)
-	}
-	for _, o := range b.Kept {
-		in.say("kept the older backup %s: %s", o.Folder, o.Reason)
+	for _, l := range strings.Split(strings.TrimSpace(said), "\n") {
+		if l != "" {
+			in.say("%s", tool.Line(l, saidBytes))
+		}
 	}
 	return b.Folder, release, nil
 }
@@ -359,8 +378,7 @@ func (in *Installer) restoreDatabase(ctx context.Context, n need) error {
 	if err != nil {
 		return err
 	}
-	in.say("Centurion's database is now as it was backed up in %s. What was run since is not shown: %s says how to get at it.", n.from, takingUp)
-	in.say("A run that was open at that backup is open again, also one that has ended since: look at what it did before you answer it.")
+	in.say("Centurion's database is now as it was backed up in %s", n.from)
 	in.sayAside(n.databases, aside)
 	return nil
 }
@@ -398,7 +416,7 @@ func (in *Installer) byHand(d databases) string {
 		"(" + move(filepath.Join(aside, "store"), files[1]) + ")",
 		"(" + move(aside, d.Name+".restore.json") + ")",
 	}
-	return "To go back with an empty database, paste this, then run the same lgs command again; your runs stay in " + aside +
+	return "To go on with an empty database, paste this, then run the same lgs command again. The first line stops the daemon, also one at work. Your runs stay in " + aside +
 		" (to have them again: update, stop the daemon, and move the files back):\n\n    " + strings.Join(steps, " && \\\n    ") + "\n"
 }
 
@@ -428,34 +446,23 @@ func (in *Installer) Settle(ctx context.Context) error {
 	}
 	failed := func(err error) error {
 		// bin/lgs may be an older one that knows nothing of this.
-		return fmt.Errorf("release %s is installed, but Centurion's database was not put back: %w; run 'lgs update', then go back again", old.Release, err)
-	}
-	d, err := in.databases()
-	if err != nil || !d.present() {
-		return err
+		return fmt.Errorf("release %s is installed, but Centurion's database was not put back; run 'lgs update', then go back again. What stands in the way: %w", old.Release, err)
 	}
 	target := installedCenturionOf(old)
-	t, c, u, err := in.tool(ctx, d, in.path("versions", in.owedFrom))
-	if err == nil && u != nil {
-		err = errors.New("a restore is unfinished")
-	}
+	n, err := in.needs(ctx, old.Release, target, "", true, "")
 	if err != nil {
 		return failed(err)
 	}
-	if !back(c, target, true) || c.Version == target {
+	if n.from == "" {
 		return nil
 	}
-	from, why := fitting(c, target)
-	if from == "" {
-		return failed(fmt.Errorf("no backup fits it%s", why))
-	}
-	locks, release, err := in.quiet(ctx, d)
+	locks, release, err := in.quiet(ctx, n.databases)
 	if err != nil {
 		return failed(err)
 	}
 	defer release()
-	t.locks = locks
-	if err := in.restoreDatabase(ctx, need{databases: d, tool: t, from: from}); err != nil {
+	n.tool.locks = locks
+	if err := in.restoreDatabase(ctx, n); err != nil {
 		return failed(err)
 	}
 	return nil

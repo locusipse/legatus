@@ -8,7 +8,6 @@ package install
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os/exec"
 	"strings"
@@ -35,30 +34,23 @@ func (in *Installer) openDatabase(ctx context.Context, m release.Manifest, d dat
 	return in.waitingRuns(ctx, d)
 }
 
-// The most waiting runs that are named.
-const namedRuns = 10
-
-// waitingRuns names the runs that have not ended, and says what starts them.
+// waitingRuns lists the runs that have not ended, and says what starts them.
 func (in *Installer) waitingRuns(ctx context.Context, d databases) []string {
-	out, err := in.installedCenturion(ctx, d, "--json", "run", "list")
-	var runs []struct{ ID, Status string }
-	if err != nil || json.Unmarshal(out, &runs) != nil {
+	out, err := in.installedCenturion(ctx, d, "run", "list")
+	if err != nil {
 		return []string{"cannot tell which runs wait; 'lgs' alone shows them"}
+	}
+	var runs []string
+	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if l != "" {
+			runs = append(runs, "  "+tool.Line(l, saidBytes))
+		}
 	}
 	if len(runs) == 0 {
 		return nil
 	}
-	var named []string
-	for _, r := range runs[:min(len(runs), namedRuns)] {
-		named = append(named, tool.Line(r.ID, saidBytes)+" ("+tool.Line(r.Status, 40)+")")
-	}
-	if len(runs) > namedRuns {
-		named = append(named, "and more")
-	}
-	return []string{
-		"runs that have not ended: " + strings.Join(named, ", "),
-		"lgs started none of them. They go on when Centurion's daemon next starts, such as with 'lgs follow <run>' or 'lgs build'",
-	}
+	return append(append([]string{"runs that have not ended:"}, runs...),
+		"lgs started none of them. They go on when Centurion's daemon next starts, such as with 'lgs follow <run>' or 'lgs build'")
 }
 
 // installedCenturion runs a command of the installed Centurion on the databases,

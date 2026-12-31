@@ -133,7 +133,7 @@ func TestAnUpdateOpensTheDatabaseOfAnEarlierCenturion(t *testing.T) {
 	w.publish(t, "0.5.0", w.next, w.program)
 	said := w.must(t, nil, w.built, "update", "--go-on")
 	if !strings.Contains(said, "release 0.5.0") || strings.Contains(said, "could not open") ||
-		!strings.Contains(said, "runs that have not ended: "+w.id+" (pending)") {
+		!strings.Contains(said, "runs that have not ended:\nlgs:   "+w.id+" pending") {
 		t.Fatal(said)
 	}
 	// Read without a daemon, as the screen does: the run is there as it was,
@@ -154,8 +154,8 @@ func TestAnUpdateOpensTheDatabaseOfAnEarlierCenturion(t *testing.T) {
 	t.Log(said)
 }
 
-// From the published lgs, which knows no flag for going on: the line that the
-// update prints works as it is, a no and Ctrl-C leave that lgs in place, and
+// From the published lgs, which knows no flag for going on: what the
+// update says to set works, a no and Ctrl-C leave that lgs in place, and
 // going back hands over to it and puts the backup in place.
 func TestAnUpdateFromThePublishedLgs(t *testing.T) {
 	published := os.Getenv("LGS_E2E_PUBLISHED")
@@ -189,14 +189,12 @@ func TestAnUpdateFromThePublishedLgs(t *testing.T) {
 		installed()
 	}
 	said, err := w.run(nil, lgs, "update")
-	_, line, ok := strings.Cut(said, "To install it all the same, run: ")
-	if err == nil || !ok {
+	if err == nil || !strings.Contains(said, "run the same command with LGS_GO_ON=1 before it") {
 		t.Fatal(err, said)
 	}
 	installed()
-	line, _, _ = strings.Cut(line, "\n")
-	said = w.must(t, nil, "/bin/sh", "-c", line)
-	t.Log(line, "\n", said)
+	said = w.must(t, []string{"LGS_GO_ON=1"}, lgs, "update")
+	t.Log(said)
 	w.waits(t, w.next, said)
 
 	w.publish(t, "0.4.0", w.old, old)

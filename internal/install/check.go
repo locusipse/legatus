@@ -216,7 +216,7 @@ func (in *Installer) databaseProblems(ctx context.Context, old manifest.Manifest
 	if err != nil || !d.present() {
 		return nil
 	}
-	_, c, u, err := in.tool(ctx, d)
+	_, c, u, err := in.tool(ctx, d, "", "")
 	switch {
 	case err != nil:
 		return nil
@@ -225,6 +225,8 @@ func (in *Installer) databaseProblems(ctx context.Context, old manifest.Manifest
 	case c.Version != versionUnknown && older(installedCenturionOf(old), c.Version):
 		return []string{"Centurion's database was last used by Centurion " + c.Version + ", newer than the installed one: run 'lgs install --release " +
 			old.Release + "' to put its backup back, or 'lgs update'"}
+	case c.Version == installedCenturionOf(old) && c.Standing != standingDamaged && unapplied(in.installedCenturion(ctx, d, "--json", "db", "status")):
+		return []string{"Centurion's database is not brought up to date, so its runs cannot be listed: run 'lgs update'"}
 	}
 	return nil
 }

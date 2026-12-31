@@ -4,8 +4,8 @@
 
 - **Centurion backs up and restores its own database** (`db backup`, `db
   restore`), and `lgs` calls it: before an update, and going back. Without a
-  backup of the version gone back to, nothing changes and the steps to begin
-  with an empty database are printed.
+  backup of the version gone back to, or with a damaged database, nothing
+  changes and the steps to go on with an empty database are printed.
 - **An update to a newer Centurion brings its database up to date**, after the
   backup of it, so that runs can still be listed. It starts no run and no daemon,
   and ends by naming the runs that have not ended

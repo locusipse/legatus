@@ -41,6 +41,7 @@ type checked struct {
 		Sound   bool   `json:"sound"`
 		Problem string `json:"problem"`
 		Room    bool   `json:"room"`
+		Made    string `json:"made"`
 	} `json:"backups"`
 	// Standing is sound, damaged, unknown or none, and Version is the
 	// Centurion that last used what stands.
@@ -55,24 +56,15 @@ type unfinished struct {
 	SetAside string `json:"set_aside"`
 }
 
-type named struct {
+type backedUp struct {
+	Format  string `json:"format"`
 	Folder  string `json:"folder"`
 	Version string `json:"version"`
-	Made    string `json:"made"`
-	Reason  string `json:"reason"`
-}
-
-type backedUp struct {
-	Format  string  `json:"format"`
-	Folder  string  `json:"folder"`
-	Version string  `json:"version"`
-	Removed []named `json:"removed"`
-	Kept    []named `json:"kept"`
 }
 
 // run runs one db command with --json and reads its answer into v, which also a
-// command that refuses may print.
-func (t dbTool) run(ctx context.Context, apart bool, v any, args ...string) error {
+// command that refuses may print. It returns what the command said beside it.
+func (t dbTool) run(ctx context.Context, apart bool, v any, args ...string) (string, error) {
 	argv := append([]string{"--daemon", "never", "--database", t.d.Name, "--json", "db"}, args...)
 	// --status and --check take no lock.
 	if len(t.locks) == 2 && !slices.Contains(args, "--check") && !slices.Contains(args, "--status") {
@@ -95,17 +87,17 @@ func (t dbTool) run(ctx context.Context, apart bool, v any, args ...string) erro
 		if why == "" {
 			why = err.Error()
 		}
-		return errors.New(why)
+		return "", errors.New(why)
 	}
 	if read != nil {
-		return fmt.Errorf("%s does not answer %s as lgs reads it", t.program, args[0])
+		return "", fmt.Errorf("%s does not answer %s as lgs reads it", t.program, args[0])
 	}
-	return nil
+	return said.String(), nil
 }
 
 func (t dbTool) check(ctx context.Context) (checked, error) {
 	var c checked
-	err := t.run(ctx, false, &c, "restore", "--check")
+	_, err := t.run(ctx, false, &c, "restore", "--check")
 	// It exits 1 when no backup can be put back, and says the rest all the same.
 	if c.Format == restoreFormat {
 		return c, nil
@@ -121,7 +113,7 @@ func (t dbTool) status(ctx context.Context) (*unfinished, error) {
 		Format     string      `json:"format"`
 		Unfinished *unfinished `json:"unfinished"`
 	}
-	if err := t.run(ctx, false, &r, "restore", "--status"); err != nil {
+	if _, err := t.run(ctx, false, &r, "restore", "--status"); err != nil {
 		return nil, err
 	}
 	if r.Format != restoreFormat {
@@ -130,15 +122,37 @@ func (t dbTool) status(ctx context.Context) (*unfinished, error) {
 	return r.Unfinished, nil
 }
 
-func (t dbTool) backup(ctx context.Context) (backedUp, error) {
+func (t dbTool) backup(ctx context.Context) (backedUp, string, error) {
 	var b backedUp
-	if err := t.run(ctx, false, &b, "backup"); err != nil {
-		return b, err
+	said, err := t.run(ctx, false, &b, "backup")
+	if err == nil && (b.Format != backupFormat || b.Folder == "") {
+		err = fmt.Errorf("%s does not say where the backup is", t.program)
 	}
-	if b.Format != backupFormat || b.Folder == "" {
-		return b, fmt.Errorf("%s does not say where the backup is", t.program)
+	return b, said, err
+}
+
+// migrations is what `db status` says of the engine's migrations.
+func (t dbTool) migrations(ctx context.Context) ([]byte, error) {
+	var all json.RawMessage
+	_, err := t.run(ctx, false, &all, "status")
+	return all, err
+}
+
+// unapplied says whether an answer of `db status` names a migration that is
+// still to be applied.
+func unapplied(answer []byte, err error) bool {
+	var all []struct {
+		Applied *bool `json:"applied"`
 	}
-	return b, nil
+	if err != nil || json.Unmarshal(answer, &all) != nil {
+		return false
+	}
+	for _, m := range all {
+		if m.Applied != nil && !*m.Applied {
+			return true
+		}
+	}
+	return false
 }
 
 // restore puts the backup in from in place, or with "" finishes the restore
@@ -152,7 +166,7 @@ func (t dbTool) restore(ctx context.Context, from string) (string, error) {
 		Done     bool   `json:"done"`
 		SetAside string `json:"set_aside"`
 	}
-	if err := t.run(ctx, true, &r, args...); err != nil {
+	if _, err := t.run(ctx, true, &r, args...); err != nil {
 		return "", err
 	}
 	if !r.Done {

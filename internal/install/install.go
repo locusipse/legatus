@@ -16,6 +16,7 @@
 package install
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -81,8 +82,6 @@ type Installer struct {
 	// reports a yes.
 	GoOn bool
 	Ask  func(context.Context) bool
-	// Again is the command line of this run, for a message that names it.
-	Again string
 	// Checked is the release for which that was decided already: Install sets
 	// it, and the lgs that is restarted is given it.
 	Checked string
@@ -269,7 +268,7 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	// going back, put in place once they have. No daemon starts in between.
 	var n need
 	if !in.DatabaseByCaller {
-		n, err = in.needs(ctx, old, m, root)
+		n, err = in.needs(ctx, m.Release, centurionOf(m, in.Platform), installedCenturionOf(old), in.goingBack(old, m), root)
 	}
 	unquiet := func() {}
 	backup := ""
@@ -281,6 +280,7 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 			unquiet = func() {}
 		}
 	case n.from != "":
+		in.sayBack(m.Release, n)
 		var release func()
 		if n.tool.locks, release, err = in.quiet(ctx, n.databases); err == nil {
 			unquiet = release
@@ -355,7 +355,7 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	in.prune(m.Release, previous)
 	in.reportComponents(old, m, assets)
 	var closing []string
-	if backup != "" && !older(m.Release, old.Release) {
+	if backup = cmp.Or(backup, n.unopened); backup != "" && !older(m.Release, old.Release) {
 		closing = in.openDatabase(ctx, m, n.databases, backup)
 	}
 	if in.stopped {
@@ -543,7 +543,7 @@ func (in *Installer) fetchProgram(ctx context.Context, rel, tmp string) (string,
 // canGoBack looks, before an older lgs takes over, at whether the database
 // can be put back once it has installed m, and says whether that is needed.
 func (in *Installer) canGoBack(ctx context.Context, old manifest.Manifest, m release.Manifest) (bool, error) {
-	n, err := in.needs(ctx, old, m, "")
+	n, err := in.needs(ctx, m.Release, centurionOf(m, in.Platform), installedCenturionOf(old), in.goingBack(old, m), "")
 	if err != nil || n.from == "" {
 		return false, err
 	}
@@ -553,8 +553,15 @@ func (in *Installer) canGoBack(ctx context.Context, old manifest.Manifest, m rel
 		return false, fmt.Errorf("go back to release %s: %w; nothing was changed", m.Release, err)
 	}
 	unlock()
+	in.sayBack(m.Release, n)
 	in.owedFrom = old.Release
 	return true, nil
+}
+
+// goingBack says whether m is older than what is installed, with another
+// Centurion.
+func (in *Installer) goingBack(old manifest.Manifest, m release.Manifest) bool {
+	return old.Release != "" && older(m.Release, old.Release) && installedCenturionOf(old) != centurionOf(m, in.Platform)
 }
 
 // replaceProgram puts program in bin/ and records it in manifest.json.
