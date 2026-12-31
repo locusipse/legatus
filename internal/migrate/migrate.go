@@ -15,6 +15,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -221,7 +222,8 @@ type Import struct {
 	moved     bool // the Centurion home was moved aside
 	placed    bool // the copy was moved into place
 	recorded  bool
-	previous  []byte // the record before this run
+	previous  []byte   // the record before this run
+	needs     []string // what of the new install still leads into the old one
 }
 
 func (m *Import) say(format string, args ...any) {
@@ -317,6 +319,12 @@ func (m *Import) Stage(ctx context.Context) error {
 		m.say("not copied, as the old programs: %s in %s; save any file of your own there before you delete it",
 			strings.Join(left, ", "), m.Old.Path)
 	}
+	m.needs = found.held
+	named, err := m.namesOld(filepath.Join(staging, "config.toml"))
+	if err != nil {
+		return err
+	}
+	m.needs = append(m.needs, named...)
 	for _, s := range found.kept {
 		m.say("kept as a link out of the old install: %s", s)
 	}
@@ -562,6 +570,31 @@ next:
 	return b.String(), changed
 }
 
+// quotedPath is an absolute path written as a string of config.toml.
+var quotedPath = regexp.MustCompile(`"(/[^"]*)"|'(/[^']*)'`)
+
+// namesOld are the settings of the copied config.toml that still lead into the
+// old install: rewrite moves what is written as its path, and this finds what is
+// spelled another way.
+func (m *Import) namesOld(config string) ([]string, error) {
+	data, err := os.ReadFile(config)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	var named []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		for _, found := range quotedPath.FindAllStringSubmatch(line, -1) {
+			if path := found[1] + found[2]; inside(resolve(path), m.Old.Dir) {
+				named = append(named, "config.toml names "+path)
+			}
+		}
+	}
+	return named, err
+}
+
 const sqliteHeader = "SQLite format 3\x00"
 
 // check runs an integrity check on every copied database.
@@ -684,9 +717,19 @@ func (m *Import) Close() {
 		if done {
 			m.say("copied the data and settings of %s into %s", m.Old.Path, m.path("centurion"))
 			m.sayProjects()
-			if set := os.Getenv("CENTURION_HOME"); set != "" && inside(resolve(set), m.Old.Dir) {
+			set := os.Getenv("CENTURION_HOME")
+			exported := set != "" && inside(resolve(set), m.Old.Dir)
+			if exported {
 				m.say("do not delete the old folder: CENTURION_HOME is set to %s, so the tools still use it", set)
-			} else {
+			}
+			if len(m.needs) > 0 {
+				for i, s := range m.needs {
+					m.needs[i] = textual.Line(s, 16*textual.MaxName)
+				}
+				m.say("do not delete the old folder: the new install still leads into it. Change what follows before you delete %s:\n  %s",
+					m.Old.Path, strings.Join(m.needs, "\n  "))
+			}
+			if !exported && len(m.needs) == 0 {
 				m.say("paths stored inside databases still name the old folder; it was not changed, and you may delete it once you are satisfied: %s", m.Old.Path)
 			}
 		}

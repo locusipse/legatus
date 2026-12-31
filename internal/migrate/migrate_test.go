@@ -643,6 +643,51 @@ func (f *fixture) installed(imp *Import) (string, error) {
 	return strings.Join(append(f.said, res.Closing...), "\n"), err
 }
 
+// The old folder is not said to be free to delete while the new install still
+// leads into it: by a link that was kept, or by a setting that names it in
+// another spelling.
+func TestTheOldFolderIsKeptWhileSomethingStillLeadsIntoIt(t *testing.T) {
+	const free = "you may delete it"
+	t.Run("a kept link", func(t *testing.T) {
+		f := newFixture(t)
+		to := spelled(t, filepath.Join(f.legacy, "ca.pem"), ".centurion", ".CENTURION")
+		if err := os.Symlink(to, filepath.Join(f.legacy, "other-ca")); err != nil {
+			t.Fatal(err)
+		}
+		said, err := f.installed(f.migration())
+		if err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(f.home, "centurion", "other-ca")
+		if strings.Contains(said, free) || !strings.Contains(said, "do not delete the old folder") || !strings.Contains(said, link+" -> "+to) {
+			t.Error(said)
+		}
+	})
+	t.Run("a path in config.toml", func(t *testing.T) {
+		f := newFixture(t)
+		to := spelled(t, filepath.Join(f.legacy, "ca.pem"), ".centurion", ".CENTURION")
+		f.write("config.toml", "[anthropic]\nca_bundle = '"+to+"' # mine\n")
+		said, err := f.installed(f.migration())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(said, free) || !strings.Contains(said, "do not delete the old folder") || !strings.Contains(said, to) {
+			t.Error(said)
+		}
+	})
+	t.Run("a link that leads elsewhere", func(t *testing.T) {
+		f := newFixture(t)
+		f.linkOut("evals/one/out.json", "elsewhere.json", false)
+		said, err := f.installed(f.migration())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(said, free) {
+			t.Error(said)
+		}
+	})
+}
+
 // linkOut moves a path of the old install to outside it and links to it.
 func (f *fixture) linkOut(rel, to string, relative bool) string {
 	f.t.Helper()

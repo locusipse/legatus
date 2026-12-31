@@ -104,6 +104,8 @@
   Forma projects.
 - An update refused because a client holds Centurion's daemon says who that may
   be.
+- Copying an old install no longer says the old folder may be deleted while a
+  link or a setting of the copy still leads into it.
 - `lgs check` says when Centurion's store belongs to another database, so that no
   daemon starts.
 

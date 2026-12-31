@@ -41,6 +41,9 @@
   checked, and both installs use it. A relative path that leads out is
   refused; write it as an absolute one.
 - Runs an integrity check on every copied SQLite database.
+- Names a kept link, or a path in `config.toml`, that leads into the old folder
+  under another spelling of it, and then does not say that the folder may be
+  deleted.
 - Backs up the copied database and brings it up to date with Centurion's own
   commands (`db backup`, `db migrate`), so that its runs can be listed. A
   database outside the old install is left as it is.
