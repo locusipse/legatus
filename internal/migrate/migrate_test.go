@@ -473,6 +473,97 @@ func TestFind(t *testing.T) {
 	}
 }
 
+// spelled is p with its part old written as as, which this disk reads as the
+// same folder: another letter case, another Unicode form. A disk that tells
+// them apart skips the test.
+func spelled(t *testing.T, p, old, as string) string {
+	t.Helper()
+	other := strings.Replace(p, old, as, 1)
+	at := other[:strings.Index(other, as)+len(as)]
+	was := p[:len(at)-len(as)+len(old)]
+	a, errA := os.Stat(at)
+	b, errB := os.Stat(was)
+	if errA != nil || errB != nil || !os.SameFile(a, b) {
+		t.Skipf("this disk tells %s and %s apart", was, at)
+	}
+	return other
+}
+
+// A home inside the old install is refused however either path is written, as
+// the import would copy the old install into itself.
+func TestFindSeesAHomeInsideTheOldInstallUnderAnotherSpelling(t *testing.T) {
+	for name, home := range map[string]func(*testing.T, *fixture) string{
+		"another letter case": func(t *testing.T, f *fixture) string {
+			return spelled(t, filepath.Join(f.legacy, "new", "home"), ".centurion", ".CENTURION")
+		},
+		"a link": func(t *testing.T, f *fixture) string {
+			link := filepath.Join(f.root, "link")
+			if err := os.Symlink(f.legacy, link); err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(link, "new")
+		},
+		"another Unicode form": func(t *testing.T, f *fixture) string {
+			named := filepath.Join(f.root, "caf\u00e9")
+			if err := os.Rename(f.legacy, named); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(named, f.legacy); err != nil {
+				t.Fatal(err)
+			}
+			return spelled(t, filepath.Join(named, "new"), "caf\u00e9", "cafe\u0301")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			p := home(t, f)
+			if old, err := Find(f.user, p); err == nil || !strings.Contains(err.Error(), "is inside the old install") {
+				t.Fatal(old, err)
+			}
+		})
+	}
+}
+
+// What leads into an install under another spelling is seen as what it is.
+func TestAnotherSpellingOfAnInstallIsNoWayAround(t *testing.T) {
+	t.Run("a link to the Legatus home", func(t *testing.T) {
+		f := newFixture(t)
+		if err := os.MkdirAll(filepath.Join(f.home, "other"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		to := spelled(t, filepath.Join(f.home, "other"), ".legatus", ".LEGATUS")
+		if err := os.RemoveAll(filepath.Join(f.legacy, "data")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(to, filepath.Join(f.legacy, "data")); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.install(f.migration()); err == nil || !strings.Contains(err.Error(), "holds an install") {
+			t.Fatal(err)
+		}
+		f.nothingCopied()
+	})
+	t.Run("the configured database", func(t *testing.T) {
+		f := newFixture(t)
+		db := spelled(t, filepath.Join(f.legacy, "data", "centurion.db"), ".centurion", ".CENTURION")
+		f.write("config.toml", "[daemon]\ndatabase = \""+db+"\"\n")
+		if err := f.install(f.migration()); err == nil || !strings.Contains(err.Error(), "by another path") {
+			t.Fatal(err)
+		}
+		f.nothingCopied()
+	})
+	t.Run("an exported old home", func(t *testing.T) {
+		f := newFixture(t)
+		t.Setenv("CENTURION_HOME", spelled(t, f.legacy, ".centurion", ".CENTURION"))
+		if err := f.install(f.migration()); err != nil {
+			t.Fatal(err)
+		}
+		if said := strings.Join(f.said, "\n"); strings.Contains(said, "you may delete it") {
+			t.Fatal(said)
+		}
+	})
+}
+
 // linkOut moves a path of the old install to outside it and links to it.
 func (f *fixture) linkOut(rel, to string, relative bool) string {
 	f.t.Helper()

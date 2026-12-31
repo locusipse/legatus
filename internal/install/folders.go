@@ -84,34 +84,26 @@ func (in *Installer) formaHome(text string, wanted bool) entry {
 	return e
 }
 
-// keepsNoFormaTable says whether release rel is from before lgs kept the table
-// of Forma's folder, so that its lgs leaves a newer one's standing.
-func keepsNoFormaTable(rel string) bool { return !older("2027.1.1", rel) }
-
 // unlistFormaHome takes lgs's table of Forma's folder out of Centurion's
-// config.toml and returns what puts it back. A table of the person's stays.
-func (in *Installer) unlistFormaHome() (relist func() error, err error) {
-	relist = func() error { return nil }
+// config.toml for release rel: one from before lgs kept it, whose Centurion
+// cannot read the newer workflows there. A later one writes the table itself,
+// and a table of the person's stays.
+func (in *Installer) unlistFormaHome(rel string) {
 	p := in.path("centurion", "config.toml")
-	if !isFile(p) {
-		return relist, nil
+	if older("2027.1.1", rel) || !isFile(p) {
+		return
 	}
-	kind, label := folders.WorkflowFolder, folders.Label("forma-home")
-	var was, now string
-	err = in.editConfig(p, func(text string) string {
-		next, err := folders.Remove(text, kind, label)
+	err := in.editConfig(p, func(text string) string {
+		next, err := folders.Remove(text, folders.WorkflowFolder, folders.Label("forma-home"))
 		if err != nil {
 			in.say("left %s as it is for the workflows forma writes: %v", p, err)
 			return text
 		}
-		was, now = text, next
 		return next
 	})
-	if err != nil || was == now {
-		return relist, err
+	if err != nil {
+		in.say("the workflows of Forma's folder stay listed, which release %s cannot read: %v", rel, err)
 	}
-	undo := []change{{kind, label, tableOf(was, kind, label), table{folders.Grant{Kind: kind, Label: label}, false}}}
-	return func() error { return in.putBack(p, was, now, undo) }, nil
 }
 
 // editConfig writes what edit makes of the settings file at p, under its lock.

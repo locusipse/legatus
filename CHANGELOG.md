@@ -96,6 +96,9 @@
 - `lgs install`, `update` and `uninstall` take the lock of the settings folder
   while they write Centurion's `config.toml`, so a setting written at the same
   time is not lost, and a failed install puts back only the tables it changed.
+- The import of an old install under `~/.centurion` sees a Legatus home, a link,
+  a configured database or `CENTURION_HOME` that leads into it also when the path
+  is spelled another way, such as in other letter case.
 
 ## v2027.1.1 (2026-12-29)
 

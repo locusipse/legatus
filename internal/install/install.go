@@ -216,14 +216,6 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 				return Result{}, err
 			}
 		}
-		// Where this lgs does not wait for the older one, Forma's folder is
-		// unlisted before; else once that one has installed (Settle).
-		relist := func() error { return nil }
-		if !handBack && in.goingBack(old, m) && keepsNoFormaTable(m.Release) {
-			if relist, err = in.unlistFormaHome(); err != nil {
-				return Result{}, err
-			}
-		}
 		if handBack {
 			p := in.path(olderName)
 			if err := atomicfile.Copy(program, p, 0o755); err != nil {
@@ -232,9 +224,16 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 			return Result{HandBack: true, Program: p}, ErrRestart
 		}
 		if err := in.replaceProgram(program, old); err != nil {
-			return Result{}, errors.Join(err, relist())
+			return Result{}, err
 		}
 		in.say("replaced lgs with the copy in release %s", m.Release)
+		// This lgs does not wait for the older one, so it unlists Forma's
+		// folder here, where nothing but the exec follows. Where it waits,
+		// Settle does it.
+		if in.goingBack(old, m) {
+			in.say("If this is cut off, run 'lgs update', then go back again")
+			in.unlistFormaHome(m.Release)
+		}
 		return Result{}, ErrRestart
 	}
 	assets, err := m.For(in.Platform)

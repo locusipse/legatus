@@ -135,9 +135,10 @@ the newer release (`[grant_folder."lgs-…"]`, `[grant_program."lgs-…"]` and y
 own), which the older Centurion ignores. That release keeps no table of Forma's
 folder and its Centurion cannot read the newer workflows there, so `lgs` removes
 its own table, `[workflow_folder."lgs-forma-home"]`: once the older release is
-installed, or, with no database to put back, just before it hands over, since it
-does not wait for the older `lgs` then. If that install fails, `lgs update` or
-`lgs install` writes the table again. A table of yours stays. What you approved is not carried from 2027.1.1 to a
+installed, or, with no database to put back, just after it has replaced itself,
+since it does not wait for the older `lgs` then. If that install fails or is cut
+off, `lgs update` or `lgs install` writes the table again. A table of yours
+stays. What you approved is not carried from 2027.1.1 to a
 release after the one you left: its workflows ask again.
 
 ## The bundles' versions
