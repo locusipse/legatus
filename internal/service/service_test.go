@@ -429,13 +429,38 @@ func TestAnUnfinishedRunSaysHowToAnswerIt(t *testing.T) {
 	if err == nil {
 		t.Fatal("stopped")
 	}
-	for _, want := range []string{"'lgs follow r1'", "'lgs follow --stop r1'", "'lgs centurion serve stop'", "goes on under the next daemon"} {
+	for _, want := range []string{"'lgs follow r1'", "'lgs follow --stop r1'", "'lgs centurion serve stop'", "goes on under the next daemon", "lost and still paid"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Error(err)
 		}
 	}
 	if strings.Contains(err.Error(), "to stop it anyway: \"") {
 		t.Error(err)
+	}
+	alive(t, daemon)
+}
+
+// Every advice to stop a daemon that may be at work says what that costs, and
+// names a command an lgs user can type.
+func TestTheAdviceToStopSaysWhatItCosts(t *testing.T) {
+	f := newFixture(t)
+	f.state(t, fake.State{Reason: "active_work"})
+	daemon := fake.Start(t, "daemon", nil, f.db)
+	f.set.Follow = true
+	_, stopped := stop(t, f.set, "")
+	_, _, quiet := f.set.Quiet(context.Background(), f.db)
+	for _, err := range []error{stopped, quiet} {
+		if err == nil {
+			t.Fatal("stopped")
+		}
+		for _, want := range []string{"lgs centurion serve stop", "a model turn under way is lost and still paid", "waiting for the run to end is the safe way"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Error(want, "is not said:", err)
+			}
+		}
+		if strings.Contains(err.Error(), "CENTURION_HOME=") {
+			t.Error(err)
+		}
 	}
 	alive(t, daemon)
 }

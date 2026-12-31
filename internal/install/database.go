@@ -432,7 +432,7 @@ func (in *Installer) byHand(d databases) string {
 		"(" + move(filepath.Join(aside, "store"), files[1]) + ")",
 		"(" + move(aside, d.Name+".restore.json") + ")",
 	}
-	return "To go on with an empty database, paste this, then run the same lgs command again. The first line stops the daemon, also one at work. Your runs stay in " + aside +
+	return "To go on with an empty database, paste this, then run the same lgs command again. The first line stops the daemon, also one at work: a model turn under way is lost and still paid, so waiting for the run to end is the safe way. Your runs stay in " + aside +
 		" (to have them again: update, stop the daemon, and move the files back):\n\n    " + strings.Join(steps, " && \\\n    ") + "\n"
 }
 

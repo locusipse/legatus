@@ -63,6 +63,10 @@ func (s Set) daemon(ctx context.Context) ([]Service, error) {
 		return []Service{v}, nil
 	}
 	v.Anyway = strconv.Quote(s.CLI) + " serve stop, with CENTURION_HOME=" + strconv.Quote(s.Centurion)
+	if s.Follow {
+		v.Anyway = "lgs centurion serve stop"
+	}
+	v.Anyway += " (" + turnLost + ")"
 	d, ok, err := s.status(ctx)
 	switch {
 	case err != nil:
@@ -175,6 +179,9 @@ func (s Set) unfinished(ctx context.Context) ([]Run, error) {
 	return runs, nil
 }
 
+// turnLost is what stopping a daemon at work costs.
+const turnLost = "a model turn under way is lost and still paid, so waiting for the run to end is the safe way"
+
 // advised is a refusal that says what to do about it.
 type advised string
 
@@ -211,7 +218,7 @@ func (s Set) stopDaemon(ctx context.Context) error {
 			return errors.New(refusal)
 		}
 		return advised(fmt.Sprintf("%s; answer it first with 'lgs follow %s', or stop it with 'lgs follow --stop %s'; "+
-			"to stop the daemon anyway, run 'lgs centurion serve stop': an unfinished run goes on under the next daemon",
+			"to stop the daemon anyway, run 'lgs centurion serve stop': an unfinished run goes on under the next daemon, but "+turnLost,
 			refusal, runs[0].ID, runs[0].ID))
 	}
 	if _, err := s.centurion(ctx, "serve", "stop"); err != nil {
@@ -274,7 +281,7 @@ func (s Set) Quiet(ctx context.Context, database string) (locks []*os.File, rele
 		}
 		s.database = database
 		if err := s.stopIdle(ctx); err != nil {
-			return nil, nil, fmt.Errorf("cannot stop the daemon of Centurion: %w; finish or stop the work, or run 'lgs centurion serve stop' (an unfinished run goes on under the next daemon)", err)
+			return nil, nil, fmt.Errorf("cannot stop the daemon of Centurion: %w; finish or stop the work, or run 'lgs centurion serve stop' (an unfinished run goes on under the next daemon, but "+turnLost+")", err)
 		}
 	}
 	var held []*os.File

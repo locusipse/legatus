@@ -178,7 +178,8 @@ on as the earlier one, and `lgs` says to run `lgs stop centurion`, after an
 update and before it starts anything. A run that is open is still joined.
 `lgs stop centurion` refuses while a run is unfinished: answer it first with
 `lgs follow <run>`, or stop the daemon anyway with `lgs centurion serve stop`,
-and the run goes on under the next daemon.
+and the run goes on under the next daemon. A model turn under way is then lost
+and still paid: waiting for the run to end is the safe way.
 
 The workflows of `lgs` and Forma are in the manifest form of the Centurion
 after 0.4.0. A component updated on its own leaves a mix, which `lgs` refuses

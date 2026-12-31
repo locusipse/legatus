@@ -70,7 +70,7 @@ they are.
 | `ctrn check`, `ctrn update` | `lgs check`, `lgs update` |
 | `ctrn centurion ...`, `ctrn cli ...` | `lgs centurion ...` |
 | `ctrn forma ...` | `lgs forma ...` |
-| `ctrn ps`, `ctrn stop` | `lgs ps`, `lgs stop`. No `--force`: use `lgs centurion serve stop` |
+| `ctrn ps`, `ctrn stop` | `lgs ps`, `lgs stop`. No `--force`: use `lgs centurion serve stop`, which loses a model turn under way |
 | `ctrn centurion explorer` | `~/.legatus/bin/centurion-explorer` |
 | `ctrn forma explorer` | `lgs forma explorer DIR` with a Forma later than 0.2.0; `lgs forma serve DIR` with any |
 | `ctrn forma projects`, `--project` | Run Forma in the project's folder |
