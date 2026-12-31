@@ -61,6 +61,7 @@ func (w *world) shelf(parts ...part) (folder, repo string) {
 	// looks: lgs itself leaves a profile uncommitted.
 	w.profiled(folder, "desk", "two")
 	w.commitDesign(folder)
+	w.allowed("test", "sleep")
 	return folder, repo
 }
 

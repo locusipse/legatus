@@ -66,9 +66,14 @@ func TestTheProjectToStopIsFoundInTheList(t *testing.T) {
 // with the lgs and the workflows of this tree.
 func updated(t *testing.T, replies fakehost.Replies) (w *world, update func()) {
 	t.Helper()
+	return updatedFrom(t, earlier, replies)
+}
+
+func updatedFrom(t *testing.T, commit string, replies fakehost.Replies) (w *world, update func()) {
+	t.Helper()
 	tree := t.TempDir()
 	archive := filepath.Join(tree, "tree.tar")
-	if out, err := exec.Command("git", "-C", "../..", "archive", "-o", archive, earlier).CombinedOutput(); err != nil {
+	if out, err := exec.Command("git", "-C", "../..", "archive", "-o", archive, commit).CombinedOutput(); err != nil {
 		t.Skip("the earlier lgs is not in this clone:", string(out))
 	}
 	if out, err := exec.Command("tar", "-xf", archive, "-C", tree).CombinedOutput(); err != nil {
