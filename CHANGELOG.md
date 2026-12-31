@@ -104,6 +104,8 @@
   Forma projects.
 - An update refused because a client holds Centurion's daemon says who that may
   be.
+- `lgs check` says when Centurion's store belongs to another database, so that no
+  daemon starts.
 
 ## v2027.1.1 (2026-12-29)
 

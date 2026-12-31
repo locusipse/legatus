@@ -15,6 +15,7 @@ import (
 	"github.com/locusipse/legatus/internal/fetch"
 	"github.com/locusipse/legatus/internal/home"
 	"github.com/locusipse/legatus/internal/manifest"
+	"github.com/locusipse/legatus/internal/tool"
 )
 
 // How long Check waits for a tool's version and for the release source.
@@ -234,6 +235,9 @@ func (in *Installer) databaseProblems(ctx context.Context, old manifest.Manifest
 	if err != nil || !d.present() {
 		return nil
 	}
+	if line := in.storeElsewhere(ctx, d); line != "" {
+		return []string{"Centurion's daemon cannot start: " + line + ". Runs can still be listed. 'lgs install' does not mend this"}
+	}
 	_, c, u, err := in.tool(ctx, d, "", "")
 	switch {
 	case err != nil:
@@ -247,4 +251,20 @@ func (in *Installer) databaseProblems(ctx context.Context, old manifest.Manifest
 		return []string{"Centurion's database is not brought up to date, so its runs cannot be listed: run 'lgs update'"}
 	}
 	return nil
+}
+
+// storeElsewhere is what Centurion says of a store that belongs to another
+// database, which no daemon starts on, or "". Only listing a run's gates says it
+// without a daemon, so those of a run that is not there are asked for.
+func (in *Installer) storeElsewhere(ctx context.Context, d databases) string {
+	if !isFile(d.files()[1]) {
+		return ""
+	}
+	out, _ := in.installedCenturion(ctx, d, "gate", "list", "00000000-0000-7000-8000-000000000000")
+	for _, l := range strings.Split(string(out), "\n") {
+		if at := strings.Index(l, "the store belongs to the engine database"); at >= 0 {
+			return tool.Line(l[at:], saidBytes)
+		}
+	}
+	return ""
 }

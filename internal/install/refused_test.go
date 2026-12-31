@@ -126,3 +126,30 @@ func TestCheckAfterAnUpdateThatOnlyReplacedLgs(t *testing.T) {
 		t.Error(r.Problems)
 	}
 }
+
+// A store that belongs to a database elsewhere, as after a copy, keeps the
+// daemon from starting. Centurion says so when it lists a run's gates, with no
+// daemon, and check passes it on.
+func TestCheckSeesAStoreThatBelongsElsewhere(t *testing.T) {
+	const warning = "warning: the store belongs to the engine database /old/centurion.db, not /new/centurion.db"
+	f := newFixture(t)
+	c := full("1")
+	c["centurion"]["bin/centurion"] = strings.Replace(c["centurion"]["bin/centurion"], "#!/bin/sh\n", `#!/bin/sh
+case "$*" in
+"--daemon never gate list "*) [ -z "${FAKE_STORE_ELSEWHERE:-}" ] || echo '`+warning+`' >&2; echo "error: workflow run not found" >&2; exit 1 ;;
+esac
+`, 1)
+	f.install(t, "1", c)
+	f.run(t, 1, "a")
+	write(t, f.path("centurion/data/centurion-store.db"), "a store")
+	dir := releaseDir(t, "1", c)
+	if r, _ := f.check(t, dir); len(r.Problems) != 0 {
+		t.Fatal(r.Problems)
+	}
+	t.Setenv("FAKE_STORE_ELSEWHERE", "1")
+	r, _ := f.check(t, dir)
+	if len(r.Problems) != 1 || !strings.Contains(r.Problems[0], "daemon cannot start") ||
+		!strings.Contains(r.Problems[0], "not /new/centurion.db") || !strings.Contains(r.Problems[0], "'lgs install' does not mend this") {
+		t.Fatal(r.Problems)
+	}
+}

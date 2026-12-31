@@ -310,6 +310,11 @@ of its own that is missing or is not of the installed release, and, from `centur
 folder is printed and is not a broken install. `centuriond` and the two web pages are
 not run. A release source it cannot reach is reported and is not an error.
 
+`check` also says when Centurion's daemon cannot start because the store belongs
+to another engine database, which happens to a copied pair of databases. It does
+not mend that, and it does not try whether the daemon starts for any other
+reason: Centurion has no command that says so without starting one.
+
 After an update or a going back that replaced only `lgs`, `check` verifies the
 release's files, `share/`, `bin/lgs` and the homes, but not the launchers'
 contents, the workflow tables or the grants, and runs no tool: that `lgs` words
