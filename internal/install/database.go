@@ -491,10 +491,12 @@ func (in *Installer) Settle(ctx context.Context) error {
 	}
 	// The older release stayed out: nothing is owed.
 	if old.Release == in.owedFrom {
-		if in.relist != nil {
-			return in.relist()
-		}
 		return nil
+	}
+	if keepsNoFormaTable(old.Release) {
+		if _, err := in.unlistFormaHome(); err != nil {
+			in.say("the workflows of Forma's folder stay listed, which release %s cannot read: %v", old.Release, err)
+		}
 	}
 	failed := func(err error) error {
 		// bin/lgs may be an older one that knows nothing of this.

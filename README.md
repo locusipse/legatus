@@ -74,7 +74,7 @@ If you have an install under `~/.centurion`, read
 | `lgs follow <run>` | Shows work that was started and takes your answers; `--stop` stops it ([running work](docs/running.md)) |
 
 Exit codes of the commands of `lgs` itself: 0 done;
-1 failed, a broken install, nothing installed for the screen to show, or a
+1 failed, a broken or unfinished install, nothing installed for the screen to show, or a
 service left running, work that failed or was stopped, or nothing that could be
 done now; 2 bad arguments; 3 another run holds the home; 4 a tool is too old; 5
 Centurion does not list what the work needs, or cannot list it; 6 Centurion's

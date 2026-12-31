@@ -510,6 +510,10 @@ func (a *app) check(ctx context.Context, _ *noArgs) error {
 		}
 		return fmt.Errorf("the install is broken (%d found); 'lgs install' writes it again", n)
 	}
+	if report.Unfinished {
+		in.Log("what could be checked is in order")
+		return errors.New("the install is not finished; run 'lgs update'")
+	}
 	in.Log("the install is sound")
 	return nil
 }

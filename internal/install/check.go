@@ -27,6 +27,9 @@ var (
 type Report struct {
 	Release  string   // the installed release, or ""
 	Problems []string // what is broken; empty for a sound install
+	// Unfinished means another lgs is in place than the tools' release, so the
+	// launchers, workflow tables and grants were not checked.
+	Unfinished bool
 }
 
 // Check verifies the install and says whether another release is available.
@@ -43,37 +46,23 @@ func (in *Installer) Check(ctx context.Context) (Report, error) {
 		return Report{Problems: []string{err.Error()}}, nil
 	}
 	ahead := in.ahead(old)
-	r := Report{Release: old.Release, Problems: in.verify(ctx, old, ahead)}
+	r := Report{Release: old.Release, Problems: in.verify(ctx, old, ahead), Unfinished: ahead}
 	r.Problems = append(r.Problems, in.databaseProblems(ctx, old)...)
 	in.say("release %s is installed in %s", old.Release, in.Home)
 	if ahead {
-		in.sayAhead(ctx, old, len(r.Problems) == 0)
+		in.say("an update or a going back did not finish: another lgs is in place, and the tools are still those of release %s. The launchers, workflow tables and grants were not checked, and no tool was run. 'lgs update' brings lgs and the tools to one release", old.Release)
 	}
 	in.available(ctx, old)
 	return r, nil
 }
 
-// ahead says that bin/lgs was replaced and the tools were not: an update
-// stopped between the two.
+// ahead says that bin/lgs was replaced and the tools were not: an update or a
+// going back stopped between the two.
 func (in *Installer) ahead(m manifest.Manifest) bool {
 	have, err := fetch.SHA256(in.path("bin", Program))
 	kept, errKept := fetch.SHA256(in.path("versions", m.Release, cachedName))
 	return err == nil && errKept == nil && have == m.ProgramSHA256 && have != kept &&
 		in.isCurrent(m.Release) && !isFile(in.path(journalName))
-}
-
-// sayAhead says what such an update left, and the step that ends it.
-func (in *Installer) sayAhead(ctx context.Context, m manifest.Manifest, sound bool) {
-	fine := ""
-	if sound {
-		fine = " Nothing is broken: the launchers, workflows and grants are checked once the update is done."
-	}
-	in.say("an update did not finish: the new lgs is in place, and the tools are still those of release %s.%s", m.Release, fine)
-	step := "to finish it, run 'lgs update'"
-	if err := in.atWork(ctx, m); err != nil {
-		step += ". While Centurion is at work it may refuse: " + err.Error()
-	}
-	in.say("%s", step)
 }
 
 // sharedLock refuses to look while an install or uninstall is changing the

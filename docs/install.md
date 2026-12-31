@@ -132,10 +132,12 @@ is said.
 
 Going back to 2027.1.1 leaves in `centurion/config.toml` the approval tables of
 the newer release (`[grant_folder."lgs-…"]`, `[grant_program."lgs-…"]` and your
-own), which the older Centurion ignores. Before it hands over to the older
-`lgs`, `lgs` removes its table of Forma's folder,
-`[workflow_folder."lgs-forma-home"]`, which the older Centurion cannot read; a
-release that keeps that table writes it again. A table of yours stays. What you approved is not carried from 2027.1.1 to a
+own), which the older Centurion ignores. That release keeps no table of Forma's
+folder and its Centurion cannot read the newer workflows there, so `lgs` removes
+its own table, `[workflow_folder."lgs-forma-home"]`: once the older release is
+installed, or, with no database to put back, just before it hands over, since it
+does not wait for the older `lgs` then. If that install fails, `lgs update` or
+`lgs install` writes the table again. A table of yours stays. What you approved is not carried from 2027.1.1 to a
 release after the one you left: its workflows ask again.
 
 ## The bundles' versions
@@ -245,9 +247,9 @@ keeps no copy or note of its own.
 - A daemon that was running is stopped for the update and not started again,
   which the update says.
 - Before it downloads the tools, `lgs` asks whether the daemon is at work, and
-  then changes nothing. An update that stops later, such as at a backup that
-  cannot be made, may leave the new `lgs` with the old tools: `lgs check` says
-  so, and `lgs update` run again finishes it.
+  then changes nothing; this is for a release with another Centurion. An update
+  that stops later, such as at a backup that cannot be made, may leave the new
+  `lgs` with the old tools ([what `check` does then](#check)).
 - The daemon is stopped only when it is not at work. Runs that wait, such as at
   an approval, are in the database and stay. While Centurion is at work, or
   when the backup cannot be made, such as for want of disk space, the update
@@ -306,6 +308,12 @@ of its own that is missing or is not of the installed release, and, from `centur
 --json`, a problem of a workflow or folder `lgs` listed. A problem in another
 folder is printed and is not a broken install. `centuriond` and the two web pages are
 not run. A release source it cannot reach is reported and is not an error.
+
+After an update or a going back that replaced only `lgs`, `check` verifies the
+release's files, `share/`, `bin/lgs` and the homes, but not the launchers'
+contents, the workflow tables or the grants, and runs no tool: that `lgs` words
+them otherwise. It says so, does not call the install sound, and exits with 1,
+as the install still has to be finished, with `lgs update`.
 
 ## uninstall
 

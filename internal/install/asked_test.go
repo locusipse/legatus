@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	fake "github.com/locusipse/legatus/internal/fakerelease"
+	"github.com/locusipse/legatus/internal/folders"
 )
 
 // A Centurion with no check is said to have none, not shown refusing an option,
@@ -54,8 +55,10 @@ func TestTheNoticesAreShort(t *testing.T) {
 	}
 }
 
-// The question says what going on does.
+// The question says what going on does, and promises no backup that may not be
+// made.
 func TestTheQuestionSaysWhatGoingOnDoes(t *testing.T) {
+	const kept = "Centurion's database is backed up before the new release changes it, and the runs that wait are kept."
 	asked := func(f fixture, dir string) (does string) {
 		in := f.installer(dir)
 		in.Ask = func(_ context.Context, d string) bool { does = d; return false }
@@ -71,7 +74,7 @@ func TestTheQuestionSaysWhatGoingOnDoes(t *testing.T) {
 		t.Errorf("without a database: %q", got)
 	}
 	f.run(t, 1, "a")
-	if got := asked(f, releaseDir(t, "2", fake.Standard("2"))); got != "Centurion's database is backed up first, and the runs that wait are kept." {
+	if got := asked(f, releaseDir(t, "2", fake.Standard("2"))); got != kept {
 		t.Errorf("update: %q", got)
 	}
 	// Over a database that uninstall kept, a backup may not be needed.
@@ -79,12 +82,27 @@ func TestTheQuestionSaysWhatGoingOnDoes(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.answering(t, stopping, "")
-	if got := asked(f, releaseDir(t, "2", fake.Standard("2"))); got != "Centurion's database and the runs that wait are kept." {
+	if got := asked(f, releaseDir(t, "2", fake.Standard("2"))); got != kept {
 		t.Errorf("a kept database: %q", got)
 	}
 	back := twoReleases(t)
 	back.answering(t, stopping, "")
 	if got := asked(back, releaseDir(t, "1", schema("1", 1))); got != "Centurion's database is put back from the backup named above, and what stands now is set aside." {
 		t.Errorf("going back: %q", got)
+	}
+}
+
+// A name of another program is printed as one line, without its controls.
+func TestAWaitingWorkflowsNameIsPrintedPlain(t *testing.T) {
+	f := newFixture(t)
+	f.install(t, "1", full("1"))
+	f.answering(t, `{"name":"legatus/build\u001b[31m\nbroken","version":1,"folder":"`+folders.Path(f.home, "legatus")+
+		`/build","asks":true,"say":["x"],"waiting_runs":[{"run":"R-1","status":"waiting"}]}`, "")
+	said, err := f.update(t, func(*Installer) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(said, "\x1b") || strings.Contains(said, "\nbroken") {
+		t.Errorf("%q", said)
 	}
 }

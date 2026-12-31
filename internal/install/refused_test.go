@@ -65,9 +65,9 @@ func TestADaemonAtWorkRefusesBeforeTheDownloads(t *testing.T) {
 	}
 }
 
-// An update that stopped after lgs replaced itself leaves the new lgs with the
-// old tools. check says that, judges nothing by the new lgs's rules, and names
-// the step.
+// An update that stopped after lgs replaced itself leaves another lgs than the
+// tools' release. check says that, judges nothing by that lgs's rules, says what
+// it did not check, and names the step.
 func TestCheckAfterAnUpdateThatOnlyReplacedLgs(t *testing.T) {
 	f := newFixture(t)
 	f.install(t, "1", atWorkRelease())
@@ -81,28 +81,21 @@ func TestCheckAfterAnUpdateThatOnlyReplacedLgs(t *testing.T) {
 	write(t, f.path("centurion/config.toml"), DefaultConfig)
 	t.Setenv("FAKE_NO_DIGEST", "1")
 
-	check := func() string {
-		t.Helper()
-		before := f.files(t)
-		r, said := f.check(t, dir)
-		if len(r.Problems) != 0 {
-			t.Fatal(r.Problems)
-		}
-		if after := f.files(t); after != before {
-			t.Error("check changed the home")
-		}
-		for _, want := range []string{"the new lgs is in place", "still those of release 1", "Nothing is broken", "'lgs update'"} {
-			if !strings.Contains(said, want) {
-				t.Error(want, "is not said:\n"+said)
-			}
-		}
-		return said
+	before := f.files(t)
+	r, said := f.check(t, dir)
+	if len(r.Problems) != 0 || !r.Unfinished {
+		t.Fatal(r.Problems, r.Unfinished)
 	}
-	if said := check(); strings.Contains(said, "busy") {
-		t.Error(said)
+	if after := f.files(t); after != before {
+		t.Error("check changed the home")
 	}
-	held(t, f.path(engine+".serve.lock"))
-	if said := check(); !strings.Contains(said, "busy (armed_timer)") || !strings.Contains(said, "lost and still paid") {
+	for _, want := range []string{"another lgs is in place", "still those of release 1",
+		"The launchers, workflow tables and grants were not checked", "'lgs update'"} {
+		if !strings.Contains(said, want) {
+			t.Error(want, "is not said:\n"+said)
+		}
+	}
+	if strings.Contains(said, "Nothing is broken") {
 		t.Error(said)
 	}
 
@@ -110,8 +103,7 @@ func TestCheckAfterAnUpdateThatOnlyReplacedLgs(t *testing.T) {
 	if err := os.Remove(f.path("bin/forma")); err != nil {
 		t.Fatal(err)
 	}
-	r, said := f.check(t, dir)
-	if len(r.Problems) != 1 || strings.Contains(said, "Nothing is broken") {
-		t.Error(r.Problems, said)
+	if r, _ := f.check(t, dir); len(r.Problems) != 1 {
+		t.Error(r.Problems)
 	}
 }
