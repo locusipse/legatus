@@ -53,7 +53,7 @@ func (x *step) record() (any, error) {
 			at := records[u.ID]
 			// Only what the question listed: what counts as built can have changed
 			// since, as by a merge in a repository the build does not use.
-			if u.Repository != r.Name || !at.holds() || at.Commit == tip && !at.Amended || !slices.Contains(x.in.Only, u.Unit) {
+			if u.Repository != r.Name || !at.Holds() || at.Commit == tip && !at.Amended || !slices.Contains(x.in.Only, u.Unit) {
 				continue
 			}
 			evals, err := x.evals(u)
@@ -127,7 +127,7 @@ func (x *step) recorded(failures []Outcome, ran map[string]rerun) (map[string]an
 	for _, u := range x.all {
 		repo, refused := x.repo(u.Repository)
 		r := records[u.ID]
-		if refused != nil || !r.holds() {
+		if refused != nil || !r.Holds() {
 			continue
 		}
 		tip, err := x.tip(u.Repository)

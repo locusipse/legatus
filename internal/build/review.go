@@ -52,15 +52,8 @@ const (
 	// three second looks at theirs, 0.18 each.
 	reviewHoldUSD = 1.0
 
-	maxFindings  = 40
-	maxTitle     = 200
-	maxFound     = 1500
-	maxEvidence  = 6
-	maxEvidenced = 300
-	maxEvalSaid  = 500
-	// A quote with fewer letters and digits is in any spec by chance, and does
-	// not count.
-	minQuote = 12
+	maxFindings = 40
+	maxEvalSaid = 500
 )
 
 // A Span is what is reviewed of one repository: from where the build's branch
@@ -184,7 +177,7 @@ func (a Answer) Covers(ctx context.Context, tips map[string]string) (bool, error
 		}
 	}
 	for _, u := range a.Units {
-		if !u.Built.holds() || u.Built.Commit == "" {
+		if !u.Built.Holds() || u.Built.Commit == "" {
 			continue
 		}
 		tip := tips[u.Repository]
@@ -216,12 +209,6 @@ type reviewing struct {
 	asked []links.Asked // about those units, before
 }
 
-// A goneUnit is a unit the design no longer has, whose build is on a branch.
-type goneUnit struct {
-	Repository string `json:"repository"`
-	Unit       string `json:"unit"`
-}
-
 // removed finds the builds on the branches of units that the design no longer
 // has.
 func (r *reviewing) removed() ([]goneUnit, error) {
@@ -241,7 +228,7 @@ func (r *reviewing) removed() ([]goneUnit, error) {
 				continue
 			}
 			seen[id] = true
-			out = append(out, goneUnit{s.Repository, tool.Line(strings.TrimPrefix(subject, "Build: "), tool.MaxName)})
+			out = append(out, goneUnit{Repository: s.Repository, Unit: tool.Line(strings.TrimPrefix(subject, "Build: "), tool.MaxName)})
 		}
 	}
 	slices.SortFunc(out, func(a, b goneUnit) int {
@@ -407,7 +394,7 @@ func (r *reviewing) proven(on map[string]string) (failing, unknown, unjudged, no
 	}
 	holds := map[string]bool{}
 	for _, u := range r.a.Units {
-		holds[u.Unit] = u.Built.holds()
+		holds[u.Unit] = u.Built.Holds()
 	}
 	seen := map[string]bool{}
 	add := func(u *Unit, e Eval, shared bool) {
@@ -431,7 +418,7 @@ func (r *reviewing) proven(on map[string]string) (failing, unknown, unjudged, no
 		}
 	}
 	for _, u := range r.a.Units {
-		if !u.Built.holds() {
+		if !u.Built.Holds() {
 			continue
 		}
 		for _, e := range u.Evals {
@@ -525,27 +512,6 @@ func roomsAt(shift int) rooms {
 	return rooms{reviewDiff >> shift, reviewSpecs >> shift, reviewEvals >> shift, reviewOpened >> shift, maxListing >> shift}
 }
 
-// named adds name to a list while it has room for it.
-func named(list *[]string, more *int, size *int, limit int, name string) {
-	if *size += len(name) + 3; *size > limit {
-		*more++
-		return
-	}
-	*list = append(*list, name)
-}
-
-// capped is a list as far as it fits, with how many names it leaves out.
-func capped(list []string) []string {
-	out, more, size := []string{}, 0, 0
-	for _, name := range list {
-		named(&out, &more, &size, maxListing, tool.Line(name, maxEvidenced))
-	}
-	if more > 0 {
-		out = append(out, fmt.Sprintf("and %d more", more))
-	}
-	return out
-}
-
 // difference fills in what changed in a span, with room bytes of the
 // difference left and listing bytes for names, and gives every file that is
 // left out. A submodule that moved is changed, whatever the repository says to
@@ -633,14 +599,6 @@ func (r *reviewing) results(u *Unit) []reviewedEval {
 		out = append(out, reviewedEval{e.ID, cut(e.Text, maxEvalSaid), x.Status, cut(x.Detail, maxEvalSaid)})
 	}
 	return out
-}
-
-// cut is at most n bytes of s, with no half of a character.
-func cut(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return strings.ToValidUTF8(s[:n], "") + " ..."
 }
 
 // encoded is a step's answer as it is written.
@@ -796,52 +754,6 @@ func (f ref) said() string {
 	return f.Repository + ": " + f.Path
 }
 
-// The kinds of a finding.
-const (
-	KindCode    = "code"    // the code of one unit breaks a line of its spec
-	KindDesign  = "design"  // about the design
-	KindBetween = "between" // between units, and undecided
-)
-
-// Evidence is what shows a finding.
-type Evidence struct {
-	File string `json:"file"`
-	What string `json:"what"`
-}
-
-// A Finding is one finding of a reviewer. Kind and Note are decided here, not
-// by the reviewer.
-type Finding struct {
-	ID       string     `json:"id,omitempty"` // by which a later reviewer names it
-	Units    []string   `json:"units"`
-	Blocking bool       `json:"blocking"`
-	Title    string     `json:"title"`
-	Detail   string     `json:"detail"`
-	Evidence []Evidence `json:"evidence"`
-	Quote    string     `json:"quote"`
-	Plan     string     `json:"plan,omitempty"` // of the patch, as the reviewer has it
-	Kind     string     `json:"kind,omitempty"`
-	Note     string     `json:"note,omitempty"`
-	Left     string     `json:"left,omitempty"` // why a patch of it was not made, when one was tried
-	// Repeats is the name of what was asked before that the reviewer says it is.
-	Repeats string `json:"repeats,omitempty"`
-	// Of one that a person decides: how it stands when it was asked before, what
-	// the person said when it was turned down, the name it is asked by, the
-	// commits it was found at, what is asked, and the units when it names none.
-	Standing string   `json:"standing,omitempty"`
-	Said     string   `json:"said,omitempty"`
-	Asked    string   `json:"asked,omitempty"`
-	At       string   `json:"at,omitempty"`
-	Draft    *Draft   `json:"draft,omitempty"`
-	About    []string `json:"about,omitempty"`
-}
-
-// same reports whether two findings are one: the same words of the same units.
-func (f Finding) same(g Finding) bool {
-	sorted := func(units []string) []string { s := slices.Clone(units); slices.Sort(s); return s }
-	return f.Title == g.Title && f.Detail == g.Detail && slices.Equal(sorted(f.Units), sorted(g.Units))
-}
-
 // An openFinding is one that was reported and not fixed, as a later reviewer is
 // told of it.
 type openFinding struct {
@@ -851,134 +763,6 @@ type openFinding struct {
 	Detail string   `json:"detail"`
 	// A person has committed since: the reviewer says whether it is gone.
 	Changed bool `json:"changed,omitempty"`
-}
-
-// spaced is a text with every run of white space as one space.
-func spaced(s string) string { return strings.Join(strings.Fields(s), " ") }
-
-func wordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
-
-// passages are the lines a quote can be of: each paragraph, list item and row
-// of a table of a spec, as one line. Headings, fences and the rulings of tables
-// are none.
-func passages(spec string) []string {
-	var out []string
-	var current []string
-	end := func() {
-		if len(current) > 0 {
-			out, current = append(out, spaced(strings.Join(current, " "))), nil
-		}
-	}
-	for _, line := range strings.Split(spec, "\n") {
-		t := strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(t, "#") || strings.HasPrefix(t, "```") || !strings.ContainsFunc(t, wordRune):
-			end()
-		case strings.HasPrefix(t, "|"):
-			end()
-			out = append(out, spaced(t))
-		default:
-			if listed(t) {
-				end()
-			}
-			current = append(current, t)
-		}
-	}
-	end()
-	return out
-}
-
-// listed says whether a line starts an item of a list.
-func listed(t string) bool {
-	if strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "* ") || strings.HasPrefix(t, "+ ") {
-		return true
-	}
-	rest := strings.TrimLeft(t, "0123456789")
-	return len(rest) < len(t) && (strings.HasPrefix(rest, ". ") || strings.HasPrefix(rest, ") "))
-}
-
-// wholly says whether quote is in passage with no word of it cut at an end.
-func wholly(passage, quote string) bool {
-	first, _ := utf8.DecodeRuneInString(quote)
-	last, _ := utf8.DecodeLastRuneInString(quote)
-	for from := 0; ; from++ {
-		i := strings.Index(passage[from:], quote)
-		if i < 0 {
-			return false
-		}
-		from += i
-		before, _ := utf8.DecodeLastRuneInString(passage[:from])
-		after, _ := utf8.DecodeRuneInString(passage[from+len(quote):])
-		if !(wordRune(first) && wordRune(before)) && !(wordRune(last) && wordRune(after)) {
-			return true
-		}
-	}
-}
-
-// quoted says whether a quote is long enough to count, and whether it is words
-// of one passage of the spec, as it is or without the marks around it.
-func quoted(spec, quote string) (long, found bool) {
-	forms := []string{spaced(quote)}
-	for _, marks := range [][2]string{{`"`, `"`}, {"'", "'"}, {"`", "`"}, {"“", "”"}, {"‘", "’"}} {
-		if q := forms[0]; len(q) >= len(marks[0])+len(marks[1]) && strings.HasPrefix(q, marks[0]) && strings.HasSuffix(q, marks[1]) {
-			forms = append(forms, strings.TrimSpace(q[len(marks[0]):len(q)-len(marks[1])]))
-			break
-		}
-	}
-	in := passages(spec)
-	for _, q := range forms {
-		n := 0
-		for _, r := range q {
-			if wordRune(r) {
-				n++
-			}
-		}
-		if n < minQuote {
-			continue
-		}
-		long = true
-		if slices.ContainsFunc(in, func(p string) bool { return wholly(p, q) }) {
-			return true, true
-		}
-	}
-	return long, false
-}
-
-// judged says what a finding is, by the specs of the units of the review.
-func judged(f Finding, specs map[string]string) Finding {
-	line := func(s string, n int) string { return tool.Line(s, n) }
-	units, unknown := []string{}, []string{}
-	for _, name := range f.Units {
-		switch _, ok := specs[name]; {
-		case slices.Contains(units, name):
-		case ok:
-			units = append(units, name)
-		default:
-			unknown = append(unknown, line(name, tool.MaxName))
-		}
-	}
-	out := Finding{Units: units, Blocking: f.Blocking, Title: line(f.Title, maxTitle), Detail: line(f.Detail, maxFound),
-		Evidence: []Evidence{}, Quote: line(f.Quote, maxFound),
-		Plan: line(f.Plan, maxFound), Kind: KindDesign, Repeats: line(f.Repeats, tool.MaxName)}
-	for i, e := range f.Evidence {
-		if i < maxEvidence {
-			out.Evidence = append(out.Evidence, Evidence{line(e.File, maxEvidenced), line(e.What, maxEvidenced)})
-		}
-	}
-	switch {
-	case len(unknown) > 0:
-		out.Note = "it names " + strings.Join(unknown, ", ") + ", which this review holds no unit of"
-	case len(units) > 1:
-		out.Kind = KindBetween
-	case len(units) == 1:
-		switch long, found := quoted(specs[units[0]], f.Quote); {
-		case found:
-			out.Kind = KindCode
-		case long:
-			out.Note = "the quoted line is not in the spec of " + units[0]
-		}
-	}
-	return out
 }
 
 // unasked says, of each finding whose code no repository of the review holds,
@@ -1010,140 +794,6 @@ func (r *reviewing) unasked(findings []Finding) map[string]string {
 			"and check out your own branch again", strings.Join(f.Units, ", "), strings.Join(branches, ", "))
 	}
 	return out
-}
-
-// A verdict is what a review comes to.
-type verdict struct {
-	Ready bool     `json:"ready"`
-	Why   string   `json:"why"` // why it is not ready
-	Lines []string `json:"lines"`
-}
-
-// evidence is what a review comes to besides its findings.
-type evidence struct {
-	notShown, failing, unknown, unjudged, notRun []string
-	broken                                       []string // units not checked, or failing, with a patched unit they require
-	open, unfollowed                             []string // what Forma holds and no finding here is
-	gone                                         []goneUnit
-	cut                                          int               // blocking findings that were found and are not here
-	unasked                                      map[string]string // by finding ID, how one no reviewer is asked of leaves
-}
-
-// reviewSaid words a review of these findings, the blocking first, of which
-// the first listed are written out: what keeps the branch from being ready, the
-// findings, and what the review was not shown.
-func reviewSaid(findings []Finding, listed int, e evidence) verdict {
-	blocking := 0
-	for _, f := range findings {
-		if f.Blocking {
-			blocking++
-		}
-	}
-	var reasons []string
-	if len(e.failing) > 0 {
-		reasons = append(reasons, "an eval does not pass on the final code ("+strings.Join(capped(e.failing), ", ")+")")
-	}
-	if len(e.unknown) > 0 {
-		reasons = append(reasons, "it is not known whether the evals pass on the final code ("+strings.Join(capped(e.unknown), ", ")+")")
-	}
-	if len(e.broken) > 0 {
-		reasons = append(reasons, "a unit that requires a patched one was not checked, or does not pass, with it ("+strings.Join(capped(e.broken), ", ")+")")
-	}
-	if len(e.open) > 0 {
-		reasons = append(reasons, "what was asked in Forma is not decided ("+strings.Join(capped(e.open), ", ")+")")
-	}
-	if len(e.unfollowed) > 0 {
-		reasons = append(reasons, "the change that follows from an answer in Forma is not made ("+strings.Join(capped(e.unfollowed), ", ")+")")
-	}
-	if len(e.notShown) > 0 {
-		reasons = append(reasons, "part of the branch was not shown to the reviewer (named at the end)")
-	}
-	if e.cut > 0 {
-		reasons = append(reasons, "the review found "+count(e.cut, "more blocking finding")+" than are kept, and is made again")
-	}
-	v := verdict{Ready: blocking == 0 && len(reasons) == 0}
-	switch {
-	case v.Ready:
-		v.Lines = []string{"Review: no blocking finding."}
-	case blocking > 0:
-		v.Why = strings.Join(append([]string{count(blocking, "blocking finding")}, reasons...), "; ")
-		v.Lines = []string{"Review: the branch is not ready to merge: " + v.Why + "."}
-	default:
-		v.Why = "no blocking finding in what it was shown, but " + strings.Join(reasons, "; ")
-		v.Lines = []string{"Review: no blocking finding in what it was shown, but the branch is not ready to merge: " + strings.Join(reasons, "; ") + "."}
-	}
-	head, held := "", held(findings)
-	for _, f := range findings[:listed] {
-		now := "Other findings:"
-		switch {
-		case f.Blocking:
-			now = "Blocking:"
-		case f.Standing == standsDown:
-			now = "Turned down before, so they block nothing:"
-		}
-		if now != head {
-			head = now
-			v.Lines = append(v.Lines, head)
-		}
-		of := strings.Join(f.Units, ", ")
-		var what string
-		switch f.Kind {
-		case KindCode:
-			what = "the code of " + of + " breaks its spec"
-		case KindBetween:
-			what = "between units: " + of
-		default:
-			what = "about the design"
-			if of != "" {
-				what += ": " + of
-			}
-		}
-		v.Lines = append(v.Lines, fmt.Sprintf("- %s (%s)", f.Title, what))
-		if f.Detail != "" {
-			v.Lines = append(v.Lines, "  "+f.Detail)
-		}
-		if f.Kind == KindCode {
-			v.Lines = append(v.Lines, "  The spec says: "+f.Quote)
-		}
-		for _, e := range f.Evidence {
-			v.Lines = append(v.Lines, "  In "+e.File+": "+e.What)
-		}
-		if f.Note != "" {
-			v.Lines = append(v.Lines, "  Note: "+f.Note+".")
-		}
-		switch {
-		case f.Standing == standsDown:
-			v.Lines = append(v.Lines, "  In Forma: "+f.Asked+": "+f.Said)
-		case f.Standing == standsDecided:
-			v.Lines = append(v.Lines, "  Decided in Forma, and the change is not made: "+f.Asked)
-		case designed(f) && f.Asked != "":
-			v.Lines = append(v.Lines, "  For you to decide in Forma: "+f.Asked)
-		case fixable(f) && held[f.Units[0]]:
-			v.Lines = append(v.Lines, "  It is patched once you have decided what is asked about "+f.Units[0]+".")
-		case f.Blocking && e.unasked[f.ID] != "":
-			v.Lines = append(v.Lines, "  Note: "+e.unasked[f.ID]+".")
-		}
-	}
-	if over := len(findings) - listed; over > 0 {
-		v.Lines = append(v.Lines, fmt.Sprintf("%d more findings are not listed.", over))
-	}
-	if len(e.unjudged) > 0 {
-		v.Lines = append(v.Lines, "These evals are judged, and no judgement of the code as it is stands: "+strings.Join(capped(e.unjudged), ", "))
-	}
-	if len(e.notRun) > 0 {
-		v.Lines = append(v.Lines, "These evals cannot be run, and are not checked: "+strings.Join(capped(e.notRun), ", "))
-	}
-	if len(e.gone) > 0 {
-		var names []string
-		for _, u := range e.gone {
-			names = append(names, u.Unit+" ("+u.Repository+")")
-		}
-		v.Lines = append(v.Lines, "The design no longer has these units, and the branch holds builds of them: "+strings.Join(capped(names), ", "))
-	}
-	if len(e.notShown) > 0 {
-		v.Lines = append(v.Lines, "The review was not shown: "+strings.Join(capped(e.notShown), ", "))
-	}
-	return v
 }
 
 // review loads the design at the commits of the spans.
@@ -1234,7 +884,7 @@ func (x *step) reviewLook() (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	for i, f := range owed.findings() {
+	for i, f := range owed.All() {
 		if f.Blocking {
 			r.open = append(r.open, openFinding{f.ID, f.Units, f.Title, f.Detail, i >= len(owed.Stays)})
 		}
@@ -1270,7 +920,7 @@ func (x *step) reviewSettle() (any, error) {
 	specs := r.specs()
 	for _, a := range x.in.Looks {
 		if a.Index >= 0 && a.Index < len(x.in.Findings) {
-			x.in.Findings[a.Index] = x.in.Findings[a.Index].lookedAt(a, specs)
+			x.in.Findings[a.Index] = x.in.Findings[a.Index].LookedAt(a, specs)
 		}
 	}
 	owed, err := r.a.Owes(x.ctx, x.in.Prior, r.spans, x.in.Did, r.asked)
@@ -1299,7 +949,7 @@ func (x *step) reviewSettle() (any, error) {
 			if !x.in.Sorted {
 				f = judged(f, specs)
 			}
-			if f = f.stands(r.a.Units, r.asked); !slices.ContainsFunc(open, func(o Finding) bool { return f.same(o) && (o.Blocking || !f.Blocking) }) {
+			if f = f.Stands(r.a.Units, r.asked); !slices.ContainsFunc(open, func(o Finding) bool { return f.Same(o) && (o.Blocking || !f.Blocking) }) {
 				findings = append(findings, f)
 			}
 		}
@@ -1330,19 +980,19 @@ func (x *step) reviewSettle() (any, error) {
 			findings[i].ID = "F" + strconv.Itoa(last)
 		}
 	}
-	said := evidence{notShown: notShown, gone: r.gone, unasked: r.unasked(findings)}
+	said := evidence{NotShown: notShown, Gone: r.gone, Unasked: r.unasked(findings)}
 	if x.in.Again && x.in.Prior != nil {
-		said.cut = x.in.Prior.Cut
+		said.Cut = x.in.Prior.Cut
 	}
 	for _, p := range owed.Patches {
 		for _, name := range p.Unchecked {
-			if line := tool.Line(name, maxEvidenced); !slices.Contains(said.broken, line) {
-				said.broken = append(said.broken, line)
+			if line := tool.Line(name, maxEvidenced); !slices.Contains(said.Broken, line) {
+				said.Broken = append(said.Broken, line)
 			}
 		}
 	}
-	said.failing, said.unknown, said.unjudged, said.notRun = r.proven(x.in.RecordedTips)
-	said.open, said.unfollowed = besides(owed.Open, findings), besides(owed.Unfollowed, findings)
+	said.Failing, said.Unknown, said.Unjudged, said.NotRun = r.proven(x.in.RecordedTips)
+	said.Open, said.Unfollowed = besides(owed.Open, findings), besides(owed.Unfollowed, findings)
 	units := []string{}
 	for _, u := range r.units {
 		units = append(units, u.Unit)
@@ -1359,7 +1009,7 @@ func (x *step) reviewSettle() (any, error) {
 	// Fewer findings are written out while the answer is too large.
 	for listed := min(len(findings), maxFindings); ; listed-- {
 		v := reviewSaid(findings, listed, said)
-		cut := said.cut
+		cut := said.Cut
 		for _, f := range findings[listed:] {
 			if f.Blocking {
 				cut++
@@ -1375,9 +1025,9 @@ func (x *step) reviewSettle() (any, error) {
 		}
 		answer := map[string]any{"findings": findings[:listed], "not_shown": capped(notShown), "keys": keys, "seen": seen,
 			"lines": v.Lines, "ready": v.Ready, "why": v.Why, "units": units, "fix": fix,
-			"waits": owed.waits(), "open": append([]string{}, owed.Open...), "cut": cut,
+			"waits": owed.Waits(), "open": append([]string{}, owed.Open...), "cut": cut,
 			// Whether checking the evals again could change the verdict.
-			"evals_open": len(said.failing)+len(said.unknown) > 0}
+			"evals_open": len(said.Failing)+len(said.Unknown) > 0}
 		text, err := encoded(answer)
 		if err != nil {
 			return nil, err

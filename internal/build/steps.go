@@ -176,7 +176,7 @@ func (x *step) held(u *Unit) (bool, error) {
 		return false, nil
 	}
 	records, err := x.records("", "")
-	return records[u.ID].holds(), err
+	return records[u.ID].Holds(), err
 }
 
 // evals is the evals a build of u runs or skips as things stand: its own, where
@@ -643,7 +643,7 @@ func (x *step) commitOnce(u *Unit, repo Repo, in outcomes, rechecked bool) (stri
 	}
 	// A patch is there when the unit has a commit after the one it patched,
 	// and that commit answers what this one does: not one a person amended.
-	if r := records[u.ID]; r.holds() && r.Commit != x.in.Was {
+	if r := records[u.ID]; r.Holds() && r.Commit != x.in.Was {
 		ours := true
 		if titles != nil {
 			if ours, err = answers(x.ctx, repo.Dir, r.Commit, titles...); err != nil {
@@ -726,7 +726,7 @@ func (x *step) commitOnce(u *Unit, repo Repo, in outcomes, rechecked bool) (stri
 		return "", nil, err
 	}
 	for _, other := range x.all {
-		if other != u && other.Repository == u.Repository && records[other.ID].holds() && len(after[other.ID].Undone) > 0 {
+		if other != u && other.Repository == u.Repository && records[other.ID].Holds() && len(after[other.ID].Undone) > 0 {
 			return "", not("undoes", "it removes or reverts what "+other.Unit+" built: "+strings.Join(after[other.ID].Undone, ", ")), nil
 		}
 	}

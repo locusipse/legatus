@@ -98,26 +98,6 @@ type Planned struct {
 	Bases map[string]string `json:"bases,omitempty"`
 }
 
-// Recorded is what is kept of a review whose branches are as it read them.
-type Recorded struct {
-	Graph    string            `json:"graph"`
-	Tips     map[string]string `json:"tips"`
-	Findings []Finding         `json:"findings"`
-	// Whether an eval did not pass, or was not known to, on the final code.
-	EvalsOpen bool `json:"evals_open"`
-	// The key of each unit as it was read: a unit with another has changed.
-	Keys map[string]string `json:"keys,omitempty"`
-	// The commit each repository stood at, also one the review read nothing of,
-	// as one that was merged: what comes after it is new to the review.
-	Seen map[string]string `json:"seen,omitempty"`
-	// The names of what waited in Forma.
-	Waits []string `json:"waits,omitempty"`
-	// Those of them that were not decided: the change of the others was not made.
-	Open []string `json:"open,omitempty"`
-	// How many blocking findings there were beside those kept here.
-	Cut int `json:"cut,omitempty"`
-}
-
 func (x *step) bases() map[string]string {
 	out := map[string]string{}
 	for _, r := range x.u.Repositories {
@@ -211,7 +191,7 @@ func (x *step) plan() (any, error) {
 	reasons := map[string]string{}
 	for _, u := range x.all {
 		selected := slices.Contains(x.u.Selected, u.Unit)
-		if u.Built.holds() {
+		if u.Built.Holds() {
 			// What was built before, anywhere in the project, is checked again at
 			// the end.
 			if _, no := x.repo(u.Repository); no == nil {
@@ -316,7 +296,7 @@ func (x *step) plan() (any, error) {
 	case why != "":
 		return refusal("unprofiled", why)
 	}
-	cost += followUp(pending) + triedBefore(owed.patchable())
+	cost += followUp(pending) + triedBefore(owed.ToPatch())
 	return Planned{
 		Summary: summary, Cost: cost + "\n\nApprove to start.", Graph: x.u.Graph, Branch: branch,
 		Repositories: repositories, Stages: x.stages(waves), Only: only,
@@ -329,7 +309,7 @@ func (x *step) plan() (any, error) {
 func (x *step) commands(units []*Unit) []string {
 	there := map[string]bool{}
 	for _, u := range x.all {
-		there[u.Unit] = u.Built.holds()
+		there[u.Unit] = u.Built.Holds()
 	}
 	var out []string
 	for _, u := range units {
@@ -395,7 +375,7 @@ func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, bran
 	lines = append(lines, "", fmt.Sprintf("On those branches: %s.", cut(strings.Join(names, ", "), maxListing)))
 	if fix {
 		lines = append(lines, "", "To be patched:")
-		for _, f := range owed.patchable() {
+		for _, f := range owed.ToPatch() {
 			// Only of a unit whose commands the run has: the others stay.
 			if slices.ContainsFunc(again, func(u *Unit) bool { return u.Unit == f.Units[0] }) {
 				line := fmt.Sprintf("  %s: %s", f.Units[0], tool.Quoted(f.Title))
@@ -460,7 +440,7 @@ func (x *step) reviewOnly(built int, unmerged []Span, units, again []*Unit, bran
 	// A recorded review that is fixed from lists them above.
 	tried := ""
 	if !fix {
-		tried = triedBefore(owed.patchable())
+		tried = triedBefore(owed.ToPatch())
 	}
 	switch why, err := x.unprofiled(); {
 	case err != nil:
@@ -664,7 +644,7 @@ func (x *step) summary(waves [][]*Unit, again []*Unit, notAgain int, reasons map
 	// is built outside the node that is named.
 	there := map[string]bool{}
 	for _, u := range x.all {
-		if u.Built.holds() {
+		if u.Built.Holds() {
 			there[u.Unit] = true
 		}
 	}

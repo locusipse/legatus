@@ -25,15 +25,15 @@ func TestWhatABranchOwes(t *testing.T) {
 	between := Finding{Units: []string{"a", "x"}, Blocking: true, Title: "between", Kind: KindBetween}
 	all := []Finding{code, design, between}
 	// b built on the commit that built a, before any patch of it.
-	built := commit{hash: "a0", unit: "ID-a", key: "1"}
+	built := commit{Hash: "a0", Unit: "ID-a", Key: "1"}
 	patch := func(hash string, titles ...string) commit {
-		c := commit{hash: hash, unit: "ID-a", key: "1"}
+		c := commit{Hash: hash, Unit: "ID-a", Key: "1"}
 		for _, title := range titles {
-			c.findings = append(c.findings, strconv.Quote(title))
+			c.Findings = append(c.Findings, strconv.Quote(title))
 		}
 		return c
 	}
-	person := commit{hash: "p"}
+	person := commit{Hash: "p"}
 	titles := func(findings []Finding) string {
 		var out []string
 		for _, f := range findings {
@@ -60,14 +60,14 @@ func TestWhatABranchOwes(t *testing.T) {
 		owed, changed string
 	}{
 		"nothing since":         {keys: keys, stays: "code design between"},
-		"a build's commits":     {keys: keys, history: since{commits: []commit{{hash: "c", unit: "ID-x", key: "1"}}}, stays: "code design between"},
-		"a patch of it":         {keys: keys, history: since{commits: []commit{patch("c", "code")}}, stays: "design between"},
-		"a patch of another":    {keys: keys, history: since{commits: []commit{patch("c", "other")}}, stays: "code design between"},
-		"a person's commit":     {keys: keys, history: since{commits: []commit{person}}, asked: "code design between"},
-		"a patch and a person":  {keys: keys, history: since{commits: []commit{person, patch("c", "code")}}, asked: "design between"},
-		"the commits rewritten": {keys: keys, history: since{rewritten: true}, asked: "code design between"},
+		"a build's commits":     {keys: keys, history: since{Commits: []commit{{Hash: "c", Unit: "ID-x", Key: "1"}}}, stays: "code design between"},
+		"a patch of it":         {keys: keys, history: since{Commits: []commit{patch("c", "code")}}, stays: "design between"},
+		"a patch of another":    {keys: keys, history: since{Commits: []commit{patch("c", "other")}}, stays: "code design between"},
+		"a person's commit":     {keys: keys, history: since{Commits: []commit{person}}, asked: "code design between"},
+		"a patch and a person":  {keys: keys, history: since{Commits: []commit{person, patch("c", "code")}}, asked: "design between"},
+		"the commits rewritten": {keys: keys, history: since{Rewritten: true}, asked: "code design between"},
 		// No reviewer can look into a repository that is not in the review.
-		"a person's, not reviewed":               {keys: keys, history: since{commits: []commit{person}}, gone: true, stays: "code design between"},
+		"a person's, not reviewed":               {keys: keys, history: since{Commits: []commit{person}}, gone: true, stays: "code design between"},
 		"the design of a unit":                   {keys: map[string]string{"a": "0", "x": "1"}},
 		"the design of another":                  {keys: map[string]string{"a": "1", "x": "0"}, stays: "code design"},
 		"merged, with what requires it unmerged": {keys: keys, merged: []string{"a", "x"}, stays: "code design between"},
@@ -86,8 +86,8 @@ func TestWhatABranchOwes(t *testing.T) {
 		"two patches":             {keys: keys, stays: "code design between", log: []commit{patch("d", "code"), patch("c", "code"), built}, owed: "a d", changed: "a"},
 		"two, checked with both":  {keys: keys, stays: "code design between", log: []commit{patch("d", "code"), patch("c", "code"), built}, did: checked("built", "d")},
 		"two, checked with one":   {keys: keys, stays: "code design between", log: []commit{patch("d", "code"), patch("c", "code"), built}, did: checked("holds", "c"), owed: "a d"},
-		"a patch of an old unit":  {keys: keys, stays: "code design between", log: []commit{{hash: "c", unit: "ID-a", key: "0", findings: []string{`"code"`}}}},
-		"nothing requires it":     {keys: keys, stays: "code design between", log: []commit{{hash: "c", unit: "ID-x", key: "1", findings: []string{`"code"`}}}},
+		"a patch of an old unit":  {keys: keys, stays: "code design between", log: []commit{{Hash: "c", Unit: "ID-a", Key: "0", Findings: []string{`"code"`}}}},
+		"nothing requires it":     {keys: keys, stays: "code design between", log: []commit{{Hash: "c", Unit: "ID-x", Key: "1", Findings: []string{`"code"`}}}},
 		"merged with what reads":  {keys: keys, log: []commit{patch("c", "code"), built}, merged: []string{"a", "b"}, landed: true, stays: "between"},
 		"merged, what reads not":  {keys: keys, log: []commit{patch("c", "code"), built}, merged: []string{"a"}, landed: true, stays: "code design between", owed: "a c"},
 		"what reads it is merged": {keys: keys, log: []commit{patch("c", "code"), built}, merged: []string{"b"}, stays: "code design between", owed: "a c"},
@@ -101,7 +101,7 @@ func TestWhatABranchOwes(t *testing.T) {
 			if titles(stays) != c.stays || titles(asked) != c.asked {
 				t.Errorf("stays %q, asked %q", titles(stays), titles(asked))
 			}
-			at := func(hash string) int { return slices.IndexFunc(c.log, func(x commit) bool { return x.hash == hash }) }
+			at := func(hash string) int { return slices.IndexFunc(c.log, func(x commit) bool { return x.Hash == hash }) }
 			has := func(_, of, in string) bool { return at(in) >= 0 && at(of) >= at(in) }
 			var owed, changed []string
 			for _, p := range owedPatches(units, map[string][]commit{"desk": c.log}, c.did, merged, has, func(string, string) bool { return c.landed }) {
@@ -124,8 +124,8 @@ func TestFindingsOfOneTitle(t *testing.T) {
 	u.Built.State = stateBuilt
 	same := Finding{Units: []string{"a"}, Blocking: true, Title: "same", Kind: KindCode}
 	for lines, want := range map[int]int{1: 2, 2: 0} {
-		c := commit{hash: "c", unit: "ID-a", key: "1", findings: slices.Repeat([]string{`"same"`}, lines)}
-		stays, _ := owedFindings([]Finding{same, same}, nil, []*Unit{u}, nil, map[string]since{"desk": {commits: []commit{c}}}, nil)
+		c := commit{Hash: "c", Unit: "ID-a", Key: "1", Findings: slices.Repeat([]string{`"same"`}, lines)}
+		stays, _ := owedFindings([]Finding{same, same}, nil, []*Unit{u}, nil, map[string]since{"desk": {Commits: []commit{c}}}, nil)
 		if len(stays) != want {
 			t.Errorf("%d lines: %d stay", lines, len(stays))
 		}
