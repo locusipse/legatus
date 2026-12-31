@@ -1,10 +1,10 @@
 package install
 
-// Before an update or a going back changes anything, the Centurion it brings is
-// asked what of the installed workflows it would not run: it reads them and
-// changes nothing. A person's workflow that would stop, one that could not be
-// checked, and a check that could not be made are for the person to decide on.
-// Nothing holds an update up for good: the person can always go on.
+// Before an update or a going back changes anything, the Centurion it brings
+// checks the installed workflows: it reads them and changes nothing. It says of
+// each whether a person has to decide on it, and in which words. A check that
+// could not be made is for the person to decide on too. Nothing holds an update
+// up for good: the person can always go on.
 
 import (
 	"context"
@@ -32,11 +32,11 @@ const checkFormat = "centurion.workflow-check.v1"
 // checkWait is how long a check may take: it copies the database.
 const checkWait = 5 * time.Minute
 
-// The most of one text of the check that is said, and the most lines of each
-// part.
+// The most of one text of another program that is said. A line of the check is
+// Centurion's own wording and is given more room.
 const (
 	saidBytes = 400
-	saidLines = 40
+	lineBytes = 4000
 )
 
 // GoOnEnv, set to 1, says what --go-on says. An lgs passes it on to the one it
@@ -46,41 +46,54 @@ const GoOnEnv = "LGS_GO_ON"
 // ErrNotGoneOn means an update was not made because of what it would stop.
 var ErrNotGoneOn = errors.New("nothing was changed")
 
-type finding struct {
-	Finding string
-	Tool    string
-	Before  string
-	Stops   bool
-	What    string
+// An answer is what the check says of one thing: whether a person has to decide
+// on it, and the lines to print.
+type answer struct {
+	Asks *bool
+	Say  []string
 }
 
 type checkedWorkflow struct {
-	Name     string
-	Version  int
-	Folder   string
-	Digest   string
-	Verdict  string
-	Why      string
-	Findings []finding
-	Waiting  []struct{ Run, Status string } `json:"waiting_runs"`
+	answer
+	Name    string
+	Version int
+	Folder  string
+	Digest  string
+	Waiting []struct{ Run, Status string } `json:"waiting_runs"`
 }
 
 type checkAnswer struct {
 	Format    string
 	Workflows []checkedWorkflow
-	Unread    []struct{ Folder, Why string }
-	Installed *struct {
-		State, Why string
-		Workflows  []checkedWorkflow
+	Unread    []struct {
+		answer
+		Folder string
 	}
+	Installed *struct {
+		answer
+		Workflows []checkedWorkflow
+	}
+}
+
+// whole says whether every list is there, and every item says both.
+func (a checkAnswer) whole() bool {
+	if a.Installed == nil || a.Workflows == nil || a.Unread == nil || a.Installed.Workflows == nil {
+		return false
+	}
+	all := []answer{a.Installed.answer}
+	for _, w := range append(slices.Clone(a.Workflows), a.Installed.Workflows...) {
+		all = append(all, w.answer)
+	}
+	for _, u := range a.Unread {
+		all = append(all, u.answer)
+	}
+	return !slices.ContainsFunc(all, func(x answer) bool { return x.Asks == nil || x.Say == nil })
 }
 
 // A report is what is said of a check. ask is true when a person has to decide.
 type report struct {
 	lines []string
 	ask   bool
-	// ownStops says that a workflow the update replaces would stop.
-	ownStops bool
 }
 
 // toolsChange says whether what is installed has to be checked before release m
@@ -191,35 +204,21 @@ func (in *Installer) checkTools(ctx context.Context, old manifest.Manifest, m re
 	}
 	var out, said strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &said
-	// The exit status says only part of it: the answer is read, and a status
-	// that nothing in it explains is no answer.
+	// It exits 1 when something stops or could not be checked; the answer says
+	// what that means here.
 	ran := cmd.Run()
 	var a checkAnswer
-	if json.Unmarshal([]byte(out.String()), &a) != nil || a.Format != checkFormat || a.Installed == nil {
-		why := strings.TrimSpace(said.String())
-		if why == "" && ran != nil {
-			why = ran.Error()
-		}
-		if why == "" {
-			why = "its answer is not one lgs reads"
-		}
-		return report{}, errors.New(why)
-	}
-	missing := a.Workflows == nil || a.Unread == nil ||
-		(a.Installed.State == "read" && a.Installed.Workflows == nil)
-	if missing {
-		return report{}, errors.New("its answer lacks a list of what was checked")
-	}
-	r := in.reportOf(a, m.Release, in.setOf(ctx, old, tmp))
 	var exit *exec.ExitError
-	switch {
-	case ran == nil:
-	case errors.As(ran, &exit) && exit.ExitCode() == 1 && r.ask:
-	case errors.As(ran, &exit) && exit.ExitCode() == 1 && r.ownStops:
-	default:
-		return report{}, fmt.Errorf("it ended with %w, which nothing in its answer explains", ran)
+	switch err := json.Unmarshal([]byte(out.String()), &a); {
+	case ran != nil && (!errors.As(ran, &exit) || exit.ExitCode() != 1):
+		return report{}, fmt.Errorf("%w %s", ran, said.String())
+	case err != nil || a.Format != checkFormat || !a.whole():
+		if why := strings.TrimSpace(said.String()); why != "" {
+			return report{}, errors.New(why)
+		}
+		return report{}, errors.New("its answer does not say of everything whether it has to be decided on")
 	}
-	return r, nil
+	return in.reportOf(a, m.Release, in.setOf(ctx, old, tmp)), nil
 }
 
 // theSet is what lgs knows of the workflows it and the tools installed: the
@@ -294,118 +293,60 @@ func (in *Installer) of(set theSet, w checkedWorkflow) (own, byName bool) {
 	return own, own
 }
 
-// reportOf words an answer.
+// reportOf is what is said of a whole answer: Centurion's lines, and of the
+// workflows the update replaces only the runs that wait on them.
 func (in *Installer) reportOf(a checkAnswer, rel string, set theSet) report {
-	var stops, unsure, due, waits, taken []string
-	ownStops := false
-	line := func(s string) string { return tool.Line(s, saidBytes) }
-	runs := func(w checkedWorkflow) string {
-		var out []string
-		for _, r := range w.Waiting {
-			out = append(out, r.Run+" ("+r.Status+")")
-		}
-		return strings.Join(out, ", ")
-	}
-	add := func(list *[]string, s string) {
-		if s = line(s); !slices.Contains(*list, s) {
-			*list = append(*list, s)
+	var decide, know, waits, taken []string
+	ask := false
+	add := func(list *[]string, lines ...string) {
+		for _, l := range lines {
+			if l = tool.Line(l, lineBytes); !slices.Contains(*list, l) {
+				*list = append(*list, l)
+			}
 		}
 	}
-	one := func(w checkedWorkflow) {
-		name := fmt.Sprintf("%s@%d", w.Name, w.Version)
+	said := func(x answer) {
+		list := &know
+		if *x.Asks {
+			list, ask = &decide, true
+		}
+		add(list, x.Say...)
+	}
+	for _, w := range append(slices.Clone(a.Workflows), a.Installed.Workflows...) {
 		own, byName := in.of(set, w)
-		if own {
-			// The update replaces it; what waits goes on with its old form.
-			i := slices.IndexFunc(w.Findings, func(f finding) bool { return f.Stops })
-			if i >= 0 {
-				ownStops = true
-				if byName {
-					add(&taken, name)
-				}
-			}
-			if len(w.Waiting) > 0 {
-				how := "waits on the old form of " + name
-				if i >= 0 {
-					how += ", which would not go on as it is (" + w.Findings[i].What + ")"
-				}
-				add(&waits, runs(w)+": "+how)
-			}
-			return
+		if !own {
+			said(w.answer)
+			continue
 		}
-		where := " (installed)"
-		if w.Folder != "" {
-			where = " in " + w.Folder
+		// The update replaces it; what waits goes on with its old form.
+		name := fmt.Sprintf("%s@%d", w.Name, w.Version)
+		if byName && *w.Asks {
+			add(&taken, name)
 		}
-		unknown := func(what string) {
-			add(&unsure, name+where+": "+what)
-		}
-		var must, untold bool
-		for _, f := range w.Findings {
-			switch {
-			case f.Finding == "must_change" && f.Stops:
-				must = true
-				s := name + where + ": " + f.What
-				if len(w.Waiting) > 0 {
-					s += "; runs that wait on it: " + runs(w)
-				}
-				add(&stops, s)
-			case f.Finding == "must_change" && f.Before != "":
-				must = true
-				add(&due, fmt.Sprintf("%s%s: %s (before %s)", name, where, f.What, f.Before))
-			case f.Finding == "cannot_tell":
-				untold = true
-				unknown(f.What)
-			case f.Finding == "could_use":
-			default:
-				unknown("a finding lgs does not know: " + f.Finding + " " + f.What)
+		for _, r := range w.Waiting {
+			how := r.Run + " (" + r.Status + "): waits on the old form of " + name
+			if *w.Asks {
+				how += ", which may not go on as it is"
 			}
-		}
-		switch w.Verdict {
-		case "fine", "could_use":
-		case "must_change":
-			if !must {
-				unknown("it must change, and nothing says how")
-			}
-		case "cannot_tell":
-			if !untold {
-				unknown("Centurion cannot tell")
-			}
-		case "cannot_be_read":
-			unknown(w.Why)
-		default:
-			unknown("a verdict lgs does not know: " + w.Verdict)
+			add(&waits, how)
 		}
 	}
-	for _, w := range a.Workflows {
-		one(w)
-	}
-	switch a.Installed.State {
-	case "read", "no_database":
-		for _, w := range a.Installed.Workflows {
-			one(w)
-		}
-	default:
-		add(&unsure, "the installed workflows: "+a.Installed.Why)
-	}
+	said(a.Installed.answer)
 	for _, u := range a.Unread {
-		add(&unsure, u.Folder+": "+u.Why)
+		said(u.answer)
 	}
-	r := report{ask: len(stops)+len(unsure) > 0, ownStops: ownStops}
+	r := report{ask: ask}
 	part := func(head string, list []string) {
 		if len(list) == 0 {
 			return
 		}
 		r.lines = append(r.lines, head)
-		for _, s := range list[:min(len(list), saidLines)] {
-			r.lines = append(r.lines, "  "+s)
-		}
-		if n := len(list) - saidLines; n > 0 {
-			r.lines = append(r.lines, fmt.Sprintf("  and %d more: 'centurion workflow check --installed --configured' of the new release lists them", n))
+		for _, l := range list {
+			r.lines = append(r.lines, "  "+l)
 		}
 	}
-	part("these workflows of yours would stop working with release "+rel+":", stops)
-	part("these could not be checked, so it is not known whether they would work:", unsure)
-	part("these of yours work, and will have to change:", due)
+	part("with release "+rel+", these are for you to decide:", decide)
+	part("with release "+rel+", to know:", know)
 	part("these runs wait on a workflow that this update replaces:", waits)
 	part("these are taken for lgs's own by name, since an earlier Centurion kept no digest of them; one you made yourself under such a name would stop:", taken)
 	return r

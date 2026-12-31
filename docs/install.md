@@ -198,12 +198,12 @@ downloads that release's Centurion and has it run
 folders `config.toml` lists and those of the database, and changes nothing
 ([what it says](https://github.com/locusipse/centurion/blob/main/docs/guides/tool-changes.md)).
 
-| What the check finds of a workflow of yours | What `lgs` does |
-|---|---|
-| It would stop working | names it, why, and the runs that wait on it, and asks |
-| It could not be checked, or a folder or the database could not be read | says that, and asks |
-| Anything that is not a clear and whole answer, or no check at all, such as with a Centurion that has none | says that, and asks |
-| It will have to change before a later release | names it and goes on |
+Centurion decides what has to be asked and words it: `lgs` prints its lines and
+obeys them. It asks when something that changed since the version that used your
+database last could affect a workflow of yours, or when what that workflow uses
+or what the database holds cannot be read. Other lines are printed and nothing is
+asked. An answer that is not whole, or no check at all, such as with a Centurion
+that has none, is asked about too.
 
 At a terminal `lgs` asks whether to go on; Ctrl-C is a no. Without one it
 changes nothing and exits with 1, unless `--go-on` is given or `LGS_GO_ON=1` is
@@ -215,9 +215,7 @@ The workflows of `lgs`, Forma and Planar that the update replaces are no reason
 to ask; runs that wait on their old form are named. In the database they are
 those whose digest `lgs` recorded or finds in what is installed, not those with
 a like name. A Centurion before 0.5.0 stored no digest: then the name and
-version that a shipped workflow has are taken for it, and `lgs` says which. A
-workflow that could never start, such as one whose listed child is not
-installed, reads as one that would stop.
+version that a shipped workflow has are taken for it, and `lgs` says which.
 
 ## The database and going back
 

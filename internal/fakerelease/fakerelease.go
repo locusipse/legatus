@@ -104,11 +104,11 @@ const checking = `if [ "${1:-} ${2:-} ${3:-}" = "--json workflow check" ]; then
     printf '%s\n' "$all"
     [ -z "${FAKE_CHECK_KILLED:-}" ] || kill -KILL $$
     [ -z "${FAKE_CHECK_EXIT:-}" ] || exit "$FAKE_CHECK_EXIT"
-    # As Centurion does: 1 when something stops or could not be checked.
-    case "$all" in *'"stops":true'*|*cannot_be_read*|*not_checked*|*'"unread":[{'*) exit 1 ;; esac
+    # Centurion exits 1 when something stops or could not be checked.
+    case "$all" in *'"asks":true'*) exit 1 ;; esac
     exit 0
   fi
-  echo '{"format":"centurion.workflow-check.v1","workflows":[],"unread":[],"installed":{"state":"no_database","workflows":[]}}'
+  echo '{"format":"centurion.workflow-check.v1","asks":false,"workflows":[],"unread":[],"installed":{"state":"no_database","asks":false,"say":[],"workflows":[]}}'
   exit 0
 fi
 `

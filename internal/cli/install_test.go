@@ -152,8 +152,8 @@ func TestAnUpdateThatStopsAWorkflowNeedsGoOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake.Write(t, release, "2", platform, fake.Standard("2"), program)
-	answer := `{"format":"centurion.workflow-check.v1","workflows":[{"name":"mine/nightly","version":1,"folder":"/srv/nightly","verdict":"must_change",` +
-		`"findings":[{"finding":"must_change","stops":true,"what":"x@1 is gone"}]}],"unread":[],"installed":{"state":"no_database"}}`
+	answer := `{"format":"centurion.workflow-check.v1","asks":true,"workflows":[{"name":"mine/nightly","version":1,"folder":"/srv/nightly",` +
+		`"asks":true,"say":["mine/nightly@1 in /srv/nightly: x@1 is gone"]}],"unread":[],"installed":{"state":"no_database","asks":false,"say":[],"workflows":[]}}`
 	if err := os.WriteFile(filepath.Join(home, "centurion", "check.json"), []byte(answer), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestAnUpdateAsksAtATerminal(t *testing.T) {
 	}
 	home := filepath.Join(user, ".legatus")
 	fake.Write(t, release, "2", platform, fake.Standard("2"), program)
-	answer := `{"format":"centurion.workflow-check.v1","workflows":[],"unread":[{"folder":"/srv/gone","why":"it is not there"}],"installed":{"state":"no_database"}}`
+	answer := `{"format":"centurion.workflow-check.v1","asks":true,"workflows":[],"unread":[{"folder":"/srv/gone","asks":true,"say":["/srv/gone: it is not there"]}],"installed":{"state":"no_database","asks":false,"say":[],"workflows":[]}}`
 	if err := os.WriteFile(filepath.Join(home, "centurion", "check.json"), []byte(answer), 0o600); err != nil {
 		t.Fatal(err)
 	}

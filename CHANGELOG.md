@@ -10,8 +10,9 @@
   backup of it, so that runs can still be listed. It starts no run and no daemon,
   and ends by naming the runs that have not ended
   ([the database](docs/install.md#the-database-and-going-back)).
-- **`lgs update` asks first when a workflow of yours would stop working** with
-  the release's Centurion, or could not be checked. Without a terminal it then
+- **`lgs update` asks first when something that changed since your last version
+  could affect a workflow of yours**, or it could not be checked: the release's
+  Centurion says which, and in which words. Without a terminal `lgs` then
   changes nothing and exits with 1; `--go-on` or `LGS_GO_ON=1` goes on.
   `lgs install` over an older release, or over a kept database, does the same
   ([workflows that would stop](docs/install.md#workflows-that-would-stop)).
