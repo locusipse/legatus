@@ -72,8 +72,16 @@ type Installer struct {
 	// DatabaseByCaller says that the lgs that runs this one sees to the
 	// database.
 	DatabaseByCaller bool
-	Log              func(format string, args ...any)
-	Now              func() time.Time
+	// GoOn says to install also when the installed workflows do not pass the
+	// check of the release's Centurion. Ask, when set, asks a person that and
+	// reports a yes.
+	GoOn bool
+	Ask  func() bool
+	// Checked is the release for which that was decided already: Install sets
+	// it, and the lgs that is restarted is given it.
+	Checked string
+	Log     func(format string, args ...any)
+	Now     func() time.Time
 	// Import, when set, brings an older install's data into the home as part
 	// of the transaction.
 	Import Import
@@ -158,6 +166,18 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	program, err := in.fetchProgram(ctx, m.Release, tmp)
 	if err != nil {
 		return Result{}, err
+	}
+	// Before anything changes, also lgs itself, unless the lgs that runs or
+	// restarted this one has asked already.
+	if in.toolsChange(old, m) && !in.DatabaseByCaller && in.Checked != m.Release {
+		if err := in.askTools(ctx, m, tmp); err != nil {
+			// An lgs from before this check has put this one in bin/.
+			if in.Restarted {
+				err = errors.Join(err, in.putProgramBack(old))
+			}
+			return Result{}, err
+		}
+		in.Checked = m.Release
 	}
 	// An installed lgs is replaced first, so that a release can change how
 	// it is installed. A first install puts it in bin/ with everything else.
@@ -327,6 +347,15 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	in.prune(m.Release, previous)
 	in.reportComponents(old, m, assets)
 	return Result{Before: old.Release, Release: m.Release}, nil
+}
+
+// putProgramBack puts the installed release's own lgs into bin/.
+func (in *Installer) putProgramBack(old manifest.Manifest) error {
+	kept := in.path("versions", old.Release, cachedName)
+	if !isExecutable(kept) {
+		return fmt.Errorf("bin/%s is the newer one; the tools are those of release %s", Program, old.Release)
+	}
+	return in.replaceProgram(kept, old)
 }
 
 func (in *Installer) reportComponents(old manifest.Manifest, m release.Manifest, assets []release.Asset) {
@@ -571,21 +600,12 @@ func (in *Installer) stage(ctx context.Context, rel string, assets []release.Ass
 		return "", err
 	}
 	for _, a := range assets {
-		in.say("downloading %s %s (%s)", a.Component, a.Version, a.File)
-		p := filepath.Join(dl, a.File)
-		got, err := in.Source.Fetch(ctx, a.Repo, a.Tag, a.File, p)
-		if err != nil {
-			return "", err
-		}
-		if got != a.SHA256 {
-			return "", fmt.Errorf("checksum mismatch for %s: expected %s, got %s", a.File, a.SHA256, got)
-		}
 		dir := filepath.Join(staging, a.Component)
 		if err := os.Mkdir(dir, 0o755); err != nil {
 			return "", err
 		}
-		if err := unpackFile(p, dir); err != nil {
-			return "", fmt.Errorf("could not unpack %s: %w", a.File, err)
+		if err := in.fetchAsset(ctx, a, dl, dir); err != nil {
+			return "", err
 		}
 		want := "bin"
 		if a.Component == release.Workflows {
@@ -605,6 +625,27 @@ func (in *Installer) stage(ctx context.Context, rel string, assets []release.Ass
 		return "", err
 	}
 	return staging, nil
+}
+
+// fetchAsset downloads one component into the folder dl, verifies it and
+// unpacks it into dir.
+func (in *Installer) fetchAsset(ctx context.Context, a release.Asset, dl, dir string) error {
+	p := filepath.Join(dl, a.File)
+	// The check before an update may have fetched it.
+	if got, err := fetch.SHA256(p); err != nil || got != a.SHA256 {
+		in.say("downloading %s %s (%s)", a.Component, a.Version, a.File)
+		got, err := in.Source.Fetch(ctx, a.Repo, a.Tag, a.File, p)
+		if err != nil {
+			return err
+		}
+		if got != a.SHA256 {
+			return fmt.Errorf("checksum mismatch for %s: expected %s, got %s", a.File, a.SHA256, got)
+		}
+	}
+	if err := unpackFile(p, dir); err != nil {
+		return fmt.Errorf("could not unpack %s: %w", a.File, err)
+	}
+	return nil
 }
 
 func unpackFile(p, dir string) error {

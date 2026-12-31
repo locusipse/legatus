@@ -131,3 +131,35 @@ func TestAnUpdateOverARunningDaemonSaysToStopIt(t *testing.T) {
 		}
 	}
 }
+
+// An update that would stop a workflow of the person's is not made with nobody
+// at a terminal, until --go-on says so.
+func TestAnUpdateThatStopsAWorkflowNeedsGoOn(t *testing.T) {
+	home, release := installed(t)
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	program, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	platform, err := hostPlatform()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.Write(t, release, "2", platform, fake.Standard("2"), program)
+	answer := `{"format":"centurion.workflow-check.v1","workflows":[{"name":"mine/nightly","version":1,"folder":"/srv/nightly","verdict":"must_change",` +
+		`"findings":[{"finding":"must_change","stops":true,"what":"x@1 is gone"}]}],"unread":[],"installed":{"state":"no_database"}}`
+	if err := os.WriteFile(filepath.Join(home, "centurion", "check.json"), []byte(answer), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code := Run(context.Background(), []string{"update"}, &out, &out, "test")
+	if code != ExitFailed || !strings.Contains(out.String(), "mine/nightly@1 in /srv/nightly: x@1 is gone") || !strings.Contains(out.String(), "--go-on") {
+		t.Fatal(code, out.String())
+	}
+	if said := lgs(t, "update", "--go-on"); !strings.Contains(said, "x@1 is gone") || !strings.Contains(said, "release 2") {
+		t.Fatal(said)
+	}
+}

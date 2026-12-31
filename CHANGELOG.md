@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`lgs update` asks first when a workflow of yours would stop working** with
+  the release's Centurion, or could not be checked. Without a terminal it then
+  changes nothing and exits with 1; `--go-on` goes on. `lgs install` over an
+  older release does the same
+  ([workflows that would stop](docs/install.md#workflows-that-would-stop)).
 - **`lgs repair`, `lgs catch-up` and `lgs .` are now short names of Forma's
   `forma repair`, `forma catch-up` and `forma project onboard`**, and `lgs new`
   of `forma project start`. Options and exit status are Forma's, so scripts that

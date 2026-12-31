@@ -190,6 +190,28 @@ before anything is paid, in either order:
 | Centurion and `lgs` | Forma | a short name of a command that Forma lacks stops before anything is made: run `lgs update` |
 | Forma and `lgs` | Centurion | whatever runs a workflow stops before it starts it: run `lgs update` |
 
+### Workflows that would stop
+
+Before an update or a going back to a release with another Centurion changes
+anything, `lgs` downloads that release's Centurion and has it run
+`workflow check --installed --configured`, which reads the workflows of the
+folders `config.toml` lists and those of the database, and changes nothing
+([what it says](https://github.com/locusipse/centurion/blob/main/docs/guides/tool-changes.md)).
+
+| What the check finds of a workflow of yours | What `lgs` does |
+|---|---|
+| It would stop working | names it, why, and the runs that wait on it, and asks |
+| It could not be checked, or a folder or the database could not be read | says that, and asks |
+| The whole check could not be made, such as with a Centurion that has none | says that, and asks |
+| It will have to change before a later release | names it and goes on |
+
+At a terminal `lgs` asks whether to go on. Without one it changes nothing and
+exits with 1, unless `--go-on` is given. The person can always go on. The
+workflows of `lgs`, Forma and Planar that the update replaces are no reason to
+ask; runs that wait on their old form are named. A workflow that could never
+start, such as one whose listed child is not installed, reads as one that would
+stop.
+
 ## The database and going back
 
 An older Centurion refuses a database that a newer one has opened, and a newer

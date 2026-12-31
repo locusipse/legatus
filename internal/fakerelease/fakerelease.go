@@ -93,13 +93,27 @@ const helping = `if [ "${1:-} ${2:-} ${3:-}" = "grant carry --help" ]; then
 fi
 `
 
+// checking answers `centurion --json workflow check --installed --configured`
+// with $CENTURION_HOME/check.json, or else with nothing to say. With
+// $FAKE_OLD_CENTURION set it is a Centurion without the command.
+const checking = `if [ "${1:-} ${2:-} ${3:-}" = "--json workflow check" ]; then
+  if [ -n "${FAKE_OLD_CENTURION:-}" ]; then echo "error: unrecognized option '$4'" >&2; exit 2; fi
+  if [ -f "${CENTURION_HOME:-}/check.json" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do printf '%s\n' "$line"; done <"$CENTURION_HOME/check.json"
+    exit 1
+  fi
+  echo '{"format":"centurion.workflow-check.v1","workflows":[],"unread":[],"installed":{"state":"no_database","workflows":[]}}'
+  exit 0
+fi
+`
+
 // Script is a fake program. It answers --version and version, records any
 // other centurion command in $CENTURION_HOME/calls, prints its settings and
 // arguments, and exits with $FAKE_EXIT.
 func Script(name, rel string) string {
 	s := "#!/bin/sh\ncase \"${1:-}\" in --version|version) echo '" + name + " " + rel + "'; exit 0 ;; esac\n"
 	if name == "centurion" {
-		s += listing + digesting + helping
+		s += listing + digesting + helping + checking
 		s += `[ -z "${CENTURION_HOME:-}" ] || echo "$* database=${CENTURION_DATABASE:-}" >>"$CENTURION_HOME/calls"` + "\n" + carrying
 	}
 	s += "echo 'program=" + name + " release=" + rel + "'\n"
