@@ -63,6 +63,7 @@ var reached = func(step string) error { return nil }
 // Installer is one run against one home.
 type Installer struct {
 	stopped  bool   // a daemon that served the database was stopped
+	ended    string // how an earlier restore that had not ended was ended
 	owedFrom string // the release that was installed when an older lgs was run
 
 	Home     string       // absolute
@@ -183,6 +184,9 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	// restarted this one has asked already.
 	if in.toolsChange(old, m) && !in.DatabaseByCaller && in.Checked != m.Release {
 		if err := in.askUnlessStopped(ctx, old, m, tmp); err != nil {
+			if errors.Is(err, ErrNotGoneOn) {
+				err = in.cutOff(old, m.Release, err)
+			}
 			// An lgs from before this check has put this one in bin/.
 			if in.Restarted {
 				err = errors.Join(err, in.putProgramBack(old))
@@ -284,7 +288,7 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 		if n.tool.locks, release, err = in.quiet(ctx, n.databases); err == nil {
 			unquiet = release
 		} else {
-			err = fmt.Errorf("go back to release %s: %w; nothing was changed", m.Release, err)
+			err = fmt.Errorf("go back to release %s: %w; %s", m.Release, err, in.untouched())
 		}
 	}
 	if err != nil {
@@ -549,7 +553,7 @@ func (in *Installer) canGoBack(ctx context.Context, old manifest.Manifest, m rel
 	// Centurion at work is refused now, not after the switch.
 	_, unlock, err := in.quiet(ctx, n.databases)
 	if err != nil {
-		return false, fmt.Errorf("go back to release %s: %w; nothing was changed", m.Release, err)
+		return false, fmt.Errorf("go back to release %s: %w; %s", m.Release, err, in.untouched())
 	}
 	unlock()
 	in.owedFrom = old.Release

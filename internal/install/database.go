@@ -238,10 +238,6 @@ func (in *Installer) needs(ctx context.Context, rel, target, now string, goingBa
 	if home, err := service.Database(in.path("centurion")); err == nil && home != d.Name {
 		in.say("CENTURION_DATABASE names %s, not the database of this install, %s: what is backed up or put back is the named one", d.Name, home)
 	}
-	refused := func(format string, args ...any) (need, error) {
-		return n, fmt.Errorf("release %s has another Centurion than the one that last used Centurion's database, "+format+"; nothing was changed%s",
-			append(append([]any{rel}, args...), in.butItself())...)
-	}
 	t, c, u, toolErr := in.tool(ctx, d, rel, root)
 	if toolErr == nil && u != nil {
 		if err := in.endRestore(ctx, t, u, target); err != nil {
@@ -258,14 +254,16 @@ func (in *Installer) needs(ctx context.Context, rel, target, now string, goingBa
 			in.say("Centurion's database in %s cannot be looked at with what is here (%v); it is left as it is", d.Name, toolErr)
 			return n, nil
 		}
-		return refused("and its database cannot be backed up (%v)", toolErr)
+		// The steps end the message, as below.
+		return n, fmt.Errorf("release %s has another Centurion than the one that last used Centurion's database, and its database cannot be backed up (%v); %s. Backups made before, if any, are in %s.\n%s",
+			rel, toolErr, in.untouched(), filepath.Join(filepath.Dir(d.Name), "backups", filepath.Base(d.Name)), in.byHand(d))
 	}
 	n.tool = t
 	switch {
 	case c.Standing == standingDamaged && c.Version != target:
 		// The steps end the message, so that they can be pasted as they are.
-		return n, fmt.Errorf("the database %s of Centurion is damaged, so it can be neither backed up nor set aside; nothing was changed%s.\n%s",
-			d.Name, in.butItself(), in.byHand(d))
+		return n, fmt.Errorf("the database %s of Centurion is damaged, so it can be neither backed up nor set aside; %s.\n%s",
+			d.Name, in.untouched(), in.byHand(d))
 	case c.Standing == standingNone:
 		return n, nil
 	case c.Version == target:
@@ -293,8 +291,8 @@ func (in *Installer) needs(ctx context.Context, rel, target, now string, goingBa
 	}
 	var why string
 	if n.from, _, why = fitting(c, target); n.from == "" {
-		return n, fmt.Errorf("release %s has another Centurion than the one that last used Centurion's database, and there is no backup that it can use%s; nothing was changed%s.\n%s",
-			rel, why, in.butItself(), in.byHand(d))
+		return n, fmt.Errorf("release %s has another Centurion than the one that last used Centurion's database, and there is no backup that it can use%s; %s.\n%s",
+			rel, why, in.untouched(), in.byHand(d))
 	}
 	return n, nil
 }
@@ -352,6 +350,12 @@ func (in *Installer) endRestore(ctx context.Context, t dbTool, u *unfinished, ta
 		in.say("an earlier restore of Centurion's database did not end; putting back what stood before it, from %s", from)
 	}
 	aside, err := t.restore(ctx, from)
+	if err == nil {
+		in.ended = "an earlier restore of Centurion's database that had not ended was finished first"
+		if from != "" {
+			in.ended = "an earlier restore of Centurion's database that had not ended was undone first: what stood before it, from " + from + ", stands again"
+		}
+	}
 	in.sayAside(t.d, aside)
 	return err
 }
@@ -360,7 +364,7 @@ func (in *Installer) endRestore(ctx context.Context, t dbTool, u *unfinished, ta
 // release is called.
 func (in *Installer) backUp(ctx context.Context, n need) (backup string, release func(), err error) {
 	refused := func(err error) error {
-		return fmt.Errorf("back up Centurion's database before the update: %w; nothing was changed%s", err, in.butItself())
+		return fmt.Errorf("back up Centurion's database before the update: %w; %s", err, in.untouched())
 	}
 	locks, release, err := in.quiet(ctx, n.databases)
 	if err != nil {
@@ -430,6 +434,14 @@ func (in *Installer) byHand(d databases) string {
 	}
 	return "To go on with an empty database, paste this, then run the same lgs command again. The first line stops the daemon, also one at work. Your runs stay in " + aside +
 		" (to have them again: update, stop the daemon, and move the files back):\n\n    " + strings.Join(steps, " && \\\n    ") + "\n"
+}
+
+// untouched says of a refusal what did change before it.
+func (in *Installer) untouched() string {
+	if in.ended != "" {
+		return in.ended + "; nothing else was changed" + in.butItself()
+	}
+	return "nothing was changed" + in.butItself()
 }
 
 // butItself says what did change although an update is refused.

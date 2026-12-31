@@ -479,3 +479,51 @@ func TestADamagedDatabaseHasAWayOut(t *testing.T) {
 	}
 	f.install(t, "2", schema("2", 2))
 }
+
+// A restore that had not ended is undone before going elsewhere. A refusal
+// after that does not say that nothing was changed.
+func TestARefusalAfterAnUndoneRestoreSaysWhatWasUndone(t *testing.T) {
+	for name, c := range map[string]struct{ rel, fail string }{
+		"no backup to go back to": {"0", ""},
+		"a backup that fails":     {"3", "backup"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := twoReleases(t)
+			t.Setenv("FAKE_DB_FAIL", "half")
+			if err := f.to(t, "1", schema("1", 1)); err == nil {
+				t.Fatal("went back")
+			}
+			t.Setenv("FAKE_DB_FAIL", c.fail)
+			err := f.to(t, c.rel, schema(c.rel, 0))
+			wantError(t, err, "was undone first")
+			wantError(t, err, "nothing else was changed")
+			if strings.Contains(err.Error(), "nothing was changed") {
+				t.Error(err)
+			}
+			f.has(t, "a b")
+		})
+	}
+}
+
+// Where no program at hand can read the database, the steps by hand are printed
+// all the same, with where the backups are, and they lead on.
+func TestADatabaseNothingCanReadHasAWayOut(t *testing.T) {
+	noDB(t, "1 2")
+	f := newFixture(t)
+	f.install(t, "1", schema("1", 1))
+	database(t, f.path(engine), "INSERT INTO runs VALUES('a')")
+	err := f.to(t, "2", schema("2", 2))
+	wantError(t, err, "its database cannot be backed up")
+	wantError(t, err, f.path("centurion/data/backups/centurion.db"))
+	_, steps, ok := strings.Cut(err.Error(), "move the files back):\n\n")
+	if !ok {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("/bin/sh", "-ec", steps).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out), steps)
+	}
+	f.install(t, "2", schema("2", 2))
+	if moved, _ := filepath.Glob(f.path("centurion/data/set-aside-by-hand-*/centurion.db")); len(moved) != 1 || runs(t, moved[0]) != "a" {
+		t.Error(moved)
+	}
+}

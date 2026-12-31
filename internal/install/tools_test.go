@@ -412,3 +412,42 @@ func TestGoingBackIsExplainedBeforeTheQuestion(t *testing.T) {
 		t.Fatal(asked)
 	}
 }
+
+// Stopped after the new programs were put in place and before the manifest said
+// so: a no does not say that nothing was changed, and names both ways out.
+func TestANoAfterAStopInTheSwitch(t *testing.T) {
+	for _, out := range []string{"finish", "go back"} {
+		t.Run(out, func(t *testing.T) {
+			f := newFixture(t)
+			f.install(t, "1", fake.Standard("1"))
+			f.kill(t, releaseDir(t, "2", fake.Standard("2")), "launchers")
+			f.answering(t, stopping, "")
+			for _, ask := range []func(context.Context) bool{nil, func(context.Context) bool { return false }} {
+				_, err := f.update(t, func(in *Installer) { in.Ask = ask })
+				if !errors.Is(err, ErrNotGoneOn) || strings.Contains(err.Error(), "nothing was changed") {
+					t.Fatal(err)
+				}
+				for _, want := range []string{"programs are already in place", "--go-on", "lgs update --release 1"} {
+					if !strings.Contains(err.Error(), want) {
+						t.Error(want, "is not said:", err)
+					}
+				}
+			}
+			rel := "1"
+			if out == "finish" {
+				rel = "2"
+				if _, err := f.update(t, func(in *Installer) { in.GoOn = true }); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				f.install(t, "1", fake.Standard("1"))
+			}
+			if got, err := os.Readlink(f.path("current")); err != nil || got != filepath.Join("versions", rel) {
+				t.Error(got, err)
+			}
+			if m, _ := manifest.Read(f.home); m.Release != rel {
+				t.Error(m.Release)
+			}
+		})
+	}
+}

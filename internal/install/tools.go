@@ -113,6 +113,28 @@ func (in *Installer) toolsChange(old manifest.Manifest, m release.Manifest) bool
 	return old.Release != m.Release && now != centurionOf(m, in.Platform)
 }
 
+// halfway is a no to an update that an earlier one had partly made.
+type halfway struct{ said string }
+
+func (h halfway) Error() string   { return h.said }
+func (halfway) Is(err error) bool { return err == ErrNotGoneOn }
+
+// cutOff is the no to release rel as it stands: where an update to it was
+// stopped after current was moved and before the manifest said so, its programs
+// are in use, and the person is told both ways out.
+func (in *Installer) cutOff(old manifest.Manifest, rel string, err error) error {
+	at, linkErr := os.Readlink(in.path("current"))
+	if linkErr != nil || old.Release == "" || old.Release == rel || at != filepath.Join("versions", rel) {
+		return err
+	}
+	goOn := "with --go-on"
+	if in.Restarted {
+		goOn = "with " + GoOnEnv + "=1 before the command"
+	}
+	return halfway{fmt.Sprintf("an earlier update to release %s was stopped after its programs were put in place: the programs are already in place and in use, while the install is still recorded as %s. To finish it, run this again and answer yes, or %s. To go back, run: lgs update --release %s",
+		rel, old.Release, goOn, old.Release)}
+}
+
 // askUnlessStopped is askTools, which a signal ends as a no does: what an lgs
 // before this one changed is then put back, and nothing is left behind.
 func (in *Installer) askUnlessStopped(ctx context.Context, old manifest.Manifest, m release.Manifest, tmp string) error {
