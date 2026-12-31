@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -69,7 +70,12 @@ func TestACopyIsMadeForOneEvalAndRemoved(t *testing.T) {
 	if copied["checked"] == "" || copied["commit"] == "" {
 		t.Fatal(copied)
 	}
-	// Each copy is its own, also of the same commit.
+	// No part of its path is a name a repository or a unit gave.
+	if !regexp.MustCompile(`^builds/PRJ-app/forma-build-1/check-[0-9]+/tree$`).MatchString(copied["cwd"].(string)) {
+		t.Fatal(copied["cwd"])
+	}
+	// Each copy is its own, also of the same commit, so a step that is asked
+	// again, by this run or another, never meets an earlier one.
 	again := b.step("copy", "model", map[string]any{"commit": copied["commit"], "eval": modelID + ":invariant:1"})
 	if again["dir"] == dir || again["commit"] != copied["commit"] || again["checked"] != copied["checked"] {
 		t.Fatal(again)
@@ -227,6 +233,13 @@ func TestACopyInUseIsNotRemoved(t *testing.T) {
 	}
 	if err := b.tools.Tidy(context.Background(), "PRJ-app"); err == nil || !strings.Contains(err.Error(), dir) {
 		t.Fatal("not named:", err)
+	}
+	// Also one that git no longer takes for a working copy.
+	if err := os.Remove(filepath.Join(dir, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if kept := b.step("clean", "")["kept"].([]any); len(kept) != 1 || kept[0] != dir {
+		t.Fatal(kept)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "model.txt")); err != nil {
 		t.Fatal("removed under a command", err)

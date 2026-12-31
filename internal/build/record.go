@@ -322,10 +322,7 @@ func (x *step) cleaned() (removed, kept []string, err error) {
 		if !realFolder(filepath.Join(folder, e.Name())) || !realFolder(dir) {
 			continue
 		}
-		repo, ok := linkedCopy(dir)
-		if !ok {
-			continue // no working tree of a build's: the folder is removed below
-		}
+		// Held until the folder is gone, whatever git still knows of it.
 		if strings.HasPrefix(e.Name(), "check-") {
 			release, ok := x.free(dir)
 			if !ok {
@@ -333,6 +330,10 @@ func (x *step) cleaned() (removed, kept []string, err error) {
 				continue
 			}
 			defer release()
+		}
+		repo, ok := linkedCopy(dir)
+		if !ok {
+			continue // no working tree of a build's: the folder is removed below
 		}
 		if err := repo.RemoveWorktree(dir); err != nil {
 			return nil, nil, err

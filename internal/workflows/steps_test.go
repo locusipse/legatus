@@ -84,7 +84,12 @@ func TestAProjectsCommandIsTriedOnce(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, call := range strings.Split(string(data), `"centurion.check@1"`)[1:] {
+		calls := strings.Split(string(data), `"centurion.check@1"`)[1:]
+		// Every command of a copy runs in the folder that its removal locks.
+		if strings.Contains(string(data), "run_command(") && !strings.Contains(string(data), "run_command(c, copy.cwd)") {
+			t.Errorf("%s runs a command beside the top folder of its copy", p)
+		}
+		for _, call := range calls {
 			// The call ends where its answer is first looked at.
 			call, _, ok := strings.Cut(call, "answered == nil")
 			if !ok || stepArgs.MatchString(call) {
@@ -93,6 +98,9 @@ func TestAProjectsCommandIsTriedOnce(t *testing.T) {
 			commands[filepath.Base(filepath.Dir(p))]++
 			if !strings.Contains(call, "retry = { max_attempts = 1 }") {
 				t.Errorf("%s runs a command that may be tried twice", p)
+			}
+			if !strings.Contains(call, "cwd = cwd,") {
+				t.Errorf("%s runs a command in another folder than its copy", p)
 			}
 			if !strings.Contains(call, "hold_folder = true") {
 				t.Errorf("%s runs a command that does not hold its copy", p)
