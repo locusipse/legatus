@@ -214,3 +214,33 @@ func TestAnUpdateAsksAtATerminal(t *testing.T) {
 		}
 	}
 }
+
+// After an update that replaced only lgs, check has not looked at everything: it
+// does not call the install sound. Nothing it looked at is broken, so it exits
+// as it does after any update that failed.
+func TestCheckOfAnUnfinishedUpdateIsNotSound(t *testing.T) {
+	home, _ := installed(t)
+	program := filepath.Join(home, "bin", "lgs")
+	if err := os.WriteFile(program, []byte("another lgs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m, err := manifest.Read(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.ProgramSHA256 = fake.Sum([]byte("another lgs"))
+	if err := manifest.Write(home, m); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code := Run(context.Background(), []string{"check"}, &out, &out, "test")
+	said := out.String()
+	if code != ExitOK || strings.Contains(said, "the install is sound") || strings.Contains(said, "broken") {
+		t.Fatal(code, said)
+	}
+	for _, want := range []string{"what could be checked is in order", "were not checked", "'lgs update'"} {
+		if !strings.Contains(said, want) {
+			t.Error(want, "is not said:\n"+said)
+		}
+	}
+}

@@ -674,7 +674,7 @@ func (t Tools) keep(ctx context.Context, from, to Project, l Link) error {
 	}
 	if drop == "" {
 		text := fmt.Sprintf("This project requires the project %s (%s).\n\nSource: %s.\n\nNo link records this yet: forma links a node to an item "+
-			"the other project exposes, and it exposed none when this was written. Once it does, 'forma link add <node> %s <item>' records the link.\n",
+			"the other project exposes, and it exposed none when this was written. Once it does, 'lgs forma link add <node> %s <item>' records the link.\n",
 			tool.Quoted(to.Name), to.ID, l.source(), to.ID)
 		_, err := t.forma(ctx, []byte(text), "drop", "--name", name, from.Folder, "-")
 		if err != nil {

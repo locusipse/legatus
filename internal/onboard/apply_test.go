@@ -229,7 +229,8 @@ func TestApplyingAPlan(t *testing.T) {
 		}
 		if p.Name == "shop" {
 			text, _ := os.ReadFile(filepath.Join(p.Folder, files[0]))
-			if !strings.Contains(string(text), `read from "api/go.mod"`) {
+			// The command it names is one a person of lgs can type.
+			if !strings.Contains(string(text), `read from "api/go.mod"`) || !strings.Contains(string(text), "'lgs forma link add <node> ") {
 				t.Fatalf("%s", text)
 			}
 		}
