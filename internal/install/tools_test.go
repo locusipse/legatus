@@ -199,16 +199,28 @@ func TestTheCheckOfABuiltCenturion(t *testing.T) {
 		text = strings.Replace(text, `"legatus/assess-draft@3"`, `"centurion-agent-call@1"`, 1)
 		write(t, filepath.Join(person, "old", name), text)
 	}
-	// So that there is a database to read.
+	update := func() (string, error) {
+		in := f.installer(releaseDir(t, "2", real("2")))
+		*f.said = nil
+		_, err := in.Install(t.Context())
+		said := strings.Join(*f.said, "\n")
+		t.Log(said)
+		if strings.Contains(said, "could not check") || !strings.Contains(said, "mine/old@4 ") {
+			t.Fatal(err, said)
+		}
+		return said, err
+	}
+	// Without a database nothing says which Centurion was used last: asked.
+	if said, err := update(); !errors.Is(err, ErrNotGoneOn) || !strings.Contains(said, "for you to decide") {
+		t.Fatal(err, said)
+	}
+	// Once this Centurion has used the database, what was so before asks nothing,
+	// and is said.
 	cmd := exec.Command(built, "--daemon", "never", "bundle", "install", filepath.Join(person, "assess"))
 	cmd.Env = append(os.Environ(), "CENTURION_HOME="+f.path("centurion"))
 	installed, _ := cmd.CombinedOutput()
-	in := f.installer(releaseDir(t, "2", real("2")))
-	*f.said = nil
-	_, err := in.Install(t.Context())
-	said := strings.Join(*f.said, "\n")
-	t.Log(string(installed), said)
-	if !errors.Is(err, ErrNotGoneOn) || !strings.Contains(said, "assess@4") || !strings.Contains(said, "mine/old@4") || strings.Contains(said, "could not check the installed") {
+	t.Log(string(installed))
+	if said, err := update(); err != nil || !strings.Contains(said, "to know") || !strings.Contains(said, "assess@4 (installed): ") {
 		t.Fatal(err, said)
 	}
 }
