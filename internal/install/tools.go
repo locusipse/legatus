@@ -180,7 +180,10 @@ func (in *Installer) askTools(ctx context.Context, old manifest.Manifest, m rele
 		if in.sayBack(ctx, m.Release, centurionOf(m, in.Platform)) {
 			does = "Centurion's database is put back from the backup named above, and what stands now is set aside."
 		}
-	case err == nil && d.present():
+	case err != nil || !d.present():
+	case old.Release == "":
+		does = "Centurion's database and the runs that wait are kept."
+	default:
 		does = "Centurion's database is backed up first, and the runs that wait are kept."
 	}
 	switch {

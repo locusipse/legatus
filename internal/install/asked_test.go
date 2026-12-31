@@ -74,6 +74,14 @@ func TestTheQuestionSaysWhatGoingOnDoes(t *testing.T) {
 	if got := asked(f, releaseDir(t, "2", fake.Standard("2"))); got != "Centurion's database is backed up first, and the runs that wait are kept." {
 		t.Errorf("update: %q", got)
 	}
+	// Over a database that uninstall kept, a backup may not be needed.
+	if err := f.installer("").Uninstall(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.answering(t, stopping, "")
+	if got := asked(f, releaseDir(t, "2", fake.Standard("2"))); got != "Centurion's database and the runs that wait are kept." {
+		t.Errorf("a kept database: %q", got)
+	}
 	back := twoReleases(t)
 	back.answering(t, stopping, "")
 	if got := asked(back, releaseDir(t, "1", schema("1", 1))); got != "Centurion's database is put back from the backup named above, and what stands now is set aside." {
