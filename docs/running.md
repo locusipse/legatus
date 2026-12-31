@@ -289,7 +289,18 @@ A design change the build accepts may name a program nobody allowed. The build
 then ends, keeps what it built and says so; the next `lgs build` asks and goes
 on.
 
-Of what a command that did not pass wrote, the end is kept.
+Of what a command that did not pass wrote, the builder is given the end of
+stdout and the end of stderr, up to 2,000 bytes of each, and is told when one
+was cut. A command that passes leaves as much in Centurion's history, which
+Explorer shows too: a secret that a test prints stays there.
+
+A command that cannot be started as the code has it, such as a script with no
+`#!` line, fails its eval, and the builder is told why. A command whose end was
+not seen, as when the daemon died, is run again in a new copy.
+
+A command that leaves a process running in its folder, such as a server, makes
+the build wait up to a minute each time it removes that copy and once more at
+the end. The copy is kept and named; this can add several minutes to a build.
 
 ### Heavy commands
 
@@ -310,9 +321,10 @@ and a light one is not held up.
   can fail with that limit: mark such a command heavy.
 - Waiting and holding are the run's: a daemon killed while a heavy command runs
   leaves the command running and ends its hold on the slot, so other work of
-  the pool may run beside it. The build runs the same command again only once
-  the first has ended, waiting as long as the command may take; if it still
-  works then, the unit ends and says where.
+  the pool may run beside it. The build waits for the first to end, as long as
+  the command may take, before it runs it again. If something still works in
+  the copy then, such as a server the command started, the build goes on in a
+  new copy and says that the old command may still run.
 - A Centurion with no pools is refused before anything starts.
 
 ```json

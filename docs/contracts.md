@@ -161,14 +161,23 @@ step `centurion.check@1` of its own, `build-results` composes what they did and
 - A bare program name, or a path, is found on `PATH` by `lgs build` and given to
   the run as a whole path. A script of the repository, such as `./scripts/check`,
   is given as `<project>/<repository>:./scripts/check`, and `argv[0]` of the call
-  is that whole entry. A script that is missing, outside its folder or not
-  executable fails its eval.
+  is that whole entry. A command `lgs` is the run's own `lgs`.
 - A command is asked for with `hold_folder = true`: it and Centurion hold a
-  shared lock on the folder it works in, and one that cannot be taken fails the
-  call, which counts as lost. A copy is removed only under the exclusive lock on the same folder; when it is not free
+  shared lock on the folder it works in. A copy is removed only under the exclusive lock on the same folder; when it is not free
   in a minute the copy is kept and named, and a later clean-up takes it.
 - A command marked heavy holds a slot of the pool `heavy` for that command
   alone (`uses = { heavy = 1 }`).
+- What a call that gives no result means is told by its code:
+
+  | Code | What it says | What the workflow does |
+  |---|---|---|
+  | `spawn_failed`, `script_missing`, `script_outside_folder`, `script_not_executable`, `invalid_input`, `cwd_outside_worktree` | the command cannot start as the code has it | its eval fails, and the builder is told the code and Centurion's words |
+  | `program_not_granted`, `env_not_granted`, `invalid_grant`, `capability_not_granted`, `exec_admission_refused` | the run may not start it | the unit ends at once; no builder is paid for it |
+  | `deadline_over_ceiling`, `output_over_ceiling`, `capability_unavailable`, `worktree_missing`, `home_unavailable`, `folder_lock_failed`, `folder_in_use`, `folder_replaced`, `supervisor_error`, `termination_unconfirmed`, `cancelled`, `attempts_exhausted`, `attempt_timed_out`, `activity_timed_out`, `lease_expired`, `effect_outcome_unknown`, any other | nothing of the code | the command is lost and runs again in a new copy, at most five times |
+
+- The profiles of the run are given only to the steps that read them
+  (`build-plan`, `build-copy`, `build-record`): their text is read again at
+  every step, against the run's instruction limit.
 
 The record of what is built is the commits of the branches `forma/build-<n>`,
 numbered over all of a project's repositories. One commit is one unit, also
