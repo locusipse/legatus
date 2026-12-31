@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -96,6 +97,23 @@ func TestACopyIsMadeForOneEvalAndRemoved(t *testing.T) {
 	}
 }
 
+// A program is called by the file PATH finds, since a run may be granted
+// another of the same name.
+func TestACopyCallsAProgramByItsPath(t *testing.T) {
+	b := newBench(t)
+	b.plan("")
+	at := b.took("model", map[string]string{"model.txt": "book\n"})
+	test, err := exec.LookPath("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := b.step("copy", "model", at, map[string]any{"eval": modelID + ":invariant:1", "path": os.Getenv("PATH")})
+	command := copied["commands"].([]any)[0].(map[string]any)
+	if command["program"] != test || command["argv"].([]any)[0] != "test" {
+		t.Fatal(command)
+	}
+}
+
 // What the commands did reads as it did when lgs ran them.
 func TestResultsOfCommandsAsOneEntryPerEval(t *testing.T) {
 	b := newBench(t)
@@ -103,7 +121,8 @@ func TestResultsOfCommandsAsOneEntryPerEval(t *testing.T) {
 		{"id":"a","commands":[{"argv":["make","test"],"passed":true,"exit_status":0}]},
 		{"id":"b","commands":[{"argv":["true"],"passed":true},{"argv":["make","lint"],"exit_status":2,"output":"bad line\n"}]},
 		{"id":"c","commands":[{"argv":["sleep","9"],"timed_out":true,"deadline_ms":2000,"output":""}]},
-		{"id":"d","commands":[{"argv":["x"],"error":"program_not_granted"}]}]}`))
+		{"id":"d","commands":[{"argv":["x"],"error":"spawn_failed"}]},
+		{"id":"e","commands":[{"argv":["x"],"exit_status":null,"signal":9}]}]}`))
 	var got []string
 	for _, r := range answer["results"].([]any) {
 		r := r.(map[string]any)
@@ -113,7 +132,8 @@ func TestResultsOfCommandsAsOneEntryPerEval(t *testing.T) {
 		"a pass `make test` succeeded",
 		"b fail `true` succeeded\n`make lint` failed: exit status 2\nbad line",
 		"c fail `sleep 9` did not end in 2s",
-		"d fail `x` could not be run: program_not_granted",
+		"d fail `x` could not be run: spawn_failed",
+		"e fail `x` was ended by signal 9",
 	}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("%q", got)

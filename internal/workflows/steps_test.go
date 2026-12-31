@@ -71,6 +71,24 @@ func TestWorkflowsCallOnlyTheAgreedSteps(t *testing.T) {
 	}
 }
 
+// A run ends for good when two steps have one key, so the number of the next
+// step is never set back, whatever the unit before took.
+func TestTheNumberOfAStepOnlyGoesUp(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join(root, "build-unit", "main.lua"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := regexp.MustCompile(`(?m)^.*\bsteps(?:, refused)? = .*$`).FindAllString(string(data), -1)
+	if len(set) == 0 {
+		t.Fatal("no step number is set")
+	}
+	for _, line := range set {
+		if !strings.Contains(line, "math.max(steps") && !strings.Contains(line, "steps = steps + 1") {
+			t.Error("may set the number back:", strings.TrimSpace(line))
+		}
+	}
+}
+
 // Every command of a project is run once by its step: without the option a step
 // whose daemon died runs again in the folder where the first may still work.
 func TestAProjectsCommandIsTriedOnce(t *testing.T) {

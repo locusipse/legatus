@@ -100,6 +100,13 @@ func (x *step) copyOf(u *Unit, repo Repo) (any, error) {
 		if err != nil {
 			return stepRefusal{"work", err.Error()}, nil
 		}
+		// A bare name is called by the file PATH finds: the run may be granted
+		// another of that name. lgs is the run's own.
+		if !strings.Contains(program, "/") && program != "lgs" {
+			if found := foundOn(x.in.Path, program); found != "" {
+				program = found
+			}
+		}
 		commands = append(commands, copied{argv, program, min(limit(argv), mostCommandTime).Milliseconds(),
 			profileHeavy(all[u.Repository], argv)})
 	}
@@ -171,6 +178,7 @@ type ranCommand struct {
 	Argv       []string `json:"argv"`
 	Passed     bool     `json:"passed"`
 	ExitStatus int      `json:"exit_status"`
+	Signal     int      `json:"signal"` // that ended it, in place of a status
 	TimedOut   bool     `json:"timed_out"`
 	DeadlineMS int64    `json:"deadline_ms"`
 	Output     string   `json:"output"` // its end, of one that did not pass
@@ -200,6 +208,8 @@ func results(ran []ranEval) []Outcome {
 				why = "could not be run: " + c.Error
 			case c.TimedOut:
 				why = fmt.Sprintf("did not end in %s", time.Duration(c.DeadlineMS)*time.Millisecond)
+			case !c.Passed && c.Signal != 0:
+				why = fmt.Sprintf("was ended by signal %d", c.Signal)
 			case !c.Passed:
 				why = fmt.Sprintf("failed: exit status %d", c.ExitStatus)
 			}
@@ -219,9 +229,6 @@ func results(ran []ranEval) []Outcome {
 func commandSaid(argv []string, why, output string) string {
 	line := "`" + strings.Join(argv, " ") + "` succeeded"
 	if why != "" {
-		if len(output) > maxDetail/2 {
-			output = strings.ToValidUTF8(output[len(output)-maxDetail/2:], "")
-		}
 		line = "`" + strings.Join(argv, " ") + "` " + why + "\n" + output
 	}
 	return strings.TrimSpace(line)

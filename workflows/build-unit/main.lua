@@ -33,6 +33,11 @@
 -- reading and the writing.
 local wf = require("centurion.workflow")
 
+-- A failure is a text of JSON.
+local function code_of(lost)
+  return type(lost) == "string" and json.decode(lost).code or tostring(lost)
+end
+
 -- of is the unit the turn is for, or nil: the turn's key names it, which is how
 -- the progress of a build says what each model works on.
 local turns = 0
@@ -146,7 +151,7 @@ Rules:
     deadline_ms = 600000,
   }), { attempt_timeout_ms = 660000 })
   if answered == nil then
-    return { outcome = "lost (" .. tostring(type(lost) == "table" and lost.code or lost) .. ")", cost_usd = 0, cost_unknown = true }
+    return { outcome = "lost (" .. code_of(lost) .. ")", cost_usd = 0, cost_unknown = true }
   end
   local reply = json.decode(answered)
 
@@ -222,13 +227,19 @@ local unit, budget, cost, results, steps
 -- Of a unit that is worked on after a review: its commit and what was found of it.
 local was, findings
 
+-- Only the steps that read the profiles are given them: their text is read
+-- again at every step, against the run's limit.
+local PROFILED = { copy = true }
+
 -- Runs one step of lgs for the unit. A step gives the same end when it is run
 -- again, so one whose daemon died is. A step that fails ends its unit, as a
 -- refusal does: the other units of this run go on.
 local function step(name, value)
   value = value or {}
   value.project, value.unit, value.graph, value.branch = input.project, unit, input.graph, input.branch
-  value.profiles = input.profiles
+  if PROFILED[name] then
+    value.profiles, value.path = input.profiles, input.path
+  end
   steps = steps + 1
   local key = name .. "-" .. steps
   local deadline_ms = 900000
@@ -237,8 +248,7 @@ local function step(name, value)
     deadline_ms = deadline_ms,
   }), { attempt_timeout_ms = deadline_ms + 60000, retry = { max_attempts = 5 } })
   if answered == nil then
-    local code = type(lost) == "table" and lost.code or lost
-    return { refused = "step", why = "the step " .. name .. " did not finish (" .. tostring(code) .. ")" }
+    return { refused = "step", why = "the step " .. name .. " did not finish (" .. code_of(lost) .. ")" }
   end
   local ran = json.decode(answered)
   if not ran.passed or ran.stdout.truncated then
@@ -252,8 +262,15 @@ end
 -- step makes and another removes. A command that was lost, as with the daemon,
 -- is run again in a new copy: it says nothing about the code.
 local LOST_TRIES, KEPT_BYTES = 5, 2000
--- Why a script could not be run, which is the code's to mend.
-local UNRUN = { script_missing = true, script_outside_folder = true, script_not_executable = true }
+-- What Centurion says of a command whose end was not seen. UNSTARTED cannot
+-- start as the code has it: its eval fails, and the builder is told. NOT_LET is
+-- one the run may not start: no other copy changes that, so it ends the unit at
+-- once and no builder is paid for it. Every other code says nothing of the code:
+-- the command is lost, and runs again in a new copy.
+local UNSTARTED = { spawn_failed = true, script_missing = true, script_outside_folder = true,
+  script_not_executable = true, invalid_input = true, cwd_outside_worktree = true }
+local NOT_LET = { program_not_granted = true, env_not_granted = true, invalid_grant = true,
+  capability_not_granted = true, exec_admission_refused = true }
 local commands_run = 0
 
 -- The last of a text, cut at a character.
@@ -263,6 +280,25 @@ local function ending(text)
     from = from + 1
   end
   return text:sub(from)
+end
+
+-- The end of what a command wrote, each stream with room of its own, so that
+-- noise on one does not push out what the other says.
+local function said_by(ran)
+  local parts, both = {}, ran.stdout.text ~= "" and ran.stderr.text ~= ""
+  for _, name in ipairs({ "stdout", "stderr" }) do
+    local stream = ran[name]
+    if stream.text ~= "" then
+      if stream.truncated then
+        local of = stream.bytes and string.format(" of %d bytes", stream.bytes) or ""
+        parts[#parts + 1] = name .. of .. ", only its end is kept:"
+      elseif both then
+        parts[#parts + 1] = name .. ":"
+      end
+      parts[#parts + 1] = ending(stream.text)
+    end
+  end
+  return table.concat(parts, "\n")
 end
 
 -- What a command is given of the run's variables: its compiler's folders.
@@ -287,10 +323,9 @@ local function run_command(c, cwd)
   }), { attempt_timeout_ms = c.deadline_ms + 60000, retry = { max_attempts = 1 }, uses = c.heavy and { heavy = 1 } or nil })
   local one = { argv = json.array(c.argv), deadline_ms = c.deadline_ms }
   if answered == nil then
-    -- The failure is a text of JSON.
-    local code = type(lost) == "string" and json.decode(lost).code or tostring(lost)
-    if UNRUN[code] then
-      one.error = code
+    local code = code_of(lost)
+    if UNSTARTED[code] then
+      one.error = code .. ": " .. ending(json.decode(lost).message or "")
       return one
     end
     return nil, code
@@ -298,7 +333,8 @@ local function run_command(c, cwd)
   local ran = json.decode(answered)
   one.passed, one.exit_status, one.timed_out = ran.passed, ran.exit_status, ran.timed_out
   if not ran.passed then
-    one.output = ending(ran.stdout.text .. ran.stderr.text)
+    one.output = said_by(ran)
+    one.signal = type(ran.signal) == "number" and ran.signal or nil
   end
   return one
 end
@@ -334,8 +370,9 @@ local function run_eval(id, of)
       return nil, removed
     end
     -- A daemon that dies gives up the slot and leaves the command running: a
-    -- lost heavy command is not run again while it works, for as long as it may.
-    -- One step waits up to a minute for the copy.
+    -- lost heavy command is waited for, as long as it may take, one step for up
+    -- to a minute of it. What still holds the copy then may be anything the
+    -- command left, so the work goes on beside it.
     for _ = 1, math.ceil((slow or 0) / 60000) do
       if not removed.left then
         break
@@ -346,18 +383,16 @@ local function run_eval(id, of)
       end
     end
     if removed.left then
-      if slow then
-        return nil, { refused = "step", why = "a heavy command of " .. id .. " was lost and still works in "
-          .. removed.left .. ": end it, then run lgs build again" }
-      end
-      notes[#notes + 1] = "A command may still be working in " .. removed.left .. ": it is kept."
+      notes[#notes + 1] = slow
+        and "A heavy command of " .. id .. " was lost and may still run in " .. removed.left
+          .. ", which is kept. It was not waited for longer."
+        or "A command may still be working in " .. removed.left .. ": it is kept."
     end
     if not lost then
       return { id = id, commands = json.array(said) }, copy
     end
-    -- What the run was not given, no new try has either.
-    if lost == "program_not_granted" then
-      return nil, { refused = "step", why = "a command of " .. id .. " needs a program the run was not given (" .. lost .. ")" }
+    if NOT_LET[lost] then
+      return nil, { refused = "step", why = "the run was not let start a command of " .. id .. " (" .. lost .. ")" }
     end
     why = lost
   end
@@ -706,7 +741,10 @@ end
 
 -- Gives the unit its share of the money and builds it.
 local function work(at, u, share, check)
-  unit, cost, results, steps, refused = u.unit, 0, {}, (at - 1) * 1000 + (check and 500 or 0), ""
+  unit, cost, results, refused = u.unit, 0, {}, ""
+  -- Each unit starts its numbers at its own thousand, or goes on from where the
+  -- last one came: two steps with one key would end the run.
+  steps = math.max(steps or 0, (at - 1) * 1000 + (check and 500 or 0))
   budget = share
   local out = build(u.base, check)
   spent = spent + cost
@@ -752,7 +790,8 @@ local function fix()
     end
     if out ~= nil and out.state == "patched" and u.required then
       was = u.was
-      unit, cost, steps = u.unit, 0, (at - 1) * 1000 + 900
+      unit, cost = u.unit, 0
+      steps = math.max(steps or 0, (at - 1) * 1000 + 900)
       budget = math.floor((input.budget_usd - spent) * 100) / 100
       -- The answer is recorded as it is: it is of this commit.
       units[#units].changed = gives_else(out.commit)
@@ -767,7 +806,8 @@ local function fix()
     end
     if u.ask and (out == nil or out.state == "holds") then
       was = u.was
-      unit, cost, steps = u.unit, 0, (at - 1) * 1000 + 950
+      unit, cost = u.unit, 0
+      steps = math.max(steps or 0, (at - 1) * 1000 + 950)
       budget = math.floor((input.budget_usd - spent) * 100) / 100
       local asked = u.asked or u.was
       local answer = gives_else(asked)

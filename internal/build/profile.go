@@ -190,6 +190,10 @@ func (x *step) unapproved() string {
 			if err != nil {
 				name = argv[0]
 			}
+			// Every run is given its own lgs.
+			if name == "lgs" {
+				continue
+			}
 			// A bare name is the program PATH finds, and no other of that name.
 			as := name
 			if !strings.Contains(name, "/") {
