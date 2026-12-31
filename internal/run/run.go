@@ -75,8 +75,9 @@ const workDir = "work"
 type Need struct {
 	Tool string
 	Args []string
-	// Says is what the output has to hold, or "": Centurion answers --help of
-	// a command it does not know with its own help and status 0.
+	// Says is what the answer has to hold, whatever the status, or "":
+	// Centurion answers --help of a command it does not know with its own help
+	// and status 0.
 	Says string
 	// Help marks a help probe of Centurion: since an older one answers it with
 	// status 0, a failure is of something else and is left to the work to say.
@@ -371,7 +372,11 @@ func (c *Client) Check(ctx context.Context, needs []Need) error {
 			// The failure is of something else, and the work says which.
 			continue
 		}
-		if err != nil || !strings.Contains(string(out), n.Says) {
+		answer := string(out)
+		if err != nil {
+			answer += err.Error()
+		}
+		if err != nil && n.Says == "" || !strings.Contains(answer, n.Says) {
 			command := n.Tool + " " + strings.Join(n.Args[:len(n.Args)-1], " ")
 			return fail(ExitOld, "%s is too old for this: it has no '%s'; run 'lgs update'", n.Tool, command)
 		}

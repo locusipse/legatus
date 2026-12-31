@@ -41,6 +41,10 @@ var needBuild = append(slices.Clip(needBuildForma), []run.Need{
 	// The pools of slots heavy commands wait in.
 	{Tool: "centurion", Args: []string{"pool", "list", "--help"}, Says: "Usage: centurion pool list "},
 	run.NeedsGrants,
+	// A script of a repository as a command: one that knows no such entry
+	// looks for a file of that name. Nothing can be at the path asked about, so
+	// no eval runs.
+	{Tool: "centurion", Args: []string{"eval", "--allow-program", "a/b:./c", "/dev/null/no"}, Says: "is not a directory or an eval file"},
 }...)
 
 // needBuildForma are needed to say which project is built, also to stop its

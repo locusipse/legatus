@@ -57,6 +57,7 @@ case "$1 $2" in
 "grant carry") echo 'Usage: centurion grant carry [OPTIONS]' ;;
 "delivery start") echo 'Usage: centurion delivery start [OPTIONS] <bundle>' ;;
 "pool list") echo 'Usage: centurion pool list [OPTIONS]' ;;
+"eval --allow-program") echo 'error: /dev/null/no is not a directory or an eval file' >&2; exit 2 ;;
 *) exit 2 ;;
 esac
 `, 0o755)
@@ -861,6 +862,23 @@ exit 2
 `, 0o755)
 	code, out := b.run(b.code, "build", "app")
 	if code != run.ExitOld || !strings.Contains(out, "centurion is too old for this: it has no 'centurion grant carry'") || len(b.linked.d.Runs()) != 0 {
+		t.Fatal(code, out, b.linked.d.Runs())
+	}
+}
+
+// A Centurion that cannot run a project's scripts takes such an entry for a
+// file that is not there. It is refused before anything starts, and so before
+// anything is paid.
+func TestACenturionThatRunsNoScriptIsRefused(t *testing.T) {
+	b := newBuilds(t)
+	fake, err := os.ReadFile(filepath.Join(b.linked.root, "bin", "centurion"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.write("bin/centurion", strings.Replace(string(fake), "/dev/null/no is not a directory or an eval file",
+		"grant list: a/b:./c is not there; no start is granted it", 1), 0o755)
+	code, out := b.run(b.code, "build", "app")
+	if code != run.ExitOld || !strings.Contains(out, "centurion is too old for this") || len(b.linked.d.Runs()) != 0 {
 		t.Fatal(code, out, b.linked.d.Runs())
 	}
 }
