@@ -31,14 +31,14 @@ func TestWhatASecondLookMakesOfAFinding(t *testing.T) {
 		"a conflict":            {second{Is: "conflict"}, false},
 		"an answer of no shape": {second{}, false},
 	} {
-		got := differ().lookedAt(c.a, twoSpecs)
+		got := differ().LookedAt(c.a, twoSpecs)
 		if fixable(got) != c.code || designed(got) == c.code {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}
 	// One about the design of a unit is never made one about its code.
 	one := Finding{Units: []string{"clock"}, Blocking: true, Kind: KindDesign}
-	if got := one.lookedAt(second{Is: "code", Unit: "clock", Quote: line}, twoSpecs); fixable(got) {
+	if got := one.LookedAt(second{Is: "code", Unit: "clock", Quote: line}, twoSpecs); fixable(got) {
 		t.Errorf("%+v", got)
 	}
 }
@@ -58,9 +58,9 @@ func TestWhatIsAskedOfAFinding(t *testing.T) {
 		f := differ()
 		f.At = "desk 0123456789ab"
 		if a != nil {
-			f = f.lookedAt(*a, twoSpecs)
+			f = f.LookedAt(*a, twoSpecs)
 		}
-		q := f.asking("name", "desk", f.about(), []string{"LIB-1"})
+		q := f.Asking("name", "desk", f.AskedAbout(), []string{"LIB-1"})
 		if n := len(slices.DeleteFunc(slices.Clone(q.Options), func(o string) bool { return o != links.LeaveDesign })); n != 1 || len(q.Options) < 2 || len(q.Options) > maxOptions+1 {
 			t.Errorf("%s: %q", name, q.Options)
 		}
@@ -76,16 +76,16 @@ func TestWhatIsAskedOfAFinding(t *testing.T) {
 			}
 		}
 	}
-	if q := differ().lookedAt(second{Is: "gap", Options: []string{"Say it."}}, twoSpecs).asking("n", "p", nil, nil); q.Recommend != links.LeaveDesign {
+	if q := differ().LookedAt(second{Is: "gap", Options: []string{"Say it."}}, twoSpecs).Asking("n", "p", nil, nil); q.Recommend != links.LeaveDesign {
 		t.Error(q.Recommend)
 	}
 	// Edits are proposed for a conflict alone, and only so many.
 	edit := []links.DraftEdit{{Node: "LIB-1", Text: "x"}}
-	if q := differ().lookedAt(second{Is: "conflict", Edits: edit}, twoSpecs).asking("n", "p", nil, nil); len(q.Edits) != 1 {
+	if q := differ().LookedAt(second{Is: "conflict", Edits: edit}, twoSpecs).Asking("n", "p", nil, nil); len(q.Edits) != 1 {
 		t.Error("no edits")
 	}
 	for _, a := range []second{{Is: "gap", Edits: edit}, {Is: "conflict", Edits: []links.DraftEdit{{Text: long}}}} {
-		if q := differ().lookedAt(a, twoSpecs).asking("n", "p", nil, nil); len(q.Edits) != 0 {
+		if q := differ().LookedAt(a, twoSpecs).Asking("n", "p", nil, nil); len(q.Edits) != 0 {
 			t.Error(a.Is, "has edits")
 		}
 	}
@@ -152,8 +152,8 @@ func TestWhatAnEarlierDecisionCountsFor(t *testing.T) {
 		"decided, not made":                {of(units, "answered", "Say it."), repeats, true, standsDecided},
 		"decided after a change, not made": {of(changed, "answered", "Say it."), repeats, true, standsDecided},
 	} {
-		if got := c.f.stands(c.r.units, c.r.asked); got.Blocking != c.blocks || got.Standing != c.stands ||
-			got.stands(c.r.units, c.r.asked).Standing != c.stands {
+		if got := c.f.Stands(c.r.units, c.r.asked); got.Blocking != c.blocks || got.Standing != c.stands ||
+			got.Stands(c.r.units, c.r.asked).Standing != c.stands {
 			t.Errorf("%s: %+v", why, got)
 		}
 	}
@@ -163,14 +163,14 @@ func TestWhatAnEarlierDecisionCountsFor(t *testing.T) {
 // no question twice.
 func TestWhatIsAskedAnewHasAnotherName(t *testing.T) {
 	units := []*Unit{{Unit: "clock", ID: "LIB-clock", Key: "1"}, {Unit: "model", ID: "LIB-model", Key: "2"}}
-	first := differ().stands(units, nil)
+	first := differ().Stands(units, nil)
 	old := links.Asked{ID: "Q-1", Name: first.Asked, Status: "rejected", Units: []string{"LIB-clock", "LIB-model"}, Changed: []string{"LIB-model"}}
-	next := differ().stands(units, []links.Asked{old})
+	next := differ().Stands(units, []links.Asked{old})
 	if next.Asked == first.Asked || !next.Blocking || next.Standing != "" {
 		t.Fatalf("%+v", next)
 	}
 	open := links.Asked{ID: "Q-2", Name: next.Asked, Status: "open", Units: old.Units}
-	if again := differ().stands(units, []links.Asked{old, open}); again.Asked != next.Asked || again.Standing != standsOpen {
+	if again := differ().Stands(units, []links.Asked{old, open}); again.Asked != next.Asked || again.Standing != standsOpen {
 		t.Errorf("%+v", again)
 	}
 }
@@ -239,7 +239,7 @@ func TestWhatIsDecidedInFormaIsOwed(t *testing.T) {
 	keys := map[string]string{"clock": "1", "model": "2"}
 	about := []string{"LIB-clock", "LIB-model"}
 	ask := func(f Finding, status, answer string) links.Asked {
-		return links.Asked{Name: f.askedName(keys, nil), Status: status, Answer: answer, Units: about}
+		return links.Asked{Name: f.AskedName(keys, nil), Status: status, Answer: answer, Units: about}
 	}
 	other := links.Asked{Name: "other-00000000-00000000", Status: "open", Units: []string{"LIB-model"}}
 	made := links.Asked{Name: "made-00000000-00000000", Status: "answered", Answer: "Say it.", Followed: true, Units: about}

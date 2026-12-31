@@ -21,15 +21,7 @@ import (
 const (
 	// fixRounds is how many times a run fixes and reviews again.
 	fixRounds = 2
-	// maxPatched is the most findings one patch is given.
-	maxPatched = 10
-	// maxSaid is how much of a builder's reason for making no patch is kept.
-	maxSaid = 600
 )
-
-// fixable reports whether a finding is one that is patched: it blocks, and it
-// is the code of one unit that breaks a line of its spec.
-func fixable(f Finding) bool { return f.Blocking && f.Kind == KindCode && len(f.Units) == 1 }
 
 // A fixUnit is a unit a round of fixing may work on: one with findings, or one
 // that requires such a unit.
@@ -121,30 +113,6 @@ func (x *step) fixes(r *reviewing, findings []Finding, held map[string]bool) ([]
 		out = append(out, units)
 	}
 	return out, nil
-}
-
-// requiring are the built units that are named or require one of those named,
-// also through others, and their names.
-func requiring(units []*Unit, names []string) ([]*Unit, map[string]bool) {
-	in := map[string]bool{}
-	for _, name := range names {
-		in[name] = true
-	}
-	for grew := true; grew; {
-		grew = false
-		for _, u := range units {
-			if !in[u.Unit] && u.Built.Holds() && slices.ContainsFunc(u.Waits, func(w string) bool { return in[w] }) {
-				in[u.Unit], grew = true, true
-			}
-		}
-	}
-	var out []*Unit
-	for _, u := range units {
-		if in[u.Unit] {
-			out = append(out, u)
-		}
-	}
-	return out, in
 }
 
 // fixUnitOf is a unit of a round, of the units in it.

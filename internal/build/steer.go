@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -29,219 +28,15 @@ const (
 	// checkMostUSD is the most that the looks of one review add to its limit.
 	checkMostUSD = 1.0
 
-	maxOptions     = 4
-	maxOption      = 300
-	maxQuestion    = 600
-	maxDrafted     = 8000  // bytes of the edits of a proposed change
 	maxDecided     = 40    // decisions a reviewer is told of
 	maxDecidedText = 1200  // bytes of each
 	maxDecidedAll  = 30000 // bytes of all
 )
 
-// How a finding stands that was asked before.
-const (
-	standsDown    = "turned down"
-	standsOpen    = "open" // nothing is decided yet
-	standsDecided = "decided"
-)
-
-// changeOption is the option of a question that no model worded.
-const changeOption = "Change the design so that it says how this is meant."
-
-// A Draft is what is asked about a finding, as a model worded it. It is bounded
-// here, and only here.
-type Draft struct {
-	Question  string            `json:"question"`
-	Options   []string          `json:"options,omitempty"`
-	Recommend string            `json:"recommend,omitempty"`
-	Undo      string            `json:"undo"`
-	Edits     []links.DraftEdit `json:"edits,omitempty"` // of one change that settles it
-	Why       string            `json:"why,omitempty"`
-}
-
-// A second is the answer of a second look at the finding with Index.
-type second struct {
-	Index     int               `json:"index"`
-	Is        string            `json:"is"` // code, gap or conflict
-	Unit      string            `json:"unit"`
-	Quote     string            `json:"quote"`
-	Plan      string            `json:"plan"`
-	Question  string            `json:"question"`
-	Options   []string          `json:"options"`
-	Recommend int               `json:"recommend"` // of the options, from 1; 0 leaves the design
-	Undo      string            `json:"undo"`
-	Edits     []links.DraftEdit `json:"edits"`
-	Why       string            `json:"why"`
-}
-
-// draft bounds what a model worded.
-func (a second) draft(between bool) *Draft {
-	d := &Draft{Question: tool.Line(a.Question, maxQuestion), Undo: a.Undo, Why: tool.Line(a.Why, maxFound)}
-	if !slices.Contains([]string{"cheap", "costly", "one-way"}, d.Undo) {
-		d.Undo = "costly"
-	}
-	for i, o := range a.Options {
-		o = tool.Line(o, maxOption)
-		if o == "" || o == links.LeaveDesign || slices.Contains(d.Options, o) || len(d.Options) == maxOptions {
-			continue
-		}
-		d.Options = append(d.Options, o)
-		if a.Recommend == i+1 {
-			d.Recommend = o
-		}
-	}
-	if a.Recommend == 0 && len(d.Options) > 0 {
-		d.Recommend = links.LeaveDesign
-	}
-	size := 0
-	for _, e := range a.Edits {
-		size += len(e.Manifest) + len(e.Text)
-	}
-	if between && a.Is == "conflict" && size <= maxDrafted {
-		d.Edits = a.Edits
-	}
-	return d
-}
-
-// lookedAt is a finding with what a second look at it answered. Only the code
-// of one of its units that breaks a line of that unit's spec makes it one about
-// code; two units that each meet their spec are a matter of the design.
-func (f Finding) lookedAt(a second, specs map[string]string) Finding {
-	between := f.Kind == KindBetween
-	if between && a.Is == KindCode {
-		if _, found := quoted(specs[a.Unit], a.Quote); found && slices.Contains(f.Units, a.Unit) {
-			f.Kind, f.Units, f.About = KindCode, []string{a.Unit}, nil
-			f.Quote, f.Plan, f.Asked = tool.Line(a.Quote, maxFound), tool.Line(a.Plan, maxFound), ""
-			return f
-		}
-		f.Note = "a second look quoted a line that is in the spec of no unit it names"
-	}
-	f.Draft = a.draft(between)
-	return f
-}
-
-// designed reports whether a finding is for the person to decide: it blocks,
-// and is not one that is patched.
-func designed(f Finding) bool { return f.Blocking && !fixable(f) }
-
-// about are the units that a finding is asked about: those it names, or all of
-// its review when it names none that is there.
-func (f Finding) about() []string {
-	if len(f.Units) > 0 {
-		return f.Units
-	}
-	return f.About
-}
-
-// keysOf are the keys of the units as they are now.
-func keysOf(units []*Unit, names []string) map[string]string {
-	out := map[string]string{}
-	for _, u := range units {
-		if slices.Contains(names, u.Unit) {
-			out[u.Unit] = u.Key
-		}
-	}
-	return out
-}
-
 func (t Tools) links() links.Tools { return links.Tools{Forma: t.Forma, Home: t.Home} }
 
 func (a Answer) project() links.Project {
 	return links.Project{ID: a.Project.ID, Name: a.Project.Name, Folder: a.Project.Folder}
-}
-
-// askedName is the name a finding is asked by. Two may have one title, so it is
-// of all their words. When something of that name was decided and does not hold
-// any more, it is asked by another.
-func (f Finding) askedName(keys map[string]string, asked []links.Asked) string {
-	keys = maps.Clone(keys)
-	name := links.AskedName(f.Title, f.Detail, keys)
-	for _, a := range asked {
-		if a.Name == name && !a.Waits() {
-			keys[""] = a.ID
-			name = links.AskedName(f.Title, f.Detail, keys)
-		}
-	}
-	return name
-}
-
-// held are the units that a blocking finding about the design names: they are
-// not patched before the person decided, also not for their code. A finding that
-// names no unit holds back none.
-func held(findings []Finding) map[string]bool {
-	out := map[string]bool{}
-	for _, f := range findings {
-		if designed(f) {
-			for _, name := range f.Units {
-				out[name] = true
-			}
-		}
-	}
-	return out
-}
-
-// patchable are the findings that a run may patch while units are held.
-func patchable(findings []Finding, held map[string]bool) (out []Finding) {
-	for _, f := range findings {
-		if fixable(f) && !held[f.Units[0]] {
-			out = append(out, f)
-		}
-	}
-	return out
-}
-
-// stands says how a finding about the design stands that was asked before: the
-// reviewer names what it repeats, or it is the same finding. It counts only for
-// the same units, and only while their specs are what they were: when it was
-// decided, or, while it is open, when it was asked. A decision about the design
-// says nothing of code that breaks it.
-func (f Finding) stands(units []*Unit, asked []links.Asked) Finding {
-	if !f.Blocking {
-		return f // it may be one that was turned down
-	}
-	f.Standing = ""
-	keys := keysOf(units, f.about())
-	if !designed(f) || len(keys) == 0 {
-		return f
-	}
-	f.Asked = f.askedName(keys, asked)
-	for _, a := range asked {
-		if !ofUnits(a, units, keys) || a.Name != f.Repeats && !a.Says(f.Title, f.Detail) {
-			continue
-		}
-		switch {
-		case len(a.Changed) > 0:
-		case a.TurnedDown():
-			f.Blocking, f.Standing, f.Asked, f.Draft = false, standsDown, a.Name, nil
-			if f.Said = tool.Line(a.Notes, maxSaid); f.Said == "" {
-				f.Said = a.Answer
-			}
-			return f
-		case a.Waits():
-			f.Standing, f.Asked = standsOpen, a.Name
-		case a.Unfollowed():
-			f.Standing, f.Asked = standsDecided, a.Name
-		}
-	}
-	return f
-}
-
-// ofUnits reports whether something was asked about the units with these keys,
-// and no other.
-func ofUnits(a links.Asked, units []*Unit, keys map[string]string) bool {
-	left := len(a.Units) + len(a.ByName)
-	for _, u := range units {
-		if _, ok := keys[u.Unit]; ok != a.Of(u.ID, u.Unit) {
-			return false
-		}
-		if slices.Contains(a.Units, u.ID) {
-			left--
-		}
-		if slices.Contains(a.ByName, u.Unit) {
-			left--
-		}
-	}
-	return left == 0 // else it is also about something that is no unit now
 }
 
 // A decided is what a reviewer is told of something that was asked before.
@@ -304,11 +99,11 @@ func (x *step) reviewSort() (any, error) {
 				f.About = append(f.About, u.Unit)
 			}
 		}
-		if now := f.stands(r.a.Units, r.asked); now.Standing != standsDown || !f.quotes(specs) {
+		if now := f.Stands(r.a.Units, r.asked); now.Standing != standsDown || !f.Quotes(specs) {
 			f = now
 		} // else the second look says whether it is the code that breaks the line
 		findings = append(findings, f)
-		if !designed(f) || f.Standing != "" || slices.ContainsFunc(open, func(o Finding) bool { return o.Blocking && f.same(o) }) {
+		if !designed(f) || f.Standing != "" || slices.ContainsFunc(open, func(o Finding) bool { return o.Blocking && f.Same(o) }) {
 			continue
 		}
 		if len(looks) == maxChecked {
@@ -322,14 +117,6 @@ func (x *step) reviewSort() (any, error) {
 		looks = append(looks, look{len(findings) - 1, task, r.shows(f)})
 	}
 	return map[string]any{"findings": findings, "looks": looks, "looks_left": more, "turns": checkTurns}, nil
-}
-
-// quotes reports whether a finding between units quotes a line of one's spec.
-func (f Finding) quotes(specs map[string]string) bool {
-	return f.Kind == KindBetween && slices.ContainsFunc(f.Units, func(name string) bool {
-		_, found := quoted(specs[name], f.Quote)
-		return found
-	})
 }
 
 func (r *reviewing) specs() map[string]string {
@@ -431,7 +218,7 @@ func (x *step) reviewCheck() (any, error) {
 	room, names, more := checkSpecs, 0, 0
 	listed := map[string]bool{}
 	for _, u := range r.units {
-		if !slices.Contains(f.about(), u.Unit) {
+		if !slices.Contains(f.AskedAbout(), u.Unit) {
 			continue
 		}
 		out := lookUnit{Unit: u.Unit, Repository: u.Repository, Path: u.Path}
@@ -487,43 +274,11 @@ func lookEstimate(diff, specs, units int) float64 {
 func (r *reviewing) foundAt(f Finding) string {
 	var out []string
 	for _, s := range r.spans {
-		if slices.ContainsFunc(r.units, func(u *Unit) bool { return u.Repository == s.Repository && slices.Contains(f.about(), u.Unit) }) {
+		if slices.ContainsFunc(r.units, func(u *Unit) bool { return u.Repository == s.Repository && slices.Contains(f.AskedAbout(), u.Unit) }) {
 			out = append(out, s.Repository+" "+s.Tip[:12])
 		}
 	}
 	return strings.Join(out, ", ")
-}
-
-// asking is what is asked in Forma of a finding: the model's words where there
-// are some, and always the option that leaves the design as it is.
-func (f Finding) asking(name, project string, names, ids []string) links.Asking {
-	d := Draft{Undo: "costly"}
-	if f.Draft != nil {
-		d = *f.Draft
-	}
-	if d.Question == "" {
-		d.Question = "What is meant here: " + f.Title + "?"
-	}
-	if len(d.Options) == 0 {
-		d.Options, d.Recommend = []string{changeOption}, changeOption
-	}
-	options := append(slices.Clone(d.Options), links.LeaveDesign)
-	if !slices.Contains(options, d.Recommend) {
-		d.Recommend = options[0]
-	}
-	lines := append([]string{d.Question, ""}, links.Found(project, f.Title, names, ids)...)
-	lines = append(lines, "Found at: "+f.At)
-	if f.Detail != "" {
-		lines = append(lines, "Detail: "+f.Detail)
-	}
-	for _, e := range f.Evidence {
-		lines = append(lines, "In "+e.File+": "+e.What)
-	}
-	if d.Why != "" {
-		lines = append(lines, "", "Why this is asked: "+d.Why)
-	}
-	return links.Asking{Name: name, Text: strings.Join(lines, "\n") + "\n", About: ids,
-		Options: options, Recommend: d.Recommend, Undo: d.Undo, Edits: d.Edits}
 }
 
 // A Waiting is what a person decides in Forma before a build goes on.
@@ -538,7 +293,7 @@ type Waiting struct {
 // steer asks in Forma what the findings of the run leave to the person, each
 // once, and says what waits: that, and what the review says waited before.
 func (x *step) steer() (any, error) {
-	keys := func(f Finding) map[string]string { return keysOf(x.all, f.about()) }
+	keys := func(f Finding) map[string]string { return keysOf(x.all, f.AskedAbout()) }
 	var all []links.Asking
 	names := map[string]bool{}
 	for _, name := range x.in.Waits {
@@ -559,7 +314,7 @@ func (x *step) steer() (any, error) {
 				units, ids = append(units, u.Unit), append(ids, u.ID)
 			}
 		}
-		all = append(all, f.asking(f.Asked, x.u.Project.Name, units, ids))
+		all = append(all, f.Asking(f.Asked, x.u.Project.Name, units, ids))
 	}
 	why := ""
 	var left []string

@@ -139,8 +139,8 @@ func owedFindings(findings []Finding, then map[string]string, units []*Unit, mer
 	titles := titled(findings)
 	for _, f := range findings {
 		var of []string // the repositories of its units
-		changed, done := false, len(f.about()) > 0
-		for _, name := range f.about() {
+		changed, done := false, len(f.AskedAbout()) > 0
+		for _, name := range f.AskedAbout() {
 			u := now[name]
 			if key := then[name]; key != "" && (u == nil || u.Key != key) {
 				changed = true
@@ -195,7 +195,7 @@ func over(units []*Unit, merged map[string]bool, name string) bool {
 func (o *Owed) decided(units []*Unit, merged map[string]bool, asked []links.Asked) {
 	keep := func(findings []Finding) (out []Finding) {
 		for _, f := range findings {
-			now := f.stands(units, asked)
+			now := f.Stands(units, asked)
 			if f.Blocking && now.Standing == standsDown {
 				o.Down = append(o.Down, now)
 			} else {

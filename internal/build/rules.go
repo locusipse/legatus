@@ -14,6 +14,11 @@ type (
 	Result = rules.Result
 	Unit   = rules.Unit
 	Built  = rules.Built
+
+	Evidence = rules.Evidence
+	Finding  = rules.Finding
+	Draft    = rules.Draft
+	second   = rules.Second
 )
 
 const (
@@ -28,6 +33,28 @@ const (
 	stateBuilt   = rules.StateBuilt
 	stateChanged = rules.StateChanged
 	stateUndone  = rules.StateUndone
+
+	KindCode    = rules.KindCode
+	KindDesign  = rules.KindDesign
+	KindBetween = rules.KindBetween
+
+	standsDown    = rules.StandsDown
+	standsOpen    = rules.StandsOpen
+	standsDecided = rules.StandsDecided
+
+	changeOption = rules.ChangeOption
+
+	maxTitle     = rules.MaxTitle
+	maxFound     = rules.MaxFound
+	maxEvidence  = rules.MaxEvidence
+	maxEvidenced = rules.MaxEvidenced
+	minQuote     = rules.MinQuote
+	maxOptions   = rules.MaxOptions
+	maxOption    = rules.MaxOption
+	maxQuestion  = rules.MaxQuestion
+	maxDrafted   = rules.MaxDrafted
+	maxPatched   = rules.MaxPatched
+	maxSaid      = rules.MaxSaid
 )
 
 var (
@@ -36,4 +63,14 @@ var (
 	Hidden = rules.Hidden
 	Order  = rules.Order
 	Waves  = rules.Waves
+
+	wordRune  = rules.WordRune
+	judged    = rules.Judged
+	quoted    = rules.Quoted
+	designed  = rules.Designed
+	keysOf    = rules.KeysOf
+	held      = rules.Held
+	patchable = rules.Patchable
+	fixable   = rules.Fixable
+	requiring = rules.Requiring
 )
