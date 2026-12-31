@@ -390,6 +390,7 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	}
 	req.Input = input
 	// What the commands name: the run is granted these, and runs no other.
+	input["path"] = os.Getenv("PATH")
 	if input["programs"], err = programs(answer); err != nil {
 		return fmt.Errorf("%w; nothing was started or changed", err)
 	}

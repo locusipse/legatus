@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -189,10 +190,12 @@ func (x *step) unapproved() string {
 			if err != nil {
 				name = argv[0]
 			}
-			given := slices.ContainsFunc(x.in.Programs, func(p string) bool {
-				return p == name || !strings.Contains(name, "/") && filepath.Base(p) == name
-			})
-			if !given && !slices.Contains(missing, name) {
+			// A bare name is the program PATH finds, and no other of that name.
+			as := name
+			if !strings.Contains(name, "/") {
+				as = foundOn(x.in.Path, name)
+			}
+			if !slices.Contains(x.in.Programs, as) && !slices.Contains(missing, name) {
 				missing = append(missing, name)
 			}
 		}
@@ -203,4 +206,16 @@ func (x *step) unapproved() string {
 	slices.Sort(missing)
 	return fmt.Sprintf("a command needs %s, which this build was not started with: the next lgs build asks you to approve it "+
 		"and goes on", tool.Line(strings.Join(missing, ", "), maxText))
+}
+
+// foundOn is the program named name in the first folder of path that holds one,
+// as exec.LookPath finds it there, or "".
+func foundOn(path, name string) string {
+	for _, dir := range filepath.SplitList(path) {
+		found := filepath.Join(dir, name)
+		if st, err := os.Stat(found); filepath.IsAbs(dir) && err == nil && st.Mode().IsRegular() && st.Mode()&0o111 != 0 {
+			return found
+		}
+	}
+	return ""
 }

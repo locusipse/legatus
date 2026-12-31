@@ -93,6 +93,7 @@ type stepInput struct {
 	Rechecked bool      `json:"rechecked"` // of commit
 	// Of plan: the programs the run was started with.
 	Programs []string `json:"programs"`
+	Path     string   `json:"path"` // where a bare name among them was found
 	// The commits whose results the last step of the build recorded.
 	RecordedTips map[string]string `json:"recorded_tips"`
 	// Of settle and commit.

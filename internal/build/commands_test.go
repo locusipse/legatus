@@ -167,24 +167,35 @@ func TestARecordIsAskedForTwice(t *testing.T) {
 	}
 }
 
-// What a run may run is fixed when it starts.
+// What a run may run is fixed when it starts: a bare name is approved only as
+// the very program that PATH finds for it.
 func TestAPlanWithAProgramThatWasNotGivenBuildsNothing(t *testing.T) {
 	b := newBench(t)
 	b.unit("search").Evals = append(b.unit("search").Evals, command("LIB-search:invariant:2", "make test"))
 	b.save()
+	found, other := t.TempDir(), t.TempDir()
+	for _, path := range []string{filepath.Join(found, "make"), filepath.Join(found, "test"), filepath.Join(other, "make")} {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	planIt := func(programs ...any) map[string]any {
-		answer, err := b.call("plan", map[string]any{"project": "PRJ-app", "max_cost_usd": 10, "programs": programs})
+		answer, err := b.call("plan", map[string]any{"project": "PRJ-app", "max_cost_usd": 10, "programs": programs,
+			"path": found + string(os.PathListSeparator) + other})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return answer
 	}
-	refused := planIt("/h/bin/lgs", "/bin/test")
-	refusedAs(t, refused, "unprofiled")
-	if why := refused["why"].(string); !strings.Contains(why, "make") || !strings.Contains(why, "next lgs build") {
-		t.Fatal(why)
+	lgs, check, make := "/h/bin/lgs", filepath.Join(found, "test"), filepath.Join(found, "make")
+	for _, given := range [][]any{{lgs, check}, {lgs, check, filepath.Join(other, "make")}} {
+		refused := planIt(given...)
+		refusedAs(t, refused, "unprofiled")
+		if why := refused["why"].(string); !strings.Contains(why, "make") || !strings.Contains(why, "next lgs build") {
+			t.Fatal(why)
+		}
 	}
-	if answer := planIt("/h/bin/lgs", "/bin/test", "/usr/bin/make"); answer["refused"] != nil {
+	if answer := planIt(lgs, check, make); answer["refused"] != nil {
 		t.Fatal(answer)
 	}
 }

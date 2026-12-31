@@ -278,7 +278,9 @@ stopped says no cost.
 Each command of an eval is a step of the run, and Centurion runs only what the
 run was given: `lgs`, and the programs the commands of the project's design
 name. The first time a project's build names one, Centurion asks you to allow
-it, before anything is planned; it asks again for a new version of the build.
+it, before anything is planned. [An update](install.md#what-you-approved-after-an-update)
+carries your yes to the new build; you are asked again only for what it did not
+hold, or for a build workflow you changed yourself.
 A script of a repository, such as `./scripts/check`, is allowed by its path, for
 that project and repository: it can change with each build, and runs as the
 build left it. `claude` and `codex` cannot be a command.
@@ -307,9 +309,10 @@ and a light one is not held up.
   waits in line, the wait counts against the command's own limit, and the unit
   can fail with that limit: mark such a command heavy.
 - Waiting and holding are the run's: a daemon killed while a heavy command runs
-  leaves the command running and ends its hold on the slot. The step is run
-  again, so the same command can run beside its first copy until that ends,
-  which with a long command can be hours. End the first one yourself.
+  leaves the command running and ends its hold on the slot, so other work of
+  the pool may run beside it. The build runs the same command again only once
+  the first has ended, waiting as long as the command may take; if it still
+  works then, the unit ends and says where.
 - A Centurion with no pools is refused before anything starts.
 
 ```json

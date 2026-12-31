@@ -6,6 +6,7 @@ package cli
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,7 +18,7 @@ import (
 
 // scripted makes the project desk of one unit, model, whose eval runs
 // ./scripts/check of the repository, which holds script.
-func (w *world) scripted(script string, seconds int) (folder, repo string) {
+func (w *world) scripted(script string, seconds int, heavy bool) (folder, repo string) {
 	w.t.Helper()
 	w.asks = true
 	folder, repo = w.shelf(part{name: "model", command: "./scripts/check"})
@@ -31,7 +32,7 @@ func (w *world) scripted(script string, seconds int) (folder, repo string) {
 	w.run(repo, "git", "commit", "-q", "-m", "the check")
 	if err := profile.Keep(folder, profile.Entry{Repository: "desk",
 		Branch: strings.TrimSpace(w.run(repo, "git", "symbolic-ref", "--short", "HEAD")), Commit: w.head(repo),
-		Commands: []profile.Command{{Argv: []string{"./scripts/check"}, TimeoutSeconds: seconds}}}); err != nil {
+		Commands: []profile.Command{{Argv: []string{"./scripts/check"}, Heavy: heavy, TimeoutSeconds: seconds}}}); err != nil {
 		w.t.Fatal(err)
 	}
 	w.run(folder, "git", "add", "--all")
@@ -43,7 +44,7 @@ func (w *world) scripted(script string, seconds int) (folder, repo string) {
 func TestAScriptRunsAsTheBuildLeftIt(t *testing.T) {
 	w := newInstall(t, fakehost.Replies{Build: map[string]map[string]string{"shelf.model": {
 		"shelf.model.txt": "x\n", "scripts/check": "#!/bin/sh\ntest -f shelf.model.txt\n"}}})
-	_, repo := w.scripted("echo not yet\nexit 1\n", 60)
+	_, repo := w.scripted("echo not yet\nexit 1\n", 60, false)
 	term := w.begin(repo)
 	says(t, term, "asks to be allowed", ":./scripts/check")
 	approve(term)
@@ -60,7 +61,7 @@ func TestAScriptRunsAsTheBuildLeftIt(t *testing.T) {
 // a script that is not there fails its eval.
 func TestAFailedCommandShowsTheEndOfItsOutput(t *testing.T) {
 	w := newInstall(t, fakehost.Replies{})
-	_, repo := w.scripted("i=0; while [ $i -lt 2000 ]; do echo line-$i; i=$((i+1)); done\necho the-end >&2\nexit 3\n", 60)
+	_, repo := w.scripted("i=0; while [ $i -lt 2000 ]; do echo line-$i; i=$((i+1)); done\necho the-end >&2\nexit 3\n", 60, false)
 	w.wrapHost()
 	term := w.begin(repo)
 	approve(term)
@@ -92,7 +93,7 @@ func TestCenturionIsKilledDuringACommand(t *testing.T) {
 	mark := func(name string) string { return "'" + filepath.Join(w.root, name) + "'" }
 	_, repo := w.scripted("pwd >>"+mark("where")+"\n"+
 		"if mkdir "+mark("first")+" 2>/dev/null; then echo x >"+mark("held")+"; sleep 20; ls shelf.model.txt >"+mark("survived")+" 2>&1; fi\n"+
-		"test -f shelf.model.txt\n", 60)
+		"test -f shelf.model.txt\n", 60, false)
 	w.wrapHost()
 	term := w.begin(repo)
 	approve(term)
@@ -141,4 +142,152 @@ func TestABuildLeftByAnEarlierLgsFinishes(t *testing.T) {
 	approve(term)
 	finished(t, term, "Built: shelf.model")
 	w.noWorktrees(repo)
+}
+
+// A heavy command whose daemon dies is run again only when the first one has
+// ended: the daemon gave up the slot, so nothing else keeps them apart. The
+// first goes on for longer than one step waits for its copy.
+func TestALostHeavyCommandIsNotRunBesideTheFirst(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	mark := func(name string) string { return "'" + filepath.Join(w.root, name) + "'" }
+	_, repo := w.scripted("echo in >>"+mark("log")+"\n"+
+		"if mkdir "+mark("first")+" 2>/dev/null; then echo x >"+mark("held")+"; sleep 150; fi\n"+
+		"echo out >>"+mark("log")+"\ntest -f shelf.model.txt\n", 600, true)
+	term := w.begin(repo)
+	approve(term)
+	term.Wait("Approve to start")
+	approve(term)
+	w.held()
+	w.killDaemon()
+	w.waitLong(term, "Built: shelf.model")
+	allowedThen(t, term, "Built: shelf.model")
+	if data, err := os.ReadFile(filepath.Join(w.root, "log")); err != nil || string(data) != "in\nout\nin\nout\n" {
+		t.Errorf("run side by side: %q %v", data, err)
+	}
+}
+
+// A change of the design that needs a program nobody allowed ends the build,
+// and the next one asks once and builds what is missing.
+func TestAChangeThatNeedsANewProgramIsAskedAboutByTheNextBuild(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{Reviews: reviews(found(silent("The model is silent", "shelf.model")), found()),
+		Answers: []fakehost.CatchUp{{Why: "It was answered.", Edits: []fakehost.Edit{{Node: "shelf.model",
+			Manifest: map[string]any{"invariants": []string{"`grep -q . shelf.model.txt` succeeds"}}}}}}})
+	folder, repo := w.shelf(part{name: "model"}, part{name: "clock"})
+	w.wrapHost()
+	w.build(t, repo, "Waiting for you: 1 decision in Forma")
+	w.answers(folder, w.open(folder, "question"), sayIt)
+	term := w.begin(repo)
+	approve(term)
+	term.Wait("Approve to start.")
+	approve(term)
+	term.Wait("a command needs")
+	term.Exit()
+	says(t, term, "grep", "the next lgs build asks you to approve it")
+
+	term = w.begin(repo)
+	says(t, term, "asks to be allowed", "/grep")
+	approve(term)
+	term.Wait("Approve to start")
+	says(t, term, "Build 1 unit of desk")
+	approve(term)
+	allowedThen(t, term, "Built: shelf.model")
+}
+
+// The same script of another project is another one to allow.
+func TestAnotherProjectsScriptIsAskedAbout(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	_, repo := w.scripted("test -f shelf.model.txt\n", 60, false)
+	term := w.begin(repo)
+	approve(term)
+	term.Wait("Approve to start")
+	approve(term)
+	allowedThen(t, term, "Built: shelf.model")
+
+	folder, other := w.system("case", map[string]string{"lid": "./scripts/check"})
+	if err := os.MkdirAll(filepath.Join(other, "scripts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "scripts", "check"), []byte("#!/bin/sh\ntest -f shelf.lid.txt\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w.run(other, "git", "add", "--all")
+	w.run(other, "git", "commit", "-q", "-m", "the check")
+	w.keep(folder, other, "case", false, "./scripts/check")
+	term = w.begin(other)
+	says(t, term, "asks to be allowed", "/case:./scripts/check")
+	approve(term)
+	term.Wait("Approve to start")
+	approve(term)
+	allowedThen(t, term, "Built: shelf.lid")
+	if n := strings.Count(w.grantList(), ":./scripts/check"); n < 2 {
+		t.Error("entries of a script:", n)
+	}
+}
+
+// Units of two repositories run their commands at once, each in a copy of its
+// own: each command waits for the other's.
+func TestTwoRepositoriesRunTheirCommandsAtOnce(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	command := func(name, other string) string { return "sh " + w.root + "/meet.sh " + name + " " + other }
+	w.write("meet.sh", "pwd >'"+w.root+"'/in.$1\ni=0; while [ ! -e '"+w.root+"'/in.$2 ] && [ $i -lt 1200 ]; do sleep 0.1; i=$((i+1)); done\n"+
+		"test -e '"+w.root+"'/in.$2 && test -f shelf.$1.txt\n")
+	repo, two := w.apart(part{name: "model", command: command("model", "search")}, part{name: "search", command: command("search", "model")})
+	term := w.begin(repo)
+	approve(term)
+	finished(t, term, "Built: ")
+	if a, b := w.commits(repo), w.commits(two); a != "shelf.model" || b != "shelf.search" {
+		t.Fatal(a, "|", b, "\n", term.Text())
+	}
+	first, err := os.ReadFile(filepath.Join(w.root, "in.model"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second, err := os.ReadFile(filepath.Join(w.root, "in.search")); err != nil || string(first) == string(second) {
+		t.Fatal(string(first), string(second), err)
+	}
+	w.noWorktrees(repo)
+	w.noWorktrees(two)
+}
+
+// An update carries a yes to the build's programs over to the new build.
+func TestAnUpdateCarriesTheYesToABuildsPrograms(t *testing.T) {
+	tree := t.TempDir()
+	archive := filepath.Join(tree, "tree.tar")
+	if out, err := exec.Command("git", "-C", "../..", "archive", "-o", archive, "HEAD").CombinedOutput(); err != nil {
+		t.Fatal(string(out), err)
+	}
+	if out, err := exec.Command("tar", "-xf", archive, "-C", tree).CombinedOutput(); err != nil {
+		t.Fatal(string(out), err)
+	}
+	// The next release's build is another one, and needs no more.
+	for file, change := range map[string][2]string{
+		"bundle.json": {`"version": 12`, `"version": 13`},
+		"main.lua":    {"local LOST_TRIES", "-- The next release.\nlocal LOST_TRIES"},
+	} {
+		path := filepath.Join(tree, "workflows", "build", file)
+		data, err := os.ReadFile(path)
+		if err != nil || !strings.Contains(string(data), change[0]) {
+			t.Fatal(path, err)
+		}
+		if err := os.WriteFile(path, []byte(strings.Replace(string(data), change[0], change[1], 1)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := newInstall(t, fakehost.Replies{})
+	folder, repo := w.scripted("test -f shelf.model.txt\n", 60, false)
+	term := w.begin(repo)
+	approve(term)
+	term.Wait("Approve to start")
+	approve(term)
+	allowedThen(t, term, "Built: shelf.model")
+
+	w.update(tree)
+
+	w.edited(folder, partID(0), map[string]any{"intent": "It is another model."})
+	term = w.begin(repo)
+	if said := flat(term.Text()); strings.Contains(said, "asks to be allowed") || !strings.Contains(said, "Approve to start") {
+		t.Fatal("asked again:\n" + term.Text())
+	}
+	term.Send("q")
+	term.Exit()
 }

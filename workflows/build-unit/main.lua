@@ -314,10 +314,12 @@ local function run_eval(id, of)
     end
     -- What is run again, and what follows, is of the same commit.
     of.commit = copy.commit
-    local said, lost = {}, nil
+    -- slow is the time limit of a heavy command that was lost.
+    local said, lost, slow = {}, nil, nil
     for _, c in ipairs(copy.commands) do
       local one
       one, lost = run_command(c, copy.cwd)
+      slow = lost and c.heavy and c.deadline_ms or nil
       if one then
         said[#said + 1] = one
       end
@@ -330,11 +332,31 @@ local function run_eval(id, of)
     if removed.refused then
       return nil, removed
     end
+    -- A daemon that dies gives up the slot and leaves the command running: a
+    -- lost heavy command is not run again while it works, for as long as it may.
+    -- One step waits up to a minute for the copy.
+    for _ = 1, math.ceil((slow or 0) / 60000) do
+      if not removed.left then
+        break
+      end
+      removed = step("remove", { dir = copy.dir })
+      if removed.refused then
+        return nil, removed
+      end
+    end
     if removed.left then
+      if slow then
+        return nil, { refused = "step", why = "a heavy command of " .. id .. " was lost and still works in "
+          .. removed.left .. ": end it, then run lgs build again" }
+      end
       notes[#notes + 1] = "A command may still be working in " .. removed.left .. ": it is kept."
     end
     if not lost then
       return { id = id, commands = json.array(said) }, copy
+    end
+    -- What the run was not given, no new try has either.
+    if lost == "program_not_granted" then
+      return nil, { refused = "step", why = "a command of " .. id .. " needs a program the run was not given (" .. lost .. ")" }
     end
     why = lost
   end

@@ -417,7 +417,13 @@ func TestWhatABuildOfTwoRepositoriesLeaves(t *testing.T) {
 // desk, and search, which requires it, in the repository two.
 func (w *world) twoRepositories() (repo, two string) {
 	w.t.Helper()
-	folder, repo := w.shelf(part{name: "model"}, part{name: "search", requires: "model"})
+	return w.apart(part{name: "model"}, part{name: "search", requires: "model"})
+}
+
+// apart is twoRepositories with these two units, the first in desk.
+func (w *world) apart(first, second part) (repo, two string) {
+	w.t.Helper()
+	folder, repo := w.shelf(first, second)
 	two = filepath.Join(w.root, "two")
 	if err := os.Mkdir(two, 0o755); err != nil {
 		w.t.Fatal(err)

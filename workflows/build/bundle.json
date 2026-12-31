@@ -22,7 +22,8 @@
       "env": "object",
       "lgs": "string",
       "work": "string",
-      "programs": "array"
+      "programs": "array",
+      "path": "string"
     }
   },
   "output_contract": {

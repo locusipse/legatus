@@ -82,21 +82,28 @@ func updatedFrom(t *testing.T, commit string, replies fakehost.Replies) (w *worl
 	w = newInstallOf(t, tree, replies)
 	return w, func() {
 		t.Helper()
-		programs := map[string]string{}
-		for name, env := range map[string]string{"centurion": "LGS_E2E_CENTURION", "centuriond": "LGS_E2E_CENTURIOND", "forma": "LGS_E2E_FORMA", "planar": "LGS_E2E_PLANAR"} {
-			programs[name] = os.Getenv(env)
-		}
-		release := w.releaseOf(filepath.Join("..", ".."), "2", programs)
-		w.run(w.root, w.lgs, "install", "--from-dir", release)
-		if out := w.run(w.root, w.lgs, "check"); !strings.Contains(out, "the install is sound") {
-			t.Fatal(out)
-		}
-		// A daemon of the earlier release does not outlive the update: the
-		// install stops an idle one, and one that holds a run stays.
-		lock, err := os.ReadFile(filepath.Join(w.root, ".legatus", "centurion", "data", "centurion.db.serve.lock"))
-		if err == nil && strings.TrimSpace(string(lock)) != "" {
-			w.killDaemon()
-		}
+		w.update(filepath.Join("..", ".."))
+	}
+}
+
+// update replaces an install with the lgs and the workflows of the tree.
+func (w *world) update(tree string) {
+	t := w.t
+	t.Helper()
+	programs := map[string]string{}
+	for name, env := range map[string]string{"centurion": "LGS_E2E_CENTURION", "centuriond": "LGS_E2E_CENTURIOND", "forma": "LGS_E2E_FORMA", "planar": "LGS_E2E_PLANAR"} {
+		programs[name] = os.Getenv(env)
+	}
+	release := w.releaseOf(tree, "2", programs)
+	w.run(w.root, w.lgs, "install", "--from-dir", release)
+	if out := w.run(w.root, w.lgs, "check"); !strings.Contains(out, "the install is sound") {
+		t.Fatal(out)
+	}
+	// A daemon of the earlier release does not outlive the update: the
+	// install stops an idle one, and one that holds a run stays.
+	lock, err := os.ReadFile(filepath.Join(w.root, ".legatus", "centurion", "data", "centurion.db.serve.lock"))
+	if err == nil && strings.TrimSpace(string(lock)) != "" {
+		w.killDaemon()
 	}
 }
 
