@@ -114,6 +114,15 @@ func TestACopyCallsAProgramByItsPath(t *testing.T) {
 	}
 }
 
+// The workflow gives a copy its repository's profile, which it asks for here.
+func TestAUnitSaysItsRepository(t *testing.T) {
+	b := newBench(t)
+	b.plan("")
+	if got := b.step("unit", "model")["repository"]; got != "desk" {
+		t.Fatal(got)
+	}
+}
+
 // What the commands did reads as it did when lgs ran them.
 func TestResultsOfCommandsAsOneEntryPerEval(t *testing.T) {
 	b := newBench(t)

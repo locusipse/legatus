@@ -291,7 +291,8 @@ on.
 
 Of what a command that did not pass wrote, the builder is given the end of
 stdout and the end of stderr, up to 2,000 bytes of each, and is told when one
-was cut. A command that passes leaves as much in Centurion's history, which
+was cut. When that is more than a turn is given for several failed evals, each
+has an equal share of it, its name and the end of its reason. A command that passes leaves as much in Centurion's history, which
 Explorer shows too: a secret that a test prints stays there.
 
 A command that cannot be started as the code has it, such as a script with no

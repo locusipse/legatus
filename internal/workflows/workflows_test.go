@@ -29,9 +29,9 @@ var frozen = map[string]struct {
 }{
 	"assess-draft": {3, "e924366be9904ef38ed20a82bf97f15efb9d87238620d5b999aef9bd18ec4cd9"},
 	"assess":       {4, "827d4472938d298875419038d9a10facfa89090674e92ac779e47ba151a81aee"},
-	"build":        {12, "6d9444577a59083bca6cc4d5ce8083d6529488c6412cb5061adfd2768a09ac6e"},
+	"build":        {12, "a0c3ca0b48cbe11278cf934ba7eb141921159f16e8c40075e772e88bc8f6b2fc"},
 	"build-draft":  {2, "84461ab72139d043320c69959318264123ae28a79ca53f16dab6ed9c8c4a5643"},
-	"build-unit":   {8, "d38b7c0d13ec0c4525a2e624103d611b263982b958af9483ebe45aa18e7e468a"},
+	"build-unit":   {8, "fda5dbdc3c682aa8802e09763017ee51961732269c04c8a567e1853d8454e5f0"},
 	"review":       {5, "05bb9ed79e52fe0701827ce440f138745b5f4729f51f789fbbef6d18dfc77c10"},
 }
 
@@ -114,9 +114,12 @@ func TestTheWorkflowsPassTheProfilesOn(t *testing.T) {
 	for name, wants := range map[string][]string{
 		// Only the steps that read the profiles are given them: their text is
 		// read again at every step, against a run's limit.
-		"build": {`PROFILED = { plan = true, copy = true, record = true }`, "if PROFILED[name] then",
-			"env = input.env, profiles = input.profiles,", "path = input.path,"},
-		"build-unit": {`PROFILED = { copy = true }`, "if PROFILED[name] then"},
+		// A copy, which is made for every eval, is given the commands of its
+		// own repository's profile only.
+		"build": {`PROFILED = { plan = true, record = true }`, "if PROFILED[name] then",
+			"env = input.env, profiles = input.profiles,", "path = input.path,",
+			`value.profiles, value.path = profile_of(each.repository), input.path`},
+		"build-unit": {`value.profiles, value.path = profile_of(repository), input.path`},
 	} {
 		data, err := os.ReadFile(filepath.Join(root, name, "main.lua"))
 		if err != nil {

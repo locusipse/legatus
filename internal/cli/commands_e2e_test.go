@@ -87,6 +87,36 @@ func TestAFailedCommandShowsTheEndOfItsOutput(t *testing.T) {
 	}
 }
 
+// With more said of the failed evals than a turn is given, each is still named
+// with the end of its reason.
+func TestEveryFailedEvalIsNamedToTheBuilder(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	folder, repo := w.scripted("i=0; while [ $i -lt 400 ]; do echo noise-$i; echo noise-$i >&2; i=$((i+1)); done\n"+
+		"echo reason-$1\nexit 1\n", 60, false)
+	w.node(folder, partID(0), "library", "model", deskSystem, map[string]any{"intent": "It is model.",
+		"pattern": map[string]any{"name": "plain", "version": "1"}, "exposes": []any{map[string]any{"names": []string{"model"}}},
+		"invariants": []string{"`./scripts/check one` succeeds", "`./scripts/check two` succeeds", "`./scripts/check three` succeeds"}})
+	w.commitDesign(folder)
+	w.wrapHost()
+	term := w.begin(repo)
+	approve(term)
+	term.Wait("Approve to start")
+	approve(term)
+	if code := term.Exit(); code != ExitFailed {
+		t.Fatal(code, term.Text())
+	}
+	turns := w.given("build")
+	told := slices.IndexFunc(turns, func(s string) bool { return strings.Contains(s, `"failures"`) })
+	if told < 0 {
+		t.Fatal("no failures in", len(turns), "turns of the builder")
+	}
+	for _, want := range []string{"reason-one", "reason-two", "reason-three"} {
+		if !strings.Contains(turns[told], want) {
+			t.Errorf("no %q in\n%s", want, turns[told])
+		}
+	}
+}
+
 // Centurion is killed while a command runs. The command is run again in a copy
 // of its own, the builder is not asked again, and the first copy stays until
 // nothing works there.

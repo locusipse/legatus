@@ -273,7 +273,8 @@ func (x *step) dispatch(name string) (any, error) {
 	}
 	switch name {
 	case "build-unit":
-		return map[string]any{"unit": u.Unit, "evals": u.Evals}, nil
+		// The repository says which profile a copy of the unit is given.
+		return map[string]any{"unit": u.Unit, "repository": u.Repository, "evals": u.Evals}, nil
 	case "build-settle":
 		return x.settle(u)
 	}

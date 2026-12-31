@@ -21,7 +21,8 @@
 --         every review of the run goes on from, "did": what recorded runs of the
 --         unit workflow did to units,
 --         "profiles": the profiles of the repositories, as a JSON text, when there
---         are any: every step and unit run is given it as it is,
+--         are any: each unit run is given it as it is, and so are the steps
+--         that read it; a copy is given its repository's commands only,
 --         "drafts": whether answered questions wait for their change,
 --         "options": as the manifest declares them}
 -- What a branch still owes is decided by `lgs step` alone, from the commits, what
@@ -87,10 +88,26 @@ end
 -- Runs one step of lgs, and gives its answer and the text of it. A step gives
 -- the same end when it is run again, so one whose daemon died is. When soft is
 -- set, a step that fails is a refusal, so that what is known by then is said.
+-- A copy is given only the commands of its own repository's profile: its text
+-- is read again at every step of the run.
+local profiles, profile_texts = nil, {}
+local function profile_of(repository)
+  if not repository or not input.profiles or input.profiles == "" then
+    return ""
+  end
+  if not profile_texts[repository] then
+    profiles = profiles or json.decode(input.profiles)
+    local entry = profiles[repository]
+    profile_texts[repository] = entry
+      and json.encode({ [repository] = { commands = json.array(entry.commands or {}) } }) or ""
+  end
+  return profile_texts[repository]
+end
+
 -- A step that is run again after a round of fixing has a key of its own. Only
 -- the steps that read the profiles are given them: their text is read again at
 -- every step, against the run's limit.
-local PROFILED = { plan = true, copy = true, record = true }
+local PROFILED = { plan = true, record = true }
 local ran_before = {}
 local function step(name, value, deadline_ms, soft)
   value.project = input.project
@@ -441,8 +458,8 @@ local NOT_LET = { program_not_granted = true, env_not_granted = true, invalid_gr
 local commands_run = 0
 
 -- The last of a text, cut at a character.
-local function ending(text)
-  local from = math.max(1, #text - KEPT_BYTES + 1)
+local function ending(text, most)
+  local from = math.max(1, #text - (most or KEPT_BYTES) + 1)
   while from > 1 and from <= #text and text:byte(from) & 0xC0 == 0x80 do
     from = from + 1
   end
@@ -574,6 +591,9 @@ local function rerun(run)
     for _, e in ipairs(each.evals) do
       local function asked(name, value)
         value.unit, value.graph, value.branch = e.unit, plan.graph, plan.branch
+        if name == "copy" then
+          value.profiles, value.path = profile_of(each.repository), input.path
+        end
         return step(name, value, 900000, true)
       end
       local one, copy = run_eval(asked, e.eval, { commit = each.commit })

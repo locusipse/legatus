@@ -177,7 +177,8 @@ step `centurion.check@1` of its own, `build-results` composes what they did and
 
 - The profiles of the run are given only to the steps that read them
   (`build-plan`, `build-copy`, `build-record`): their text is read again at
-  every step, against the run's instruction limit.
+  every step, against the run's instruction limit. `build-copy`, which is made
+  for every eval, is given the commands of its repository's profile only.
 
 The record of what is built is the commits of the branches `forma/build-<n>`,
 numbered over all of a project's repositories. One commit is one unit, also

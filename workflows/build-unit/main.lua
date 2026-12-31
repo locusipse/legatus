@@ -224,12 +224,25 @@ local TURN_BUDGET, LEAST_BUDGET = 1, 0.05
 local spent, notes = 0, {}
 -- Of the unit being built.
 local unit, budget, cost, results, steps
+local repository
 -- Of a unit that is worked on after a review: its commit and what was found of it.
 local was, findings
 
--- Only the steps that read the profiles are given them: their text is read
--- again at every step, against the run's limit.
-local PROFILED = { copy = true }
+-- A copy is given only the commands of its own repository's profile: its text
+-- is read again at every step of the run.
+local profiles, profile_texts = nil, {}
+local function profile_of(repository)
+  if not repository or not input.profiles or input.profiles == "" then
+    return ""
+  end
+  if not profile_texts[repository] then
+    profiles = profiles or json.decode(input.profiles)
+    local entry = profiles[repository]
+    profile_texts[repository] = entry
+      and json.encode({ [repository] = { commands = json.array(entry.commands or {}) } }) or ""
+  end
+  return profile_texts[repository]
+end
 
 -- Runs one step of lgs for the unit. A step gives the same end when it is run
 -- again, so one whose daemon died is. A step that fails ends its unit, as a
@@ -237,8 +250,8 @@ local PROFILED = { copy = true }
 local function step(name, value)
   value = value or {}
   value.project, value.unit, value.graph, value.branch = input.project, unit, input.graph, input.branch
-  if PROFILED[name] then
-    value.profiles, value.path = input.profiles, input.path
+  if name == "copy" then
+    value.profiles, value.path = profile_of(repository), input.path
   end
   steps = steps + 1
   local key = name .. "-" .. steps
@@ -274,8 +287,8 @@ local NOT_LET = { program_not_granted = true, env_not_granted = true, invalid_gr
 local commands_run = 0
 
 -- The last of a text, cut at a character.
-local function ending(text)
-  local from = math.max(1, #text - KEPT_BYTES + 1)
+local function ending(text, most)
+  local from = math.max(1, #text - (most or KEPT_BYTES) + 1)
   while from > 1 and from <= #text and text:byte(from) & 0xC0 == 0x80 do
     from = from + 1
   end
@@ -397,6 +410,24 @@ local function run_eval(id, of)
     why = lost
   end
   return nil, { refused = "step", why = "a command of " .. id .. " did not finish (" .. why .. ")" }
+end
+
+-- What the builder is told of the evals that failed. When that is more than a
+-- turn is given, each has an equal share: its name and the end of its reason.
+local FAILURES_BYTES = 8000
+local function told(said, named)
+  if #table.concat(said, "\n") <= FAILURES_BYTES then
+    return table.concat(said, "\n")
+  end
+  local share, out = FAILURES_BYTES // #said - 1, {}
+  for i, each in ipairs(said) do
+    if #each > share then
+      local head = named[i] .. ": ... "
+      each = head .. ending(each, math.max(share - #head, 40))
+    end
+    out[i] = each
+  end
+  return table.concat(out, "\n")
 end
 
 -- Runs the commands of the evals of the unit that name one, on of as run_eval
@@ -574,6 +605,7 @@ local function build(base, check)
   if first.refused then
     return refusal(first)
   end
+  repository = first.repository
   local judged, run, by_judge = 0, 0, {}
   for _, eval in ipairs(first.evals) do
     if eval.method == "judge" then
@@ -664,7 +696,7 @@ local function build(base, check)
         return refusal(settled)
       end
       results, found = {}, {}
-      local said, answered = {}, {}
+      local said, named, answered = {}, {}, {}
       for _, each in ipairs(verdicts) do
         answered[each.id] = true
       end
@@ -678,7 +710,7 @@ local function build(base, check)
           results[#results + 1] = each
         end
         if each.status == "fail" then
-          said[#said + 1] = each.id .. ": " .. (each.detail or "")
+          said[#said + 1], named[#named + 1] = each.id .. ": " .. (each.detail or ""), each.id
         end
         if by_judge[each.id] and (attempt > 0 or answered[each.id]) then
           found[#found + 1] = { id = each.id, status = each.status, detail = each.detail, at = taken.base }
@@ -717,7 +749,7 @@ local function build(base, check)
           return ended(was and "patched" or "built", nil, made.commit)
         end
       else
-        why = table.concat(said, "\n")
+        why = told(said, named)
       end
     end
 

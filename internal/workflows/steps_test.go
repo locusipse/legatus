@@ -89,6 +89,33 @@ func TestTheNumberOfAStepOnlyGoesUp(t *testing.T) {
 	}
 }
 
+// The two workflows that run a project's commands do it with the same text: a
+// bundle holds no file of another, so it is written twice.
+func TestBothWorkflowsRunACommandTheSameWay(t *testing.T) {
+	var blocks []string
+	for _, name := range []string{"build", "build-unit"} {
+		data, err := os.ReadFile(filepath.Join(root, name, "main.lua"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var block string
+		for _, part := range [][2]string{{"-- A failure is a text of JSON.", "\nend\n"},
+			{"local LOST_TRIES", "-- Runs the commands of one eval"},
+			{"-- A copy is given only", "\nend\n"}} {
+			_, rest, ok := strings.Cut(string(data), part[0])
+			text, _, end := strings.Cut(rest, part[1])
+			if !ok || !end {
+				t.Fatalf("%s: no block from %q", name, part[0])
+			}
+			block += text
+		}
+		blocks = append(blocks, block)
+	}
+	if blocks[0] != blocks[1] {
+		t.Error("build and build-unit run a command in different words")
+	}
+}
+
 // Every command of a project is run once by its step: without the option a step
 // whose daemon died runs again in the folder where the first may still work.
 func TestAProjectsCommandIsTriedOnce(t *testing.T) {
