@@ -107,7 +107,7 @@ func plainName(n string) bool {
 }
 
 // ownFolders are the folders of the home whose contents are removed whole.
-var ownFolders = []string{"share", "versions", copiesDir}
+var ownFolders = []string{"share", "versions"}
 
 // foreignFolder says whether name in the home exists and is not a real
 // folder, such as a link to one. Nothing in it is the installer's.

@@ -77,8 +77,8 @@ type report struct {
 // toolsChange says whether release m brings another Centurion than the
 // installed one, and so what has to be checked before.
 func (in *Installer) toolsChange(old manifest.Manifest, m release.Manifest) bool {
-	now, ok := installed(old)
-	return ok && old.Release != m.Release && now.Centurion != centurionOf(m, in.Platform)
+	now := installedCenturionOf(old)
+	return now != "" && old.Release != m.Release && now != centurionOf(m, in.Platform)
 }
 
 // askTools fetches the Centurion of release m, has it check what is installed,

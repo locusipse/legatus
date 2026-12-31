@@ -2,8 +2,12 @@
 
 ## Unreleased
 
+- **Centurion backs up and restores its own database** (`db backup`, `db
+  restore`), and `lgs` calls it: before an update, and going back. Without a
+  backup of the version gone back to, nothing changes and the steps to begin
+  with an empty database are printed.
 - **An update to a newer Centurion brings its database up to date**, after the
-  copy of it, so that runs can still be listed. It starts no run and no daemon,
+  backup of it, so that runs can still be listed. It starts no run and no daemon,
   and ends by naming the runs that have not ended
   ([the database](docs/install.md#the-database-and-going-back)).
 - **`lgs update` asks first when a workflow of yours would stop working** with
@@ -52,12 +56,6 @@
   what you approved for Legatus's and Forma's workflows over to the new release.
   `lgs` needs a Centurion with `centurion grant carry`, and refuses an older one
   before anything starts.
-- **An update keeps a copy of Centurion's database and store**, with the daemon
-  stopped, and going back to a release with another Centurion puts
-  that copy in place once the older release is installed. What stood is set
-  aside and named, also by the next install of the newer release; no file is
-  replaced before it is in a checked copy ([the database and going
-  back](docs/install.md#the-database-and-going-back)).
 - The evals of the workflows name the folder and program they may use on the
   command line.
 - `lgs stop centurion` stops an idle daemon that an earlier version left
@@ -74,7 +72,7 @@
   is paid, and an older Centurion is refused before anything starts; both say
   to run `lgs update` ([updating](docs/install.md#updating)).
 - An update to a release with another Centurion, and going back to one, stops
-  an idle daemon to copy the database; no other install stops one. `lgs` starts nothing on a Centurion daemon of
+  an idle daemon to back up the database; no other install stops one. `lgs` starts nothing on a Centurion daemon of
   another version than the installed one, joins the runs that are open, and
   says to run `lgs stop centurion`; `lgs install` and `update` say it too. With an
   unfinished run, the refusal to stop says how to answer it, and that it goes

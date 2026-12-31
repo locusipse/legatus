@@ -36,15 +36,6 @@ func (in *Installer) Uninstall(ctx context.Context) error {
 		return err
 	}
 	in.stopDaemon(ctx)
-	// Which release opened the databases is kept with them: the next install
-	// copies them, or takes a copy, by it.
-	if d, err := in.databases(); err == nil && d.present() {
-		if last, ok := installed(old); ok {
-			if err := in.writeJSON(openerName, last); err != nil {
-				in.say("could not write down which release used Centurion's database, so the next install copies it: %v", err)
-			}
-		}
-	}
 	if _, err := in.listFolders(nil, granted{}); err != nil {
 		return err
 	}
@@ -137,9 +128,6 @@ func (in *Installer) Uninstall(ctx context.Context) error {
 		os.Remove(in.path("share")) // only if empty
 	}
 	os.Remove(in.path(".lock"))
-	if all, _ := in.copies(); len(all) > 0 {
-		in.say("kept what %s holds of Centurion's database; remove it yourself when you need none", in.path(copiesDir))
-	}
 	in.say("removed the programs from %s; kept the data and settings", in.Home)
 	return nil
 }

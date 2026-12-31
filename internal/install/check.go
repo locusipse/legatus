@@ -42,9 +42,7 @@ func (in *Installer) Check(ctx context.Context) (Report, error) {
 		return Report{Problems: []string{err.Error()}}, nil
 	}
 	r := Report{Release: old.Release, Problems: in.verify(ctx, old)}
-	if isFile(in.path(copiesDir, restoreName)) {
-		r.Problems = append(r.Problems, "Centurion's database was being put back and that did not finish; run lgs install")
-	}
+	r.Problems = append(r.Problems, in.databaseProblems(ctx, old)...)
 	in.say("release %s is installed in %s", old.Release, in.Home)
 	in.available(ctx, old)
 	return r, nil
@@ -209,4 +207,24 @@ func (in *Installer) available(ctx context.Context, old manifest.Manifest) {
 			in.reportComponents(old, m, assets)
 		}
 	}
+}
+
+// databaseProblems is what stands in the way of the installed Centurion using
+// its database.
+func (in *Installer) databaseProblems(ctx context.Context, old manifest.Manifest) []string {
+	d, err := in.databases()
+	if err != nil || !d.present() {
+		return nil
+	}
+	_, c, u, err := in.tool(ctx, d)
+	switch {
+	case err != nil:
+		return nil
+	case u != nil:
+		return []string{"Centurion's database was being put back and that did not finish; run lgs install"}
+	case c.Version != versionUnknown && older(installedCenturionOf(old), c.Version):
+		return []string{"Centurion's database was last used by Centurion " + c.Version + ", newer than the installed one: run 'lgs install --release " +
+			old.Release + "' to put its backup back, or 'lgs update'"}
+	}
+	return nil
 }

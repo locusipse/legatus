@@ -96,14 +96,8 @@ func TestTheOlderLgsIsGivenTheHome(t *testing.T) {
 // the database.
 func TestAFailedPutAfterTheOlderLgsSaysToUpdate(t *testing.T) {
 	f, cmd := handingBack(t, `$installs`)
-	copies, err := filepath.Glob(f.path(copiesDir + "/*/" + engineCopy))
-	if err != nil || len(copies) != 1 {
-		t.Fatal(copies, err)
-	}
-	if err := os.Chmod(copies[0], 0); err != nil {
-		t.Fatal(err)
-	}
-	err = f.installer("").HandBack(t.Context(), cmd)
+	t.Setenv("FAKE_DB_FAIL", "restore")
+	err := f.installer("").HandBack(t.Context(), cmd)
 	if err == nil || !strings.Contains(err.Error(), "lgs update") || strings.Contains(err.Error(), "lgs install") {
 		t.Error(err)
 	}
@@ -174,9 +168,6 @@ func TestASignalWhileHandedOverDoesNotLeaveTheDatabase(t *testing.T) {
 					t.Errorf("ended with %v, not by %v\n%s", err, sig, out.String())
 				}
 				f.has(t, c.want)
-				if _, err := os.Stat(f.path(copiesDir + "/" + restoreName)); err == nil {
-					t.Error("the journal stays\n", out.String())
-				}
 			})
 		}
 	}

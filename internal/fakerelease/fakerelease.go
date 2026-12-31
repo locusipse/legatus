@@ -107,15 +107,129 @@ const checking = `if [ "${1:-} ${2:-} ${3:-}" = "--json workflow check" ]; then
 fi
 `
 
-// opening answers `centurion --daemon never db migrate` and `--daemon never
-// --json run list`: it notes a migration in $CENTURION_HOME/migrated, fails it
-// with $FAKE_NO_MIGRATE set, and lists what $CENTURION_HOME/runs.json holds.
-const opening = `if [ "${1:-} ${2:-} ${3:-} ${4:-}" = "--daemon never db migrate" ]; then
-  [ -z "${FAKE_NO_MIGRATE:-}" ] || { echo "error: busy: it cannot be opened" >&2; exit 1; }
-  echo "release=@ database=${CENTURION_DATABASE:-}" >>"$CENTURION_HOME/migrated"
-  exit 0
-fi
-if [ "${1:-} ${2:-} ${3:-} ${4:-} ${5:-}" = "--daemon never --json run list" ]; then
+// copying answers `centurion db backup`, `db restore` and `db migrate` as
+// Centurion does, on plain files: a database and its write-ahead log are copied,
+// not read. The version that last used the files is kept in <database>.used;
+// without it they are of $FAKE_UNRECORDED, else of release 1. A release named
+// in $FAKE_NO_DB has none of these commands. It fails when a lock file it is
+// passed is not open, and with $FAKE_DB_FAIL:
+//
+//	backup    the backup fails
+//	restore   the restore is refused, nothing replaced
+//	half      the restore stops with only the engine's database replaced
+//	migrate   the database cannot be opened
+//
+// $FAKE_DB_ROOM=false says there is no room, and a database that begins with
+// "damaged" is damaged.
+const copying = `dbfail() { echo "error: $1: $2" >&2; exit 1; }
+db=${CENTURION_DATABASE:-${CENTURION_HOME:-}/data/centurion.db}
+words= from= check= status= fds= named=
+for a in "$@"; do
+  case "$named" in
+    --database) db=$a ;; --from) from=$a ;; --daemon) ;;
+    --serve-lock-fd|--work-lock-fd) fds="$fds $a" ;;
+    *) case "$a" in
+         --check) check=1 ;; --status) status=1 ;; --*) ;;
+         *) words="$words $a" ;;
+       esac ;;
+  esac
+  case "$named:$a" in
+    :--database|:--from|:--daemon|:--serve-lock-fd|:--work-lock-fd) named=$a ;;
+    *) named= ;;
+  esac
+done
+case "$words" in
+" db "*)
+  case " ${FAKE_NO_DB:-} " in *" %REL% "*) echo "error: unknown command" >&2; exit 2 ;; esac
+  store=${CENTURION_STORE:-${db%.*}-store.db}
+  used=$db.used
+  note=$db.restore.json
+  backups=${db%/*}/backups
+  version=${FAKE_UNRECORDED:-1}
+  [ ! -f "$used" ] || read -r version <"$used"
+  stands=sound
+  [ -f "$db" ] || [ -f "$store" ] || stands=none
+  for f in "$db" "$store"; do
+    if [ -f "$f" ]; then
+      first=; read -r first <"$f" 2>/dev/null || :
+      case "$first" in damaged*) stands=damaged ;; esac
+    fi
+  done
+  for fd in $fds; do [ -e "/dev/fd/$fd" ] || dbfail failed "descriptor $fd is not open"; done
+  next() { n=1; while [ -e "$backups/$n" ]; do n=$((n+1)); done; new=$backups/$n; }
+  keep() { # kind
+    next
+    /bin/mkdir -p "$new"
+    for p in engine.db:"$db" store.db:"$store"; do
+      n=${p%%:*} f=${p#*:}
+      [ ! -f "$f" ] || /bin/cp "$f" "$new/$n"
+      [ ! -f "$f-wal" ] || /bin/cp "$f-wal" "$new/$n-wal"
+    done
+    echo "$version" >"$new/$1"
+  }
+  put_in() { # folder, name in it, database
+    /bin/rm -f "$3" "$3-wal" "$3-shm"
+    [ ! -f "$1/$2" ] || /bin/cp "$1/$2" "$3"
+    [ ! -f "$1/$2-wal" ] || /bin/cp "$1/$2-wal" "$3-wal"
+  }
+  ;;
+esac
+case "$words" in
+" db backup")
+  [ "${FAKE_DB_FAIL:-}" != backup ] || dbfail failed "disk full"
+  [ "$stands" != none ] || dbfail no_database "there is nothing to back up"
+  [ "$stands" != damaged ] || dbfail damaged "$db"
+  keep version
+  printf '{"format":"centurion.db-backup.v1","folder":"%s","version":"%s","removed":[],"kept":[]}\n' "$new" "$version"
+  exit 0 ;;
+" db restore")
+  if [ -n "$status" ]; then
+    if [ -f "$note" ]; then read -r u <"$note"; else u=null; fi
+    printf '{"format":"centurion.db-restore.v1","unfinished":%s}\n' "$u"
+    exit 0
+  fi
+  if [ -n "$check" ]; then
+    list= n=1
+    while [ -e "$backups/$n" ]; do
+      if [ -f "$backups/$n/version" ]; then
+        read -r v <"$backups/$n/version"
+        list="{\"folder\":\"$backups/$n\",\"version\":\"$v\",\"sound\":true,\"problem\":\"\",\"room\":${FAKE_DB_ROOM:-true}}${list:+,$list}"
+      fi
+      n=$((n+1))
+    done
+    v="\"$version\""
+    [ "$stands" != none ] || v=null
+    printf '{"format":"centurion.db-restore.v1","backups":[%s],"standing":"%s","standing_version":%s}\n' "$list" "$stands" "$v"
+    [ -n "$list" ] || exit 1
+    exit 0
+  fi
+  [ "${FAKE_DB_FAIL:-}" != restore ] || dbfail busy "a daemon is at work"
+  [ -n "$from" ] || { [ -f "$note" ] || dbfail no_backup "none"; from=$(/usr/bin/sed 's/.*"from":"\([^"]*\)".*/\1/' "$note"); }
+  [ "$stands" != damaged ] || dbfail damaged "$db"
+  kind=set-aside to=
+  [ ! -f "$from/version" ] || read -r to <"$from/version"
+  [ -n "$to" ] || read -r to <"$from/set-aside"
+  aside=
+  if [ "$stands" != none ]; then keep set-aside; aside=$new; fi
+  printf '{"from":"%s","for":"%s","set_aside":"%s"}\n' "$from" "$to" "$aside" >"$note"
+  put_in "$from" engine.db "$db"
+  [ "${FAKE_DB_FAIL:-}" != half ] || dbfail unfinished "stopped half way"
+  put_in "$from" store.db "$store"
+  echo "$to" >"$used"
+  /bin/rm -f "$note"
+  printf '{"format":"centurion.db-restore.v1","done":true,"set_aside":"%s"}\n' "$aside"
+  exit 0 ;;
+" db migrate")
+  [ "${FAKE_DB_FAIL:-}" != migrate ] || dbfail busy "it cannot be opened"
+  echo "%REL%" >"$used"
+  echo "release=%REL% database=$db" >>"$CENTURION_HOME/migrated"
+  exit 0 ;;
+esac
+`
+
+// waiting answers `centurion --daemon never --json run list` with what
+// $CENTURION_HOME/runs.json holds.
+const waiting = `if [ "${1:-} ${2:-} ${3:-} ${4:-} ${5:-}" = "--daemon never --json run list" ]; then
   if [ -f "$CENTURION_HOME/runs.json" ]; then
     while IFS= read -r line || [ -n "$line" ]; do printf '%s\n' "$line"; done <"$CENTURION_HOME/runs.json"
   else echo '[]'; fi
@@ -129,7 +243,7 @@ fi
 func Script(name, rel string) string {
 	s := "#!/bin/sh\ncase \"${1:-}\" in --version|version) echo '" + name + " " + rel + "'; exit 0 ;; esac\n"
 	if name == "centurion" {
-		s += listing + digesting + helping + checking + strings.Replace(opening, "@", rel, 1)
+		s += listing + digesting + helping + checking + strings.ReplaceAll(copying, "%REL%", rel) + waiting
 		s += `[ -z "${CENTURION_HOME:-}" ] || echo "$* database=${CENTURION_DATABASE:-}" >>"$CENTURION_HOME/calls"` + "\n" + carrying
 	}
 	s += "echo 'program=" + name + " release=" + rel + "'\n"

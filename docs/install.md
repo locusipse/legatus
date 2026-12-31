@@ -15,7 +15,6 @@
 | `config.toml` | What you set for `lgs` itself ([settings](settings.md)) | **no** |
 | `run/` | Control sockets of running viewers | yes |
 | `work/` | Which run does which piece of work, and under `work/builds/` the worktrees of builds that are under way or were cut off ([running work](running.md)) | yes |
-| `centurion-copies/` | Copies of Centurion's database and store, [for going back](#the-database-and-going-back) | **no** |
 | `.lock` | Held by install, update and uninstall | yes |
 | `.switch.json` | What a switch may put in `bin/` and `share/`; there only while one runs, or after one was killed | yes |
 | `forma/`, `planar/`, `centurion/` | Each tool's home: data and settings | **no** |
@@ -156,24 +155,24 @@ second is refused. Forma's and Planar's releases hold no folder yet.
 2. Reads `release.txt`, checks it against `SHA256SUMS`, and checks the
    release's `lgs`. An installed `lgs` that differs is replaced first and
    runs the rest. A failure after that leaves the new `lgs` with the old
-   tools. Going back with [a copy to put back](#the-database-and-going-back),
+   tools. Going back with [a backup to put back](#the-database-and-going-back),
    the older `lgs` is run from a file beside `bin/`, and `bin/lgs` changes
    only with the switch.
 3. Downloads, verifies and unpacks every archive, and checks every name it
    will write in `bin/` and `share/`. A file it did not write is never
    replaced.
-4. Copies Centurion's database when the release needs it, or checks that the
-   copy to put back is there ([below](#the-database-and-going-back)).
+4. Has Centurion back up its database when the release needs it, or checks
+   that the backup to put back is there ([below](#the-database-and-going-back)).
 5. Switches `current`, the launchers, `share/` and `manifest.json`. If a step
    fails, all of them are put back. If the run is killed, `.switch.json` lets
    the next one take over what was placed and finish.
-6. Going back, puts the database's copy in place.
+6. Going back, has Centurion put the backup in place.
 
 ## Updating
 
 `lgs update` moves every component together, so Centurion, Forma and `lgs`
 stay of one release. It stops the daemon only to
-[copy the database](#the-database-and-going-back). An install of the same
+[back up the database](#the-database-and-going-back). An install of the same
 release stops none: a Centurion daemon that is running goes
 on as the earlier one, and `lgs` says to run `lgs stop centurion`, after an
 update and before it starts anything. A run that is open is still joined.
@@ -215,66 +214,61 @@ stop.
 ## The database and going back
 
 An older Centurion refuses a database that a newer one has opened, and a newer
-one may change what is stored without changing its schema. So before a release
-with another Centurion than the one that last opened the database, `lgs` stops
-the daemon and copies the engine's database and Centurion's store into
-`centurion-copies/`, with what is still in their write-ahead logs. This also
-holds for an install after `uninstall`, which keeps the data.
+one may change what is stored without changing its schema. Centurion backs up
+and restores its own database
+([how](https://github.com/locusipse/centurion/blob/main/docs/guides/copy-and-restore.md));
+`lgs` calls it at the right moment. Before an update to another Centurion than
+the one that last used the database, `lgs` stops the daemon and has the new
+Centurion run `db backup`. That also holds for an install after `uninstall`,
+which keeps the data. The backups are in `centurion/data/backups/`, and `lgs`
+keeps no copy or note of its own.
 
 - A new Centurion reads nothing of an earlier one's database until it has
   written to it: a command that only lists runs refuses. So after an update
-  that made the copy, `lgs` has the new Centurion bring the database up to date
+  that made a backup, `lgs` has the new Centurion bring the database up to date
   (`db migrate`). That starts no daemon and no run. The update ends by naming
   the runs that have not ended; they go on when a daemon next starts, such as
   with `lgs follow <run>`. If the database cannot be opened, the update says
-  where the copy is and how to go back, and `lgs update` run again tries again.
+  where the backup is and how to go back, and `lgs update` run again backs it
+  up and tries again.
 - A daemon that was running is stopped for the update and not started again,
   which the update says.
 - The daemon is stopped only when it is not at work. Runs that wait, such as at
   an approval, are in the database and stay. While Centurion is at work, or
-  when the copy cannot be made, such as for want of disk space, the update
+  when the backup cannot be made, such as for want of disk space, the update
   stops and the databases and the installed release stay as they were.
 - **Going back** (`lgs update --release <name>`) to a release with the same
-  Centurion keeps the database as it is. To one with another Centurion, `lgs`
-  installs that release first, then copies what stands, and puts the copy made
-  for that Centurion in its place. Without such a copy of the same files
-  nothing is changed. If the release's own `lgs` is older, this `lgs` waits
-  for it and puts the database back afterwards, also when a signal such as
-  Ctrl-C arrives meanwhile.
-- What was run since the update is not shown in the older release. A run that
-  was open at the update is open again there, also one that has ended since:
+  Centurion keeps the database as it is. To one with an older Centurion, `lgs`
+  asks `db restore --check` for a backup of that version, installs the release
+  and then has the newer Centurion restore that very backup. What stood is set
+  aside by Centurion, and `lgs` names the folder. If the release's own `lgs` is
+  older, this `lgs` waits for it and puts the database back afterwards, also
+  when a signal such as Ctrl-C arrives meanwhile.
+- **Without a backup of that version**, nothing is changed. `lgs` says why and
+  prints the commands that move the database aside, to begin with an empty one.
+- What was run since the backup is not shown in the older release. A run that
+  was open at the backup is open again there, also one that has ended since:
   look at what it did before you answer it, or it may do it again.
-- Going forward again takes up the database as it then stands. The runs that
-  were set aside are not merged; an install says which folders hold some.
-- A copy made after an earlier install was cut off while it switched to
-  another Centurion is kept, and going back does not take it; the update says
-  so.
-- No file of a database is replaced before what it holds is in a copy that was
-  checked and named to you, and `lgs` removes no copy. Each adds up to the size
-  of the database. Remove a folder of `centurion-copies/` yourself when you
-  need it no more: one named `set-aside` may hold runs that are nowhere else.
-- A journal says what is owed when putting a copy back is cut off or fails.
-  Where the installed `lgs` knows it, `lgs check` says so and the next
-  `lgs install` finishes it; an `lgs update` to the newer release instead
-  keeps or puts back what stood.
-- **If going back to a release with an older `lgs` is cut off** (killed
-  outright, or a power loss) after that release is installed, its `lgs` knows
-  nothing of the journal: `lgs check` calls the install sound, `lgs install`
-  changes nothing, and Centurion refuses the database, which is untouched. Run
-  `lgs update`, then go back again.
+- If putting a backup back is cut off or fails, `lgs check` says so, and the
+  same command run again ends it; an `lgs update` to the newer release instead
+  puts back what stood. If going back to a release with an older `lgs` is cut
+  off after that release is installed, its `lgs` knows nothing of the database:
+  run `lgs update`, then go back again.
+- A release whose Centurion has no `db` commands cannot look at the database.
+  An install of it after `uninstall` says so and leaves the database as it is.
 - `CENTURION_DATABASE` and `CENTURION_STORE`, when set, say which files these
-  are. A copy records the files it is of, with links followed, and is put back
-  only there.
+  are.
 
 ### Taking up what was set aside
 
-A folder `centurion-copies/copy-…-set-aside-…` holds `engine.db` and
-`store.db` as they were. Only the Centurion that wrote them, or a newer one,
-opens them, so go forward first (`lgs update`). Then look at a copy of the
-folder, which leaves the kept one and your own database as they are:
+A folder of `centurion/data/backups/` that a restore set aside holds
+`engine.db` and `store.db` as they were. Only the Centurion that wrote them, or
+a newer one, opens them, so go forward first (`lgs update`). Then look at a
+copy of the folder, which leaves the kept one and your own database as they
+are:
 
 ```sh
-cp -R ~/.legatus/centurion-copies/copy-…-set-aside-… ~/set-aside
+cp -R ~/.legatus/centurion/data/backups/centurion.db/<folder> ~/set-aside
 export CENTURION_DATABASE=~/set-aside/engine.db CENTURION_STORE=~/set-aside/store.db
 centurion --daemon never run list --all
 centurion --daemon never run show <run>

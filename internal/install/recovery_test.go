@@ -1,10 +1,8 @@
 package install
 
 import (
-	"database/sql"
 	"errors"
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -36,12 +34,12 @@ func twoReleases(t *testing.T) fixture {
 
 func (f fixture) everywhere(t *testing.T) string {
 	out := "live: " + runs(t, f.path(engine))
-	return out + " | before: " + strings.Join(f.kept(t, beforeUpdate), ",") + " | aside: " + strings.Join(f.kept(t, setAside), ",")
+	return out + " | before: " + strings.Join(f.backups(t, backedUpKind), ",") + " | aside: " + strings.Join(f.backups(t, asideKind), ",")
 }
 
 // kill during going back, then work goes on with release 2, then any install.
 func TestWorkDoneAfterAKillIsKept(t *testing.T) {
-	for _, step := range []string{"restoring", "restored"} {
+	for _, step := range []string{"manifest", "restoring"} {
 		t.Run(step, func(t *testing.T) {
 			f := twoReleases(t)
 			killAt(t, step, func() error { return f.to(t, "1", schema("1", 1)) })
@@ -53,43 +51,6 @@ func TestWorkDoneAfterAKillIsKept(t *testing.T) {
 				t.Error("the run made after the kill is lost")
 			}
 		})
-	}
-}
-
-// The database named by the environment at the update, not at going back.
-func TestACopyOfAnotherDatabaseIsNotTaken(t *testing.T) {
-	f := newFixture(t)
-	f.install(t, "1", schema("1", 1))
-	f.run(t, 1, "home")
-	other := filepath.Join(t.TempDir(), "other.db")
-	database(t, other, "INSERT INTO runs VALUES('OTHER')")
-	t.Setenv("CENTURION_DATABASE", other)
-	f.install(t, "2", schema("2", 2))
-	t.Setenv("CENTURION_DATABASE", "")
-	t.Log(f.everywhere(t))
-	err := f.to(t, "1", schema("1", 1))
-	t.Log(err, f.everywhere(t))
-	if strings.Contains(runs(t, f.path(engine)), "OTHER") {
-		t.Error("another database was put in the home's place")
-	}
-}
-
-// The database file is a link to another volume.
-func TestALinkedDatabaseStaysALink(t *testing.T) {
-	f := newFixture(t)
-	f.install(t, "1", schema("1", 1))
-	real := filepath.Join(t.TempDir(), "big.db")
-	database(t, real, "INSERT INTO runs VALUES('a')")
-	if err := os.Symlink(real, f.path(engine)); err != nil {
-		t.Fatal(err)
-	}
-	f.install(t, "2", schema("2", 2))
-	database(t, real, "INSERT INTO runs VALUES('b')")
-	err := f.to(t, "1", schema("1", 1))
-	st, _ := os.Lstat(f.path(engine))
-	t.Log(err, st.Mode(), f.everywhere(t), "real:", runs(t, real))
-	if st.Mode()&os.ModeSymlink == 0 {
-		t.Error("link replaced by a file")
 	}
 }
 
@@ -105,11 +66,12 @@ func TestWorkOfTheNewerBeforeTheOlderInstallsIsSetAside(t *testing.T) {
 	older := f.installer(releaseDir(t, "1", schema("1", 1)))
 	older.Restarted = true
 	_, err := older.Install(t.Context())
-	d, _ := older.databases()
-	v := userVersion(t, d.Engine)
-	t.Log(err, f.everywhere(t), "| schema:", v)
-	if err != nil || v != 1 {
-		t.Error("release 1 is installed over a database it refuses")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.has(t, "a")
+	if got := f.backups(t, asideKind); !slices.Contains(got, "2: a b x") {
+		t.Errorf("set aside: %q", got)
 	}
 }
 
@@ -127,34 +89,6 @@ func TestAHandOverThatStopsChangesNoDatabase(t *testing.T) {
 	f.has(t, "a b")
 }
 
-// A write that fails while the copy is put in place.
-func TestAPutThatCannotWriteLeavesTheFiles(t *testing.T) {
-	f := twoReleases(t)
-	in := f.installer("")
-	d, _ := in.databases()
-	aside, err := in.makeCopy(t.Context(), d, opener{Release: "2", Centurion: "2"}, setAside)
-	if err != nil {
-		t.Fatal(err)
-	}
-	all, _ := in.copies()
-	var from string
-	for _, c := range all {
-		if c.Kind == beforeUpdate {
-			from = c.dir
-		}
-	}
-	os.Chmod(f.path("centurion/data"), 0o755)
-	// An unreadable source stands for a write that fails.
-	os.Chmod(filepath.Join(from, engineCopy), 0)
-	_ = aside
-	err = in.put(t.Context(), &restore{From: opener{"2", "2"}, To: opener{"1", "1"}, Copy: from, Databases: d}, from)
-	_, wal := os.Stat(d.Engine + "-wal")
-	t.Log("put:", err, "wal:", wal)
-	if wal != nil {
-		t.Error("the write-ahead log is gone and the old file stands")
-	}
-}
-
 // A person's approval of a workflow whose name starts with lgs-.
 func TestAPersonsGrantWithOurPrefixStays(t *testing.T) {
 	f := newFixture(t)
@@ -166,29 +100,4 @@ func TestAPersonsGrantWithOurPrefixStays(t *testing.T) {
 	if !strings.Contains(f.config(t), "lgs-tools/build") {
 		t.Error("a repeated install removed the person's approval")
 	}
-}
-
-// Forward again: is the person told of the runs that were set aside?
-func TestGoingForwardNamesWhatWasSetAside(t *testing.T) {
-	f := twoReleases(t)
-	f.install(t, "1", schema("1", 1))
-	*f.said = nil
-	f.install(t, "2", schema("2", 2))
-	t.Log(f.everywhere(t))
-	if said := strings.Join(*f.said, "\n"); !strings.Contains(said, "set-aside") || !strings.Contains(said, "https://") {
-		t.Error("run b is hidden and nothing is said")
-	}
-}
-
-func userVersion(t *testing.T, p string) (n int) {
-	t.Helper()
-	db, err := sql.Open("sqlite3", "file:"+p+"?mode=ro")
-	if err == nil {
-		defer db.Close()
-		err = db.QueryRow("PRAGMA user_version").Scan(&n)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	return n
 }

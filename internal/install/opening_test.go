@@ -2,6 +2,7 @@ package install
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -32,7 +33,7 @@ func TestAnUpdateOpensTheDatabaseAfterACopy(t *testing.T) {
 	if got := read(t, f.path("centurion/migrated")); !strings.HasPrefix(got, "release=2 ") || strings.Count(got, "\n") != 1 {
 		t.Error(got)
 	}
-	if exists(f.path(copiesDir+"/"+unopenedName)) || !strings.Contains(said, "kept Centurion's database") {
+	if !strings.Contains(said, "backed up Centurion's database") {
 		t.Error(said)
 	}
 	for _, want := range []string{"runs that have not ended: R-1 (waiting)", "lgs started none of them", "'lgs follow <run>'"} {
@@ -54,9 +55,7 @@ func TestNothingIsOpenedWithoutACopy(t *testing.T) {
 		},
 		"a copy that fails": func(t *testing.T, f fixture) {
 			f.run(t, 1, "a")
-			old := freeSpace
-			freeSpace = func(string) (uint64, error) { return 1000, nil }
-			t.Cleanup(func() { freeSpace = old })
+			t.Setenv("FAKE_DB_FAIL", "backup")
 			if err := f.to(t, "2", schema("2", 2)); err == nil {
 				t.Fatal("updated")
 			}
@@ -70,9 +69,9 @@ func TestNothingIsOpenedWithoutACopy(t *testing.T) {
 		},
 		"going back": func(t *testing.T, f fixture) {
 			f.run(t, 1, "a")
-			t.Setenv("FAKE_NO_MIGRATE", "1")
+			t.Setenv("FAKE_DB_FAIL", "migrate")
 			f.install(t, "2", schema("2", 2))
-			t.Setenv("FAKE_NO_MIGRATE", "")
+			t.Setenv("FAKE_DB_FAIL", "")
 			f.install(t, "1", schema("1", 1))
 		},
 	} {
@@ -80,67 +79,62 @@ func TestNothingIsOpenedWithoutACopy(t *testing.T) {
 			f := newFixture(t)
 			f.install(t, "1", schema("1", 1))
 			do(t, f)
-			if exists(f.path("centurion/migrated")) || exists(f.path(copiesDir+"/"+unopenedName)) {
-				t.Error("opened, or owed to be")
+			if exists(f.path("centurion/migrated")) {
+				t.Error("opened")
 			}
 		})
 	}
 }
 
 // A database that could not be opened, or an update that was cut off before it
-// was, is said with the copy and the way back, and running the update again
-// opens it.
+// was, is said with the backup and the way back, and running the update again
+// backs it up and opens it.
 func TestOpeningThatFailsIsTriedAgain(t *testing.T) {
 	f := newFixture(t)
 	f.install(t, "1", schema("1", 1))
 	f.run(t, 1, "a")
-	t.Setenv("FAKE_NO_MIGRATE", "1")
+	t.Setenv("FAKE_DB_FAIL", "migrate")
 	said := f.closing(t, "2")
-	all, err := f.installer("").copies()
-	if err != nil || len(all) != 1 {
-		t.Fatal(all, err)
+	made, err := filepath.Glob(f.path("centurion/data/backups/*"))
+	if err != nil || len(made) != 1 {
+		t.Fatal(made, err)
 	}
-	for _, want := range []string{"could not open the database", "busy", "'lgs update' to try again", all[0].dir, "'lgs update --release 1' goes back"} {
+	for _, want := range []string{"could not open the database", "busy", "'lgs update' to try again", made[0], "'lgs update --release <name>'"} {
 		if !strings.Contains(said, want) {
 			t.Error(want, "is not said:\n"+said)
 		}
 	}
-	t.Setenv("FAKE_NO_MIGRATE", "")
+	// Never without a backup that was just made.
+	t.Setenv("FAKE_DB_FAIL", "backup")
+	if err := f.to(t, "2", schema("2", 2)); err == nil || exists(f.path("centurion/migrated")) {
+		t.Fatal("opened without a backup", err)
+	}
+	t.Setenv("FAKE_DB_FAIL", "")
 	f.install(t, "2", schema("2", 2))
-	if !exists(f.path("centurion/migrated")) || exists(f.path(copiesDir+"/"+unopenedName)) {
+	if !exists(f.path("centurion/migrated")) {
 		t.Error(strings.Join(*f.said, "\n"))
 	}
 }
 
-// An update that is cut off before the database was opened leaves that owed,
-// and one that then changes nothing does not forget it.
 func TestAnUpdateCutOffBeforeOpeningGoesOn(t *testing.T) {
 	f := newFixture(t)
 	f.install(t, "1", schema("1", 1))
 	f.run(t, 1, "a")
-	old := reached
+	was := reached
 	reached = func(s string) error {
 		if s == "open" {
 			return errKilled
 		}
 		return nil
 	}
-	t.Cleanup(func() { reached = old })
+	t.Cleanup(func() { reached = was })
 	f.install(t, "2", schema("2", 2))
-	reached = old
-	if exists(f.path("centurion/migrated")) || !exists(f.path(copiesDir+"/"+unopenedName)) {
-		t.Fatal("not left owed")
+	reached = was
+	if exists(f.path("centurion/migrated")) {
+		t.Fatal("opened")
 	}
-	switchFailsAt(t, "shares")
-	if err := f.to(t, "3", schema("3", 3)); err == nil {
-		t.Fatal("updated")
-	}
-	if !exists(f.path(copiesDir + "/" + unopenedName)) {
-		t.Fatal("forgotten")
-	}
-	reached = old
 	f.install(t, "2", schema("2", 2))
-	if !exists(f.path("centurion/migrated")) || exists(f.path(copiesDir+"/"+unopenedName)) {
+	if !exists(f.path("centurion/migrated")) {
 		t.Error(strings.Join(*f.said, "\n"))
 	}
 }
@@ -150,14 +144,14 @@ func TestAnUpdateCutOffBeforeOpeningGoesOn(t *testing.T) {
 func TestAnUpdateSaysThatItStoppedADaemon(t *testing.T) {
 	f := newFixture(t)
 	with := schema("1", 1)
-	with["centurion"]["bin/centurion"] = `#!/bin/sh
+	with["centurion"]["bin/centurion"] = strings.Replace(with["centurion"]["bin/centurion"], "#!/bin/sh\n", `#!/bin/sh
 case "$*" in
-"--daemon join --json serve status") echo '{"served":true,"daemon":{"pid":1,"mode":"on_demand","reason":"none","holds":[]}}' ;;
+"--daemon join --json serve status") echo '{"served":true,"daemon":{"pid":1,"mode":"on_demand","reason":"none","holds":[]}}'; exit 0 ;;
 "--daemon join --json serve stop") : >"$CENTURION_HOME/stop"
   # Like the real one, it returns once the daemon has let go.
-  while [ ! -f "$CENTURION_HOME/gone" ]; do /bin/sleep 0.02; done ;;
+  while [ ! -f "$CENTURION_HOME/gone" ]; do /bin/sleep 0.02; done; exit 0 ;;
 esac
-`
+`, 1)
 	f.install(t, "1", with)
 	f.run(t, 1, "a")
 	lock, err := os.OpenFile(f.path(engine+".serve.lock"), os.O_RDWR|os.O_CREATE, 0o600)
@@ -191,23 +185,21 @@ esac
 	}
 }
 
-// The copy that was made is what allows it: with it gone nothing is opened.
-func TestNothingIsOpenedWhenTheCopyIsGone(t *testing.T) {
+// An update after one that could not open the database names what waits, also
+// when the backup of the first is gone: it makes one of its own.
+func TestASecondUpdateNamesWhatWaits(t *testing.T) {
 	f := newFixture(t)
 	f.install(t, "1", schema("1", 1))
 	f.run(t, 1, "a")
-	t.Setenv("FAKE_NO_MIGRATE", "1")
+	write(t, f.path("centurion/runs.json"), `[{"id":"R-1","status":"waiting"}]`)
+	t.Setenv("FAKE_DB_FAIL", "migrate")
 	f.install(t, "2", schema("2", 2))
-	t.Setenv("FAKE_NO_MIGRATE", "")
-	all, err := f.installer("").copies()
-	if err != nil || len(all) != 1 {
-		t.Fatal(all, err)
-	}
-	if err := os.RemoveAll(all[0].dir); err != nil {
+	t.Setenv("FAKE_DB_FAIL", "")
+	if err := os.RemoveAll(f.path("centurion/data/backups")); err != nil {
 		t.Fatal(err)
 	}
 	said := f.closing(t, "2")
-	if exists(f.path("centurion/migrated")) || !strings.Contains(said, "is not there") {
+	if !exists(f.path("centurion/migrated")) || !strings.Contains(said, "R-1 (waiting)") {
 		t.Error(said)
 	}
 }

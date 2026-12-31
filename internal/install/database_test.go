@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -87,18 +88,17 @@ func (f fixture) has(t *testing.T, want string) {
 	}
 }
 
-// kept are the finished copies of a kind, as "<release>: <runs>".
-func (f fixture) kept(t *testing.T, kind string) []string {
+// backups are those Centurion keeps, as "<version>: <runs>", of a kind: a
+// backup's "version" or what a restore "set-aside".
+func (f fixture) backups(t *testing.T, kind string) []string {
 	t.Helper()
-	all, err := f.installer("").copies()
+	marks, err := filepath.Glob(f.path("centurion/data/backups/*/" + kind))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out []string
-	for _, c := range all {
-		if c.Kind == kind {
-			out = append(out, c.Release+": "+runs(t, filepath.Join(c.dir, engineCopy)))
-		}
+	for _, m := range marks {
+		out = append(out, strings.TrimSpace(read(t, m))+": "+runs(t, filepath.Join(filepath.Dir(m), "engine.db")))
 	}
 	slices.Sort(out)
 	return out
@@ -110,47 +110,51 @@ func (f fixture) to(t *testing.T, rel string, comps fake.Components) error {
 	return err
 }
 
-// An update to another Centurion keeps a copy of both databases, with what was
-// only in their write-ahead logs. Going back to a release that cannot open what
-// stands puts the copy in place and sets the newer files aside, and going
-// forward again takes up what stands. No copy is removed.
-func TestGoingBackTakesTheCopyAndLosesNothing(t *testing.T) {
+// errKilled marks an error a test injects for a process that dies.
+var errKilled = errors.New("killed")
+
+const (
+	backedUpKind = "version"
+	asideKind    = "set-aside"
+)
+
+// noDB makes the releases named lack the db commands, as a published Centurion
+// does.
+func noDB(t *testing.T, releases string) { t.Setenv("FAKE_NO_DB", releases) }
+
+// An update has the new Centurion back up what the old one used, and going back
+// has it put that backup in place. The older Centurion needs no db command.
+func TestAnUpdateBacksUpAndGoingBackPutsItBack(t *testing.T) {
+	noDB(t, "1")
 	f := newFixture(t)
 	f.install(t, "1", schema("1", 1))
 	f.run(t, 1, "a")
+	*f.said = nil
 	f.install(t, "2", schema("2", 2))
-	if got, want := f.kept(t, beforeUpdate), []string{"1: a"}; !slices.Equal(got, want) {
+	if got, want := f.backups(t, backedUpKind), []string{"1: a"}; !slices.Equal(got, want) {
 		t.Fatalf("%q", got)
 	}
-	f.run(t, 2, "b") // the new release has migrated and run
+	if said := strings.Join(*f.said, "\n"); !strings.Contains(said, "backed up Centurion's database, as Centurion 1 used it") {
+		t.Error(said)
+	}
+	f.run(t, 2, "b")
+	*f.said = nil
 	f.install(t, "1", schema("1", 1))
 	f.has(t, "a")
-	if got, want := f.kept(t, setAside), []string{"2: a b"}; !slices.Equal(got, want) {
+	if got, want := f.backups(t, asideKind), []string{"2: a b"}; !slices.Equal(got, want) {
 		t.Errorf("set aside: %q", got)
 	}
-	if said := strings.Join(*f.said, "\n"); !strings.Contains(said, "is now as it was before the update from release 1") || !strings.Contains(said, "open again") {
-		t.Error(said)
+	said := strings.Join(*f.said, "\n")
+	for _, want := range []string{"is now as it was backed up in", "open again", "what stood in"} {
+		if !strings.Contains(said, want) {
+			t.Error(want, "is not said:\n"+said)
+		}
 	}
 	f.run(t, 1, "c")
 	f.install(t, "2", schema("2", 2))
 	f.has(t, "a c")
-	f.run(t, 2, "d")
-	f.install(t, "3", schema("3", 3))
-	if got, want := f.kept(t, beforeUpdate), []string{"1: a", "1: a c", "2: a c d"}; !slices.Equal(got, want) {
-		t.Errorf("before updates: %q", got)
-	}
-	if got, want := f.kept(t, setAside), []string{"2: a b"}; !slices.Equal(got, want) {
-		t.Errorf("set aside: %q", got)
-	}
-	f.run(t, 3, "e")
-	// The newest copy of release 1 is the one that is taken.
-	f.install(t, "1", schema("1", 1))
-	f.has(t, "a c")
-	if err := f.installer("").Uninstall(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.kept(t, setAside); len(got) != 2 {
-		t.Errorf("uninstall left %q", got)
+	if got := f.backups(t, backedUpKind); !slices.Contains(got, "1: a c") {
+		t.Errorf("%q", got)
 	}
 }
 
@@ -172,118 +176,155 @@ func sameCenturion(t *testing.T, dir, rel, version string) string {
 	return dir
 }
 
-// Releases with one Centurion share the databases: no copy is made between
-// them, and going back keeps what stands. A copy made before the update from
-// one of them serves the others.
+// Releases with one Centurion share the databases: nothing is backed up between
+// them, and going back keeps what stands.
 func TestReleasesWithOneCenturionShareTheDatabase(t *testing.T) {
 	f := newFixture(t)
 	f.install(t, "1", schema("1", 1))
 	f.run(t, 1, "a")
-	two := sameCenturion(t, releaseDir(t, "2", schema("2", 1)), "2", "1")
+	other := schema("2", 1)
+	other["centurion"] = schema("1", 1)["centurion"]
+	two := sameCenturion(t, releaseDir(t, "2", other), "2", "1")
 	if _, err := f.installer(two).Install(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	f.run(t, 1, "b")
 	f.install(t, "1", schema("1", 1))
 	f.has(t, "a b")
-	if got := append(f.kept(t, beforeUpdate), f.kept(t, setAside)...); len(got) != 0 {
-		t.Errorf("%q", got)
-	}
-	if _, err := f.installer(two).Install(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	f.install(t, "3", schema("3", 3))
-	f.run(t, 3, "c")
-	f.install(t, "1", schema("1", 1))
-	f.has(t, "a b")
-}
-
-// What is stored can change with no change of schema: an older release with
-// another Centurion gets the copy also when it would open what stands.
-func TestGoingBackTakesTheCopyAlsoWhenTheSchemaDidNotChange(t *testing.T) {
-	f := newFixture(t)
-	f.install(t, "1", schema("1", 1))
-	f.run(t, 1, "a")
-	f.install(t, "2", schema("2", 1))
-	f.run(t, 1, "b")
-	f.install(t, "1", schema("1", 1))
-	f.has(t, "a")
-	if got, want := f.kept(t, setAside), []string{"2: a b"}; !slices.Equal(got, want) {
+	if got := append(f.backups(t, backedUpKind), f.backups(t, asideKind)...); len(got) != 0 {
 		t.Errorf("%q", got)
 	}
 }
 
-// uninstall keeps the data, and which release opened it: an install after it
-// copies the database, or takes the copy, as an update does.
-func TestAnInstallAfterUninstallKeepsAndTakesCopies(t *testing.T) {
-	f := newFixture(t)
-	f.install(t, "1", schema("1", 1))
-	f.run(t, 1, "a")
-	uninstall := func() {
-		t.Helper()
-		if err := f.installer("").Uninstall(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+// After an uninstall the next install asks Centurion what used the database. A
+// release without the db commands cannot, and lgs says so and leaves it.
+func TestAnInstallAfterUninstall(t *testing.T) {
+	for _, without := range []bool{false, true} {
+		t.Run(strconv.FormatBool(without), func(t *testing.T) {
+			f := newFixture(t)
+			f.install(t, "1", schema("1", 1))
+			f.run(t, 1, "a")
+			uninstall := func() {
+				t.Helper()
+				if err := f.installer("").Uninstall(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			uninstall()
+			f.install(t, "2", schema("2", 2))
+			if got, want := f.backups(t, backedUpKind), []string{"1: a"}; !slices.Equal(got, want) {
+				t.Fatalf("%q", got)
+			}
+			f.run(t, 2, "b")
+			uninstall()
+			*f.said = nil
+			want := "a"
+			if without {
+				noDB(t, "1")
+				want = "a b"
+			}
+			f.install(t, "1", schema("1", 1))
+			if said := strings.Join(*f.said, "\n"); without && !strings.Contains(said, "cannot be looked at") {
+				t.Error(said)
+			}
+			f.has(t, want)
+		})
 	}
-	uninstall()
-	f.install(t, "2", schema("2", 2))
-	if got, want := f.kept(t, beforeUpdate), []string{"1: a"}; !slices.Equal(got, want) {
-		t.Fatalf("%q", got)
-	}
-	f.run(t, 2, "b")
-	uninstall()
-	f.install(t, "1", schema("1", 1))
-	f.has(t, "a")
 }
 
-// A database nothing says anything of is copied before a release opens it.
-func TestADatabaseOfNoKnownReleaseIsCopied(t *testing.T) {
+// A database that no Centurion wrote its version into is backed up all the same.
+func TestADatabaseOfNoKnownVersionIsBackedUp(t *testing.T) {
+	t.Setenv("FAKE_UNRECORDED", "unknown")
 	f := newFixture(t)
 	f.run(t, 1, "a")
 	f.install(t, "2", schema("2", 2))
-	if got, want := f.kept(t, beforeUpdate), []string{": a"}; !slices.Equal(got, want) {
+	if got, want := f.backups(t, backedUpKind), []string{"unknown: a"}; !slices.Equal(got, want) {
 		t.Errorf("%q", got)
 	}
 }
 
-// A store that alone is newer counts as much as the engine's database.
-func TestGoingBackTakesTheCopyForANewerStore(t *testing.T) {
-	f := newFixture(t)
-	f.install(t, "1", schema("1", 1))
-	f.run(t, 1, "a")
-	f.install(t, "2", schema("2", 2))
-	database(t, f.path(store), "PRAGMA user_version = 2", "INSERT INTO runs VALUES('b')")
-	f.install(t, "1", schema("1", 1))
-	f.has(t, "a")
-}
-
-func TestGoingBackWithoutACopyIsRefused(t *testing.T) {
+// Without a backup that fits, going back is refused and nothing is moved; the
+// steps that are printed work when pasted, and then going back does.
+func TestGoingBackWithoutABackupIsRefused(t *testing.T) {
+	// Release 2 used it, though no release here says so.
+	t.Setenv("FAKE_UNRECORDED", "2")
 	f := newFixture(t)
 	f.install(t, "2", schema("2", 2))
 	f.run(t, 2, "a")
 	before := f.files(t)
 	err := f.to(t, "1", schema("1", 2))
-	wantError(t, err, "release 1 has another Centurion than the one that last opened Centurion's database")
+	wantError(t, err, "there is no backup that it can use")
 	wantError(t, err, "nothing was changed")
+	wantError(t, err, " && ")
 	if after := f.files(t); after != before {
-		t.Errorf("changed:\n%s\nwas:\n%s", after, before)
+		t.Fatalf("changed:\n%s\nwas:\n%s", after, before)
+	}
+	_, steps, _ := strings.Cut(err.Error(), "move the files back):\n\n")
+	if out, err := exec.Command("/bin/sh", "-ec", steps).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out), steps)
+	}
+	if exists(f.path(engine)) || exists(f.path(store)) {
+		t.Error("not moved")
+	}
+	f.install(t, "1", schema("1", 2))
+	if moved, _ := filepath.Glob(f.path("centurion/data/set-aside-by-hand-*/centurion.db")); len(moved) != 1 || runs(t, moved[0]) != "a" {
+		t.Error(moved)
 	}
 }
 
-// An update that cannot keep the copy changes nothing.
-func TestAnUpdateWithoutACopyChangesNothing(t *testing.T) {
+// A home under a link, with no store yet when it was backed up, goes back.
+func TestGoingBackWithAHomeUnderALink(t *testing.T) {
+	f := newFixture(t)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Dir(f.home), link); err != nil {
+		t.Fatal(err)
+	}
+	f.home = filepath.Join(link, filepath.Base(f.home))
+	f.install(t, "1", schema("1", 1))
+	database(t, f.path(engine), "INSERT INTO runs VALUES('a')")
+	f.install(t, "2", schema("2", 2))
+	database(t, f.path(store), "INSERT INTO runs VALUES('b')")
+	f.install(t, "1", schema("1", 1))
+	if got := runs(t, f.path(engine)); got != "a" {
+		t.Error(got)
+	}
+}
+
+// What cannot be put back is said before anything changes.
+func TestGoingBackThatCannotWork(t *testing.T) {
 	for name, c := range map[string]struct {
 		spoil func(*testing.T, fixture)
 		want  string
 	}{
-		"no space": {func(t *testing.T, _ fixture) {
-			old := freeSpace
-			freeSpace = func(string) (uint64, error) { return 1000, nil }
-			t.Cleanup(func() { freeSpace = old })
-		}, "needs 2 MB"},
-		"a copy that fails": {func(t *testing.T, _ fixture) { switchFailsAt(t, "copy") }, "disk full"},
+		"no room": {func(t *testing.T, _ fixture) { t.Setenv("FAKE_DB_ROOM", "false") }, "there is no room to put back"},
 		"a damaged database": {func(t *testing.T, f fixture) {
-			write(t, f.path(store), "not a database, and long enough to be read as one: "+strings.Repeat("x", 4096))
+			write(t, f.path(store), "damaged")
+		}, "is damaged, so it cannot be set aside"},
+		"a run without a daemon": {func(t *testing.T, f fixture) {
+			held(t, f.path(engine+".centuriond.lock"))
+		}, "a run is at work"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := twoReleases(t)
+			c.spoil(t, f)
+			before := f.files(t)
+			wantError(t, f.to(t, "1", schema("1", 1)), c.want)
+			if after := f.files(t); after != before {
+				t.Errorf("changed:\n%s\nwas:\n%s", after, before)
+			}
+		})
+	}
+}
+
+// An update whose database cannot be backed up changes nothing.
+func TestAnUpdateWithoutABackupChangesNothing(t *testing.T) {
+	for name, c := range map[string]struct {
+		spoil func(*testing.T, fixture)
+		want  string
+	}{
+		"a backup that fails": {func(t *testing.T, _ fixture) { t.Setenv("FAKE_DB_FAIL", "backup") }, "disk full"},
+		"a damaged database": {func(t *testing.T, f fixture) {
+			write(t, f.path(store), "damaged")
 		}, "nothing was changed"},
 		"a run without a daemon": {func(t *testing.T, f fixture) {
 			held(t, f.path(engine+".centuriond.lock"))
@@ -291,6 +332,7 @@ func TestAnUpdateWithoutACopyChangesNothing(t *testing.T) {
 		"a daemon that does not answer": {func(t *testing.T, f fixture) {
 			held(t, f.path(engine+".serve.lock"))
 		}, "cannot stop the daemon of Centurion"},
+		"no db commands": {func(t *testing.T, _ fixture) { noDB(t, "1 2") }, "its database cannot be backed up"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
@@ -303,8 +345,8 @@ func TestAnUpdateWithoutACopyChangesNothing(t *testing.T) {
 			if after := f.files(t); after != before {
 				t.Errorf("changed:\n%s\nwas:\n%s", after, before)
 			}
-			if entries, _ := os.ReadDir(f.path(copiesDir)); len(entries) != 0 {
-				t.Errorf("left %v", entries)
+			if got := f.backups(t, backedUpKind); len(got) != 0 {
+				t.Errorf("left %v", got)
 			}
 		})
 	}
@@ -323,93 +365,62 @@ func held(t *testing.T, p string) {
 	}
 }
 
-// A copy that a killed run left unfinished is never taken, and is removed.
-func TestAKilledCopyIsNotACopy(t *testing.T) {
-	f := newFixture(t)
-	f.install(t, "1", schema("1", 1))
-	f.run(t, 1, "a")
-	old := reached
-	reached = func(s string) error {
-		if s == "copy" {
-			return errKilled
-		}
-		return nil
-	}
-	err := f.to(t, "2", schema("2", 2))
-	reached = old
-	if !errors.Is(err, errKilled) {
-		t.Fatal(err)
-	}
-	if got := f.kept(t, beforeUpdate); len(got) != 0 {
-		t.Fatalf("%q", got)
-	}
-	f.install(t, "2", schema("2", 2))
-	if entries, _ := os.ReadDir(f.path(copiesDir)); len(entries) != 1 {
-		t.Errorf("%v", entries)
-	}
-	f.has(t, "a")
-}
-
-// Killed at any point of going back, the next run ends it: no run is lost and
-// no file holds a mix.
-func TestGoingBackSurvivesAKill(t *testing.T) {
-	for _, step := range []string{"aside-copied", "restoring", "restored"} {
-		t.Run(step, func(t *testing.T) {
-			f := newFixture(t)
-			f.install(t, "1", schema("1", 1))
-			f.run(t, 1, "a")
-			f.install(t, "2", schema("2", 2))
-			f.run(t, 2, "b")
-			old := reached
-			reached = func(s string) error {
-				if s == step {
-					return errKilled
-				}
-				return nil
+// Cut off or failing at any point of going back, the same command ends it, and
+// check says that something is left to do.
+func TestGoingBackThatFailsIsEndedByRunningItAgain(t *testing.T) {
+	for name, spoil := range map[string]func(*testing.T, fixture) error{
+		"killed before the restore": func(t *testing.T, f fixture) error {
+			killAt(t, "restoring", func() error { return f.to(t, "1", schema("1", 1)) })
+			return nil
+		},
+		"a restore that is refused": func(t *testing.T, f fixture) error {
+			t.Setenv("FAKE_DB_FAIL", "restore")
+			return f.to(t, "1", schema("1", 1))
+		},
+		"a restore that stops half way": func(t *testing.T, f fixture) error {
+			t.Setenv("FAKE_DB_FAIL", "half")
+			return f.to(t, "1", schema("1", 1))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := twoReleases(t)
+			if err := spoil(t, f); err != nil {
+				wantError(t, err, "'lgs install --release 1' again")
 			}
-			err := f.to(t, "1", schema("1", 1))
-			reached = old
-			if !errors.Is(err, errKilled) {
-				t.Fatal(err)
-			}
+			t.Setenv("FAKE_DB_FAIL", "")
 			dir := releaseDir(t, "1", schema("1", 1))
-			if step != "aside-copied" && !strings.Contains(f.problems(t, dir), "did not finish") {
-				t.Error("check says nothing of it")
+			if got := f.problems(t, dir); !strings.Contains(got, "did not finish") && !strings.Contains(got, "newer than the installed one") {
+				t.Error("check says nothing of it:", got)
 			}
 			f.install(t, "1", schema("1", 1))
 			f.has(t, "a")
-			if got := f.kept(t, setAside); len(got) == 0 || got[len(got)-1] != "2: a b" {
-				t.Errorf("set aside: %q", got)
-			}
-			if _, err := os.Stat(f.path(copiesDir + "/" + restoreName)); err == nil {
-				t.Error("the journal stays")
-			}
 		})
 	}
 }
 
-// Going back that then fails puts what stood back.
-func TestAFailedGoingBackPutsTheDatabaseBack(t *testing.T) {
-	f := newFixture(t)
-	f.install(t, "1", schema("1", 1))
-	f.run(t, 1, "a")
+// Going back to the newer release instead undoes a restore that stopped half
+// way: what stood before it stands again.
+func TestARestoreHalfWayIsUndoneByAnUpdate(t *testing.T) {
+	f := twoReleases(t)
+	t.Setenv("FAKE_DB_FAIL", "half")
+	if err := f.to(t, "1", schema("1", 1)); err == nil {
+		t.Fatal("went back")
+	}
+	t.Setenv("FAKE_DB_FAIL", "")
+	*f.said = nil
 	f.install(t, "2", schema("2", 2))
-	f.run(t, 2, "b")
-	switchFailsAt(t, "folders")
-	wantError(t, f.to(t, "1", schema("1", 1)), "disk full")
 	f.has(t, "a b")
+	if said := strings.Join(*f.said, "\n"); !strings.Contains(said, "putting back what stood before it") {
+		t.Error(said)
+	}
 }
 
 // A newer lgs checks what the database needs before the older one takes over,
-// and puts the copy in place once it has installed, or nothing if it has not.
+// and puts the backup in place once it has installed, or nothing if it has not.
 func TestGoingBackThroughAnOlderLgs(t *testing.T) {
 	for _, installs := range []bool{true, false} {
 		t.Run(strconv.FormatBool(installs), func(t *testing.T) {
-			f := newFixture(t)
-			f.install(t, "1", schema("1", 1))
-			f.run(t, 1, "a")
-			f.install(t, "2", schema("2", 2))
-			f.run(t, 2, "b")
+			f := twoReleases(t)
 			in := f.installer(releaseDir(t, "1", schema("1", 1)))
 			write(t, in.Self, "another lgs")
 			res, err := in.Install(t.Context())
@@ -432,9 +443,6 @@ func TestGoingBackThroughAnOlderLgs(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.has(t, want)
-			if _, err := os.Stat(f.path(copiesDir + "/" + restoreName)); err == nil {
-				t.Error("the journal stays")
-			}
 		})
 	}
 }
@@ -444,6 +452,6 @@ func TestGoingBackThroughAnOlderLgs(t *testing.T) {
 func (f fixture) files(t *testing.T) string {
 	t.Helper()
 	return strings.Join(slices.DeleteFunc(strings.Split(f.snapshot(t), "\n"), func(l string) bool {
-		return strings.Contains(l, "-shm ") || strings.Contains(l, ".lock ") || strings.Contains(l, "centurion/calls") || strings.Contains(l, copiesDir)
+		return strings.Contains(l, "-shm ") || strings.Contains(l, ".lock ") || strings.Contains(l, "centurion/calls") || strings.Contains(l, "centurion/data/backups")
 	}), "\n")
 }

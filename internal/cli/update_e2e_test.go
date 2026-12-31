@@ -12,7 +12,8 @@ import (
 
 // An update from a home of a real Centurion 0.4.0, with a run that waits, to a
 // later Centurion: the later one reads nothing of the database until it has
-// written to it, which the update sees to, running nothing.
+// written to it, which the update sees to, running nothing. A release is named
+// as its Centurion is, which Centurion records.
 func TestAnUpdateOpensTheDatabaseOfAnEarlierCenturion(t *testing.T) {
 	old, next := os.Getenv("LGS_E2E_CENTURION_040"), os.Getenv("LGS_E2E_CENTURION_CHECK")
 	if old == "" || next == "" {
@@ -49,7 +50,7 @@ func TestAnUpdateOpensTheDatabaseOfAnEarlierCenturion(t *testing.T) {
 		}
 		return c
 	}
-	dir := fake.Write(t, t.TempDir(), "1", platform, release("1", old), program)
+	dir := fake.Write(t, t.TempDir(), "0.4.0", platform, release("0.4.0", old), program)
 	run := func(env []string, name string, args ...string) (string, error) {
 		cmd := exec.Command(name, args...)
 		cmd.Env = append(os.Environ(), env...)
@@ -88,9 +89,9 @@ func TestAnUpdateOpensTheDatabaseOfAnEarlierCenturion(t *testing.T) {
 		t.Fatal("the later Centurion read it:", err, out)
 	}
 
-	fake.Write(t, dir, "2", platform, release("2", next), program)
+	fake.Write(t, dir, "0.5.0", platform, release("0.5.0", next), program)
 	said := must(nil, built, "update", "--go-on")
-	if !strings.Contains(said, "release 2") || strings.Contains(said, "could not open") ||
+	if !strings.Contains(said, "release 0.5.0") || strings.Contains(said, "could not open") ||
 		!strings.Contains(said, "runs that have not ended: "+id+" (pending)") {
 		t.Fatal(said)
 	}
@@ -101,6 +102,17 @@ func TestAnUpdateOpensTheDatabaseOfAnEarlierCenturion(t *testing.T) {
 	}
 	if out := must(ours, next, "serve", "status"); !strings.Contains(out, "no daemon serves") {
 		t.Fatal(out)
+	}
+	t.Log(said)
+
+	// Going back puts the backup in place: the old Centurion has its run again.
+	fake.Write(t, dir, "0.4.0", platform, release("0.4.0", old), program)
+	said = must(nil, built, "update", "--release", "0.4.0", "--go-on")
+	if !strings.Contains(said, "is now as it was backed up in") {
+		t.Fatal(said)
+	}
+	if out := must(ours, old, "--daemon", "never", "run", "list"); !strings.Contains(out, id) || !strings.Contains(out, "pending  sequence 1 ") {
+		t.Fatal("the run is not as it was:", out, said)
 	}
 	t.Log(said)
 }

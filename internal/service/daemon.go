@@ -263,18 +263,18 @@ func isProgram(p string) bool {
 // holds the locks a daemon and a run without one take, so that nothing writes
 // the database until release is called. Runs that wait, such as at a gate, are
 // kept in the database and do not stand in the way.
-func (s Set) Quiet(ctx context.Context, database string) (release func(), err error) {
+func (s Set) Quiet(ctx context.Context, database string) (locks []*os.File, release func(), err error) {
 	served, err := Locked(database + ".serve.lock")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if served {
 		if s.CLI == "" || !isProgram(s.CLI) {
-			return nil, fmt.Errorf("a daemon serves %s and there is no centurion program to ask about it; stop it", database)
+			return nil, nil, fmt.Errorf("a daemon serves %s and there is no centurion program to ask about it; stop it", database)
 		}
 		s.database = database
 		if err := s.stopIdle(ctx); err != nil {
-			return nil, fmt.Errorf("cannot stop the daemon of Centurion: %w; finish or stop the work, or run 'lgs centurion serve stop' (an unfinished run goes on under the next daemon)", err)
+			return nil, nil, fmt.Errorf("cannot stop the daemon of Centurion: %w; finish or stop the work, or run 'lgs centurion serve stop' (an unfinished run goes on under the next daemon)", err)
 		}
 	}
 	var held []*os.File
@@ -286,19 +286,19 @@ func (s Set) Quiet(ctx context.Context, database string) (release func(), err er
 	for _, lock := range []string{database + ".serve.lock", database + ".centuriond.lock"} {
 		f, err := os.OpenFile(lock, os.O_RDWR|os.O_CREATE, 0o600)
 		if errors.Is(err, fs.ErrNotExist) {
-			return release, nil // no folder: nothing has served it
+			return nil, release, nil // no folder: nothing has served it
 		}
 		if err != nil {
 			release()
-			return nil, err
+			return nil, nil, err
 		}
 		held = append(held, f)
 		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 			release()
-			return nil, fmt.Errorf("a run is at work on %s (%s is held); wait for it to end", database, lock)
+			return nil, nil, fmt.Errorf("a run is at work on %s (%s is held); wait for it to end", database, lock)
 		}
 	}
-	return release, nil
+	return held, release, nil
 }
 
 // stopIdle stops the daemon when stopping it interrupts no work.
