@@ -68,10 +68,16 @@ func newMoved(t *testing.T) *movedWorld {
 	}
 	t.Cleanup(w.stop)
 	const manifest = `"version":1,"entry":"main.lua","lua_version":"5.5","engine_version":"lua-5.5-v11",` +
-		`"input_contract":{"schema_version":1,"additional_properties":true,"required":{}},"authorized_principals":["local","alice"],"grants":[]}`
-	for name, lua := range map[string]string{"wait": `workflow.receive("go")`, "done": `return workflow.complete("{}")`} {
-		w.write(filepath.Join(w.root, name, "bundle.json"), `{"schema_version":1,"name":"`+name+`",`+manifest)
-		w.write(filepath.Join(w.root, name, "main.lua"), lua+"\n")
+		`"input_contract":{"schema_version":1,"additional_properties":true,"required":{}},"authorized_principals":["local","alice"],`
+	// wait stays at a gate until it is answered.
+	for name, b := range map[string][2]string{
+		"wait": {`"grants":[{"capability":"store.put","limits":{"records":["gate","gate_settlement"]}},` +
+			`{"capability":"store.read","limits":{"records":["gate_answer","steering_note"]}}]}`,
+			"local wf = require(\"centurion.workflow\")\nif not wf.gate(\"go\", \"ok?\") then return wf.fail(\"rejected\", \"r\") end\nreturn wf.finish({done=true})\n"},
+		"done": {`"grants":[]}`, "return workflow.complete(\"{}\")\n"},
+	} {
+		w.write(filepath.Join(w.root, name, "bundle.json"), `{"schema_version":1,"name":"`+name+`",`+manifest+b[0])
+		w.write(filepath.Join(w.root, name, "main.lua"), b[1])
 	}
 	for _, db := range []string{"", "second.db"} {
 		w.must(w.inOld(db, "--daemon", "never", "bundle", "install", filepath.Join(w.root, "wait")))
