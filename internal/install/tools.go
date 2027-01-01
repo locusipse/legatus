@@ -159,7 +159,7 @@ func (in *Installer) askUnlessStopped(ctx context.Context, old manifest.Manifest
 // askTools fetches the Centurion of release m, has it check what is installed,
 // says what it found, and returns nil when the install may go on.
 func (in *Installer) askTools(ctx context.Context, old manifest.Manifest, m release.Manifest, tmp string) error {
-	r, err := in.checkTools(ctx, m, tmp)
+	r, err := in.checkTools(ctx, old, m, tmp)
 	switch {
 	case errors.Is(err, errNoCheck):
 		r = report{ask: true, lines: []string{fmt.Sprintf("the Centurion of release %s has no check of the installed workflows, so what would stop working is not known", m.Release)}}
@@ -205,7 +205,7 @@ func (in *Installer) askTools(ctx context.Context, old manifest.Manifest, m rele
 
 // checkTools runs `workflow check --installed --configured` of the Centurion of
 // release m over this home.
-func (in *Installer) checkTools(ctx context.Context, m release.Manifest, tmp string) (report, error) {
+func (in *Installer) checkTools(ctx context.Context, old manifest.Manifest, m release.Manifest, tmp string) (report, error) {
 	assets, err := m.For(in.Platform)
 	if err != nil {
 		return report{}, err
@@ -235,6 +235,14 @@ func (in *Installer) checkTools(ctx context.Context, m release.Manifest, tmp str
 		}
 		if err := in.fetchAsset(ctx, assets[i], dl, dir); err != nil {
 			return report{}, err
+		}
+	}
+	// Said before the question: once the database is backed up with its store
+	// elsewhere, there is no going back.
+	if old.Release != "" && !in.goingBack(old, m) {
+		if database, r, ok := in.checkJoin(ctx, filepath.Join(dir, "bin", "centurion")); ok && r.Refusal != nil {
+			in.say("%s", noGoingBack(old, database, r))
+			in.warnedBack = true
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, checkWait)

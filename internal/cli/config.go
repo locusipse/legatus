@@ -26,6 +26,7 @@ import (
 	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/route"
 	"github.com/locusipse/legatus/internal/run"
+	"github.com/locusipse/legatus/internal/textual"
 	"github.com/locusipse/legatus/internal/tool"
 )
 
@@ -345,18 +346,10 @@ func (a *app) configCheck(ctx context.Context, args *configReadArgs) error {
 // words are what that person types after `lgs config`.
 func person(setting, why string, words ...string) error {
 	for i := range words {
-		words[i] = shellWord(words[i])
+		words[i] = textual.ShellWord(words[i])
 	}
 	return &run.Error{Code: exitPerson, Message: fmt.Sprintf("%s widens what a run may do%s, so only a person at a terminal sets it; nothing was changed. "+
 		"Ask the person to run, in a terminal: lgs config %s", setting, why, strings.Join(words, " "))}
-}
-
-// shellWord is a value as a person can type it.
-func shellWord(value string) string {
-	if value != "" && !strings.ContainsAny(value, " \t\n\"'\\$`&|;<>()*?[]{}#!~") {
-		return value
-	}
-	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
 func (a *app) configSet(ctx context.Context, args *configSetArgs) error {

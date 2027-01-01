@@ -22,6 +22,7 @@ import (
 	"github.com/locusipse/legatus/internal/home"
 	"github.com/locusipse/legatus/internal/install"
 	"github.com/locusipse/legatus/internal/manifest"
+	"github.com/locusipse/legatus/internal/migrate"
 	"github.com/locusipse/legatus/internal/route"
 	"github.com/locusipse/legatus/internal/run"
 	"github.com/locusipse/legatus/internal/standin"
@@ -304,7 +305,12 @@ func (a *app) installer() (*install.Installer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &install.Installer{Home: dir, Platform: platform, Self: self, Log: a.say}, nil
+	moved, err := migrate.Moved(dir)
+	if err != nil {
+		a.say("%v", err)
+	}
+	from, _ := migrate.MovedFrom(dir)
+	return &install.Installer{Home: dir, Platform: platform, Self: self, Log: a.say, Moved: moved, MovedFrom: from}, nil
 }
 
 func (a *app) install(ctx context.Context, args *installArgs) error {
@@ -351,6 +357,7 @@ func (a *app) install(ctx context.Context, args *installArgs) error {
 	}
 	a.daemonHint(ctx)
 	a.close(res)
+	a.untold(in.Home)
 	return nil
 }
 
@@ -429,6 +436,7 @@ func (a *app) update(ctx context.Context, args *updateArgs) error {
 	a.pluginHint(in.Home, had)
 	a.daemonHint(ctx)
 	a.close(res)
+	a.untold(in.Home)
 	return nil
 }
 
@@ -508,11 +516,11 @@ func (a *app) check(ctx context.Context, _ *noArgs) error {
 	for _, p := range report.Problems {
 		in.Log("broken: %s", p)
 	}
-	if n := len(report.Problems); n > 0 {
+	if len(report.Problems) > 0 {
 		if report.Release == "" {
 			return errors.New("there is no sound install; run 'lgs install'")
 		}
-		return fmt.Errorf("the install is broken (%d found); 'lgs install' writes it again", n)
+		return report.Broken()
 	}
 	if report.Unfinished {
 		in.Log("what could be checked is in order")

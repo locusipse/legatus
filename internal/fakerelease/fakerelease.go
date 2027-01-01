@@ -129,13 +129,13 @@ fi
 // "damaged" is damaged.
 const copying = `dbfail() { echo "error: $1: $2" >&2; exit 1; }
 db=${CENTURION_DATABASE:-${CENTURION_HOME:-}/data/centurion.db}
-words= from= check= status= fds= named=
+words= from= check= status= help= fds= named=
 for a in "$@"; do
   case "$named" in
     --database) db=$a ;; --from) from=$a ;; --daemon) ;;
     --serve-lock-fd|--work-lock-fd) fds="$fds $a" ;;
     *) case "$a" in
-         --check) check=1 ;; --status) status=1 ;; --*) ;;
+         --check) check=1 ;; --status) status=1 ;; --help) help=1 ;; --*) ;;
          *) words="$words $a" ;;
        esac ;;
   esac
@@ -180,12 +180,49 @@ case "$words" in
   }
   ;;
 esac
+order() { [ -z "${FAKE_REJOIN:-}" ] || [ -z "${CENTURION_HOME:-}" ] || echo "$@" >>"$CENTURION_HOME/order"; }
+joins() { case " ${FAKE_REJOIN:-} " in *" %REL% "*) return 0 ;; esac; return 1; }
 case "$words" in
+" db")
+  [ -n "$help" ] || exit 2
+  echo "Commands:"
+  echo "  migrate   apply pending engine migrations"
+  ! joins || echo "  rejoin    make the store belong to the database beside it"
+  exit 0 ;;
+" db rejoin")
+  joins || { echo "error: unknown command" >&2; exit 2; }
+  [ ! -f "$db.notengine" ] || { echo "error: not_engine_database: not one of the engine" >&2; exit 1; }
+  rem= runs= code=
+  [ ! -f "$db.remembered" ] || read -r rem <"$db.remembered"
+  [ ! -f "$db.unfinished" ] || read -r runs <"$db.unfinished" || :
+  [ ! -f "$db.refuse" ] || read -r code <"$db.refuse"
+  state=unnamed
+  if [ -n "$rem" ]; then state=other_database; [ "$rem" != "$db" ] || state=belongs; fi
+  [ ! -f "$db.nostore" ] || state=no_store
+  if [ -z "$code" ] && [ "$state" = other_database ] && [ -x /usr/bin/lockf ] && [ -f "$rem.serve.lock" ] && ! /usr/bin/lockf -k -s -t 0 "$rem.serve.lock" /usr/bin/true; then
+    code=old_in_use
+  fi
+  done=false
+  if [ -z "$check" ] && [ -z "$code" ] && [ "$state" = other_database ]; then
+    echo "$db" >"$db.remembered"
+    order "rejoin $db"
+    done=true state=belongs
+  fi
+  uncompared=0
+  { [ -f "$db.nostore" ] || { [ -n "$rem" ] && [ ! -e "$rem" ]; }; } && [ -f "$db.unfinished" ] && uncompared=$(grep -o '"id"' "$db.unfinished" | wc -l | tr -d ' ')
+  shared='[]'
+  [ ! -f "$db.shared" ] || read -r shared <"$db.shared" || :
+  refusal=null
+  [ -z "$code" ] || refusal="{\"code\":\"$code\",\"message\":\"the fake refuses: $code\"}"
+  printf '{"format":"centurion.db-rejoin.v1","done":%s,"database":"%s","remembered":"%s","state":"%s","refusal":%s,"uncompared_runs":%s,"shared":%s,"unfinished":%s}\n' "$done" "$db" "$rem" "$state" "$refusal" "$uncompared" "$shared" "${runs:-[]}"
+  [ -z "$code" ] || { echo "error: $code: the fake refuses: $code" >&2; exit 1; }
+  exit 0 ;;
 " db backup")
   [ "${FAKE_DB_FAIL:-}" != backup ] || dbfail failed "disk full"
   [ "$stands" != none ] || dbfail no_database "there is nothing to back up"
   [ "$stands" != damaged ] || dbfail damaged "$db"
   keep version
+  order backup
   [ -z "${FAKE_DB_SAYS:-}" ] || echo "$FAKE_DB_SAYS" >&2
   printf '{"format":"centurion.db-backup.v1","folder":"%s","version":"%s","removed":[],"kept":[]}\n' "$new" "$version"
   exit 0 ;;
@@ -237,6 +274,7 @@ case "$words" in
   # Cut off after its version is written and before the migrations are applied.
   if [ "${FAKE_DB_FAIL:-}" = cut ]; then : >"$db.unapplied"; dbfail failed "killed"; fi
   /bin/rm -f "$db.unapplied"
+  order migrate
   echo "release=%REL% database=$db" >>"$CENTURION_HOME/migrated"
   exit 0 ;;
 esac

@@ -27,6 +27,7 @@ import (
 	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/release"
 	"github.com/locusipse/legatus/internal/service"
+	"github.com/locusipse/legatus/internal/textual"
 	"github.com/locusipse/legatus/internal/tool"
 )
 
@@ -99,7 +100,8 @@ func (in *Installer) quiet(ctx context.Context, d databases) (locks []*os.File, 
 
 // daemons is how this install's daemon is asked and stopped.
 func (in *Installer) daemons() service.Set {
-	return service.Set{Centurion: in.path("centurion"), CLI: in.path("current", "centurion", "bin", "centurion")}
+	return service.Set{Centurion: in.path("centurion"), CLI: in.path("current", "centurion", "bin", "centurion"),
+		Holders: ", such as an 'lgs repair', an 'lgs catch-up' or the screen of lgs that waits at a question (Ctrl-C there keeps the run)"}
 }
 
 // atWork is why the database of release old cannot be had just now, or nil. An
@@ -401,13 +403,47 @@ func (in *Installer) backUp(ctx context.Context, n need) (backup string, release
 		release()
 		return "", nil, refused(err)
 	}
-	in.say("backed up Centurion's database, as Centurion %s used it, in %s", b.Version, b.Folder)
+	in.sayBackedUp(b, said)
+	return b.Folder, release, nil
+}
+
+// backUpMoved backs up what an import has put into this install's home, so that
+// it can be brought up to date. A database elsewhere is left as it is: the old
+// install may go on using it.
+func (in *Installer) backUpMoved(ctx context.Context, m release.Manifest) (backup string, d databases, err error) {
+	d, err = in.databases()
+	if err != nil || d.Store != "" || !strings.HasPrefix(d.Name, in.path("centurion")+string(filepath.Separator)) {
+		return "", d, err
+	}
+	n, err := in.needs(ctx, m.Release, centurionOf(m, in.Platform), "", false, "")
+	if err != nil || !n.backup {
+		return n.unopened, d, err
+	}
+	locks, release, err := in.quiet(ctx, d)
+	if err != nil {
+		return "", d, err
+	}
+	defer release()
+	n.tool.locks = locks
+	b, said, err := n.tool.backup(ctx)
+	if err != nil {
+		return "", d, err
+	}
+	in.sayBackedUp(b, said)
+	return b.Folder, d, nil
+}
+
+func (in *Installer) sayBackedUp(b backedUp, said string) {
+	by := ""
+	if b.Version != versionUnknown {
+		by = ", as Centurion " + b.Version + " used it,"
+	}
+	in.say("backed up Centurion's database%s in %s", by, b.Folder)
 	for _, l := range strings.Split(strings.TrimSpace(said), "\n") {
 		if l != "" {
 			in.say("%s", tool.Line(l, saidBytes))
 		}
 	}
-	return b.Folder, release, nil
 }
 
 // restoreDatabase restores the backup the need names, under the locks the caller holds.
@@ -433,12 +469,19 @@ func (in *Installer) sayAside(d databases, aside string) {
 // byHand is what a person runs to go back with an empty database. lgs moves
 // nothing itself.
 func (in *Installer) byHand(d databases) string {
-	quoted := func(p string) string { return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'" }
+	aside, steps := in.setAside(d)
+	return "To go on with an empty database, paste this, then run the same lgs command again. The first line stops the daemon, also one at work: a model turn under way is lost and still paid, so waiting for the run to end is the safe way. Your runs stay in " + aside +
+		" (to have them again: update, stop the daemon, and move the files back):\n\n    " + strings.Join(steps, " && \\\n    ") + "\n"
+}
+
+// setAside are the commands that stop the daemon and move the database and the
+// store into aside.
+func (in *Installer) setAside(d databases) (aside string, steps []string) {
 	at := time.Now
 	if in.Now != nil {
 		at = in.Now
 	}
-	aside := filepath.Join(filepath.Dir(d.Name), "set-aside-by-hand-"+at().UTC().Format("2006-01-02T150405"))
+	aside = filepath.Join(filepath.Dir(d.Name), "set-aside-by-hand-"+at().UTC().Format("2006-01-02T150405"))
 	move := func(into string, files ...string) string {
 		var names []string
 		for _, f := range files {
@@ -450,21 +493,45 @@ func (in *Installer) byHand(d databases) string {
 	}
 	files := d.files()
 	// Two folders: the two files may have one name in different places.
-	steps := []string{
+	steps = []string{
 		quoted(in.path("bin", "centurion")) + " --daemon join serve stop",
 		"mkdir " + quoted(aside) + " " + quoted(filepath.Join(aside, "store")),
 		"(" + move(aside, files[0]) + ")",
 		"(" + move(filepath.Join(aside, "store"), files[1]) + ")",
 		"(" + move(aside, d.Name+".restore.json") + ")",
 	}
-	return "To go on with an empty database, paste this, then run the same lgs command again. The first line stops the daemon, also one at work: a model turn under way is lost and still paid, so waiting for the run to end is the safe way. Your runs stay in " + aside +
-		" (to have them again: update, stop the daemon, and move the files back):\n\n    " + strings.Join(steps, " && \\\n    ") + "\n"
+	return aside, steps
 }
+
+// backByHand is how a person goes back to release old after an update to rel
+// whose backup lgs cannot use, as the store was not joined when it was made.
+// The older Centurion may have no restore, so that of rel puts it back.
+func (in *Installer) backByHand(d databases, old, rel, backup string) string {
+	aside, steps := in.setAside(d)
+	steps = append(steps,
+		quoted(in.path("bin", "lgs"))+" update --release "+textual.ShellWord(old),
+		quoted(in.path("versions", rel, "centurion", "bin", "centurion"))+" --database "+quoted(d.Name)+
+			" --daemon never db restore --from "+quoted(backup)+" --yes")
+	return "To go back to release " + old + " all the same, by hand, paste this. It puts back what was backed up before this update: " +
+		"the runs are listed again, and Centurion's daemon cannot start there, as it could not before. What stands now, with what " +
+		"was done since, stays in " + aside + ". The first line stops the daemon, also one at work:\n\n    " +
+		strings.Join(steps, " && \\\n    ") + "\n"
+}
+
+// quoted is p as a shell reads it, always in quotes.
+func quoted(p string) string { return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'" }
 
 // untouched says of a refusal what did change before it.
 func (in *Installer) untouched() string {
+	var did []string
 	if in.ended != "" {
-		return in.ended + "; nothing else was changed" + in.butItself()
+		did = append(did, in.ended)
+	}
+	if in.joinedStore != "" {
+		did = append(did, "Centurion's store was joined to "+in.joinedStore+", which does no harm and is not undone")
+	}
+	if did != nil {
+		return strings.Join(did, "; ") + "; nothing else was changed" + in.butItself()
 	}
 	return "nothing was changed" + in.butItself()
 }

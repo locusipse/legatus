@@ -52,6 +52,10 @@ func TestADaemonAtWorkRefusesBeforeTheDownloads(t *testing.T) {
 		for _, want := range []string{"release 2 was not installed", "busy (armed_timer)", "lost and still paid", "nothing was changed"} {
 			wantError(t, err, want)
 		}
+		// The line an older lgs printed, "replaced lgs", is taken back.
+		if restarted != strings.Contains(err.Error(), "the old lgs is back") {
+			t.Error(restarted, err)
+		}
 		if strings.Contains(err.Error(), "but lgs itself") {
 			t.Error(err)
 		}
@@ -62,6 +66,21 @@ func TestADaemonAtWorkRefusesBeforeTheDownloads(t *testing.T) {
 		if after := f.files(t); after != before {
 			t.Errorf("changed:\n%s\nwas:\n%s", after, before)
 		}
+	}
+}
+
+// A daemon that a client holds says who that may be, and how to let it go.
+func TestAHeldDaemonSaysWhoMayHoldIt(t *testing.T) {
+	f := newFixture(t)
+	c := atWorkRelease()
+	c["centurion"]["bin/centurion"] = strings.Replace(c["centurion"]["bin/centurion"], `"holds":[]`, `"holds":[{}]`, 1)
+	f.install(t, "1", c)
+	f.run(t, 1, "a")
+	held(t, f.path(engine+".serve.lock"))
+	in := f.installer(fake.Write(t, t.TempDir(), "2", plat, full("2"), []byte("program v2")))
+	_, err := in.Install(t.Context())
+	for _, want := range []string{"held by 1 client(s)", "'lgs repair'", "'lgs catch-up'", "waits at a question", "Ctrl-C there keeps the run"} {
+		wantError(t, err, want)
 	}
 }
 
@@ -105,5 +124,36 @@ func TestCheckAfterAnUpdateThatOnlyReplacedLgs(t *testing.T) {
 	}
 	if r, _ := f.check(t, dir); len(r.Problems) != 1 {
 		t.Error(r.Problems)
+	}
+}
+
+// A store that belongs to a database elsewhere, as after a copy, keeps the
+// daemon from starting. Centurion says so when it lists a run's gates, with no
+// daemon, and check passes it on.
+func TestCheckSeesAStoreThatBelongsElsewhere(t *testing.T) {
+	const warning = "warning: the store belongs to the engine database /old/centurion.db, not /new/centurion.db"
+	f := newFixture(t)
+	c := full("1")
+	c["centurion"]["bin/centurion"] = strings.Replace(c["centurion"]["bin/centurion"], "#!/bin/sh\n", `#!/bin/sh
+case "$*" in
+"--daemon never gate list "*) [ -z "${FAKE_STORE_ELSEWHERE:-}" ] || echo '`+warning+`' >&2; echo "error: workflow run not found" >&2; exit 1 ;;
+esac
+`, 1)
+	f.install(t, "1", c)
+	f.run(t, 1, "a")
+	write(t, f.path("centurion/data/centurion-store.db"), "a store")
+	dir := releaseDir(t, "1", c)
+	if r, _ := f.check(t, dir); len(r.Problems) != 0 {
+		t.Fatal(r.Problems)
+	}
+	t.Setenv("FAKE_STORE_ELSEWHERE", "1")
+	r, _ := f.check(t, dir)
+	if len(r.Problems) != 1 || !strings.Contains(r.Problems[0], "daemon cannot start") ||
+		!strings.Contains(r.Problems[0], "not /new/centurion.db") || !strings.Contains(r.Problems[0], "'lgs install' does not mend this") {
+		t.Fatal(r.Problems)
+	}
+	// The failure does not then send the reader to 'lgs install'.
+	if said := r.Broken().Error(); strings.Contains(said, "writes it again") {
+		t.Error(said)
 	}
 }

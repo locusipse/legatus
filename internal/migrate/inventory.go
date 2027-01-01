@@ -27,6 +27,7 @@ type walk struct {
 	entries  []entry
 	skipped  []string // not copied, and why
 	kept     []string // links that still lead out of the old install
+	held     []string // kept links that lead into it all the same
 }
 
 // inventory lists what is copied, names what is not, and names the links that
@@ -172,7 +173,13 @@ func (w *walk) link(p, rel string, info fs.FileInfo, followed []string) error {
 		}
 		if !needed {
 			add(lexical)
-			w.kept = append(w.kept, p+" -> "+lexical)
+			// within took the target for one outside; spelled otherwise it may
+			// be in the old install, which the link then still needs.
+			if inside(target, w.m.Old.Dir) {
+				w.held = append(w.held, w.m.path("centurion", rel)+" -> "+lexical)
+			} else {
+				w.kept = append(w.kept, p+" -> "+lexical)
+			}
 			return nil
 		}
 	}

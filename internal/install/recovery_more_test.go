@@ -8,10 +8,14 @@ import (
 
 type roImport struct{ f fixture }
 
-func (r roImport) Stage(context.Context) error { return os.Chmod(r.f.path("versions"), 0o555) }
-func (r roImport) Commit() error               { return nil }
-func (r roImport) Undo() error                 { return nil }
-func (r roImport) Close()                      { os.Chmod(r.f.path("versions"), 0o755) }
+func (r roImport) Stage(context.Context, string) error {
+	return os.Chmod(r.f.path("versions"), 0o555)
+}
+func (r roImport) Unlock()         {}
+func (r roImport) Joins() []string { return nil }
+func (r roImport) Commit() error   { return nil }
+func (r roImport) Undo() error     { return nil }
+func (r roImport) Close()          { os.Chmod(r.f.path("versions"), 0o755) }
 
 // versions/ cannot be renamed, after everything is staged.
 func TestAReleaseThatCannotBeMovedChangesNoDatabase(t *testing.T) {
