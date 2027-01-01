@@ -152,4 +152,8 @@ esac
 		!strings.Contains(r.Problems[0], "not /new/centurion.db") || !strings.Contains(r.Problems[0], "'lgs install' does not mend this") {
 		t.Fatal(r.Problems)
 	}
+	// The failure does not then send the reader to 'lgs install'.
+	if said := r.Broken().Error(); strings.Contains(said, "writes it again") {
+		t.Error(said)
+	}
 }

@@ -183,7 +183,10 @@ func cli(args []string) error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	args = slices.DeleteFunc(args, func(a string) bool { return a == "--daemon" || a == "join" || a == "--json" })
+	if i := slices.Index(args, "--database"); i >= 0 && i+1 < len(args) {
+		args = slices.Delete(args, i, i+2)
+	}
+	args = slices.DeleteFunc(args, func(a string) bool { return a == "--daemon" || a == "join" || a == "never" || a == "--json" })
 	out := json.NewEncoder(os.Stdout)
 	switch strings.Join(args, " ") {
 	case "version":

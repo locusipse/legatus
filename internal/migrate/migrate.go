@@ -312,6 +312,12 @@ func (m *Import) Stage(ctx context.Context) error {
 	if !slices.Equal(before, after.entries) {
 		return fmt.Errorf("%s changed while it was copied; stop whatever writes there and run again", m.Old.Path)
 	}
+	if err := step("runs"); err != nil {
+		return err
+	}
+	if err := m.finished(ctx, staging, database, outside); err != nil {
+		return err
+	}
 	for _, s := range found.skipped {
 		m.say("not copied: %s", s)
 	}
@@ -389,12 +395,8 @@ func (m *Import) empty() error {
 
 // stop asks the old install's services to stop, each by its own command.
 func (m *Import) stop(ctx context.Context) error {
-	cli := filepath.Join(m.Old.Dir, "bin", "centurion")
-	if _, err := os.Stat(cli); err != nil {
-		cli = filepath.Join(m.Old.Dir, "current", "centurion", "bin", "centurion")
-	}
 	set := service.Set{
-		Centurion: m.Old.Dir, CLI: cli,
+		Centurion: m.Old.Dir, CLI: m.oldCLI(),
 		Sessions: append([]string{filepath.Join(m.Old.Dir, "run", "ctrn")}, m.Sessions...),
 	}
 	return set.Stop(ctx, "", func(s service.Service) { m.say("stopped %s of the old install (pid %d)", s.Name, s.PID) })

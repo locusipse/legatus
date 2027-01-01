@@ -962,3 +962,47 @@ func TestCopyKeepsThePersonsWorkflowFolders(t *testing.T) {
 		t.Fatalf("config.toml:\n%s\nwant it to start:\n%s", config, want)
 	}
 }
+
+func TestTheMoveIsRefusedWhileRunsAreUnfinished(t *testing.T) {
+	f := newFixture(t)
+	f.write("fake.json", `{"Runs":["run-a","run-b"]}`)
+	before := snapshot(t, f.legacy)
+	err := f.install(f.migration())
+	if err == nil {
+		t.Fatal("the move went on")
+	}
+	cli := "env CENTURION_HOME=" + f.legacy + " " + f.legacy + "/bin/centurion"
+	for _, want := range []string{"2 unfinished run(s)", "nothing was copied", "run-a (waiting)", "run-b (waiting)",
+		cli + " gate list run-a", cli + " gate approve run-a", cli + " run cancel run-b"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("no %q in:\n%s", want, err)
+		}
+	}
+	if got := snapshot(t, f.legacy); got != before {
+		t.Fatalf("the old install changed:\n%s\n%s", before, got)
+	}
+	f.nothingCopied()
+}
+
+func TestTheMoveIsRefusedWhenTheRunsCannotBeRead(t *testing.T) {
+	for name, damage := range map[string]func(f *fixture){
+		"run list fails": func(f *fixture) { f.write("fake.json", `{"ListRefused":true}`) },
+		"no centurion": func(f *fixture) {
+			for _, p := range []string{"bin/centurion", "versions/1/centurion/bin/centurion"} {
+				if err := os.Remove(filepath.Join(f.legacy, p)); err != nil {
+					f.t.Fatal(err)
+				}
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			damage(f)
+			err := f.install(f.migration())
+			if err == nil || !strings.Contains(err.Error(), "cannot tell whether") || !strings.Contains(err.Error(), "nothing was copied") {
+				t.Fatal(err)
+			}
+			f.nothingCopied()
+		})
+	}
+}

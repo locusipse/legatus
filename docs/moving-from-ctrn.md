@@ -4,7 +4,8 @@
 
 ## Move
 
-1. Finish or cancel unfinished Centurion runs (`ctrn centurion run list`).
+1. Finish or cancel unfinished Centurion runs (`ctrn centurion run list`). The
+   copy is refused while any remains.
 2. Run `sh install.sh`. In a terminal it asks whether to copy
    `~/.centurion`. Elsewhere it changes nothing until you pass
    `--copy-from-centurion` or `--fresh`.
@@ -29,6 +30,11 @@
 - Stops the old services with their own commands: viewers over their control
   sockets, the daemon with `serve stop`. A daemon that is working or has
   unfinished runs is not stopped, and nothing is copied.
+- Is refused while the old install has unfinished runs, with or without a
+  daemon: a run in both installs could be answered in both and act twice. The
+  old `centurion` reads the runs from the copy, and the commands that answer or
+  cancel each one are printed. When the runs cannot be read, nothing is copied
+  either.
 - Holds the daemon locks while it copies, so none can start.
 - Checks there is room.
 - Copies data and settings into `~/.legatus/centurion`. In `config.toml`,

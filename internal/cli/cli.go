@@ -504,11 +504,11 @@ func (a *app) check(ctx context.Context, _ *noArgs) error {
 	for _, p := range report.Problems {
 		in.Log("broken: %s", p)
 	}
-	if n := len(report.Problems); n > 0 {
+	if len(report.Problems) > 0 {
 		if report.Release == "" {
 			return errors.New("there is no sound install; run 'lgs install'")
 		}
-		return fmt.Errorf("the install is broken (%d found); 'lgs install' writes it again", n)
+		return report.Broken()
 	}
 	if report.Unfinished {
 		in.Log("what could be checked is in order")

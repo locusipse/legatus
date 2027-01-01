@@ -99,6 +99,8 @@
 - The import of an old install under `~/.centurion` sees a Legatus home, a link,
   a configured database or `CENTURION_HOME` that leads into it also when the path
   is spelled another way, such as in other letter case.
+- An old install with unfinished runs is not copied, also when no daemon is
+  running, and the commands that answer or cancel them are printed.
 - Copying an old install backs up the copied database and brings it up to date,
   so its runs can be listed at once, and prints the command for each of ctrn's
   Forma projects.
