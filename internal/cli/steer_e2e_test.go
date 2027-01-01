@@ -488,7 +488,7 @@ func (w *world) followed(t *testing.T, folder, repo string, q asks) {
 	}
 	decisions := 0
 	for _, n := range all.Nodes {
-		if n.Kind == "decision" && n.Name == q.Name+"-answer" {
+		if n.Kind == "decision" && n.Name == strings.ReplaceAll(q.Name, ".", "-")+"-"+q.ID[len(q.ID)-8:]+"-answer" {
 			decisions++
 		}
 	}

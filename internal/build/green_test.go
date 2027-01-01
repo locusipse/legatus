@@ -66,8 +66,9 @@ func TestAnEvalOfNoUnitIsNamedByItsWords(t *testing.T) {
 func TestWhatADraftLeavesIsSaidBeforeItIsPaidFor(t *testing.T) {
 	for n, want := range map[int]string{
 		1:  "from 1 answered question:",
+		11: "from 11 answered questions, 5 a draft, the oldest first, and at most 15 in one build, fewer when a draft is refused or rejected: run lgs build again for what is left:",
 		6:  "from 6 answered questions, 5 a draft, the oldest first:",
-		16: "from 16 answered questions, 5 a draft, the oldest first, and at most 15 in one build, so run lgs build again for the rest:",
+		16: "from 16 answered questions, 5 a draft, the oldest first, and at most 15 in one build, fewer when a draft is refused or rejected: run lgs build again for what is left:",
 	} {
 		if said := DraftCost(n, 10); !strings.Contains(said, want) {
 			t.Errorf("%d: %s", n, said)

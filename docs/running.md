@@ -716,7 +716,8 @@ so beside the decision, and you commit it.
 The run then ends **waiting**: it names each decision and the commands that make
 it, and the branch is not ready to merge. The command exits 0, and the result's
 `state` is `waiting`. Decide in Forma's queue, which `lgs forma` on the project
-shows, or with the commands. Forma does not commit an answer: commit it. After
+shows, or with the commands. The queue commits what you answer; after a command,
+commit the record, or give the command `--commit`. After
 you accept a change, commit or put back what you changed under
 `generated/specs`, which the next command writes over, then run `lgs forma spec`
 and commit the specs. Until all are
@@ -744,8 +745,10 @@ Then run `lgs build` again:
   the change of the design that follows. This holds for every answered question
   of the units being built, also one that `lgs` did not ask, such as one of
   Forma's intake; one that a decision already cites is left alone. A draft
-  follows five answers, the oldest first, and says how many wait; with more than
-  fifteen, run `lgs build` again for the rest. The draft writes no missing check:
+  follows five answers, the oldest first, and says how many wait. A build makes
+  three drafts at most, a refused or rejected one among them: run `lgs build`
+  again for what is left, which the end of the run names. An answer that cannot
+  be shown whole is named before anything is drafted, and is settled by hand. The draft writes no missing check:
   a design with a gap is refused before anything is drafted. Forma tries it, and you see it and
   accept it. Forma then makes it in one commit, with a decision that cites the
   question and with the specs. A spec it would write that is not committed, and

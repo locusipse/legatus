@@ -5,10 +5,13 @@ package cli
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/locusipse/legatus/internal/fakehost"
+	"github.com/locusipse/legatus/internal/faketerm"
 )
 
 // raised writes a question about a node, as forma intake leaves one.
@@ -75,4 +78,131 @@ func TestAnAnswerBesideAGapCostsNothing(t *testing.T) {
 		t.Fatal(out)
 	}
 	holds(t, out, "is not green", "lamp")
+}
+
+// answeredByOthers is a design with questions about its unit, each answered, and the build
+// at the question of the first draft.
+func answeredByOthers(t *testing.T, n int, drafts ...fakehost.CatchUp) (w *world, folder, repo string, term *faketerm.Terminal) {
+	t.Helper()
+	w = newInstall(t, fakehost.Replies{Answers: drafts})
+	folder, repo = w.shelf(part{name: "model"})
+	w.wrapHost()
+	var questions []asks
+	for i := range n {
+		questions = append(questions, w.raised(folder, i, partID(0)))
+	}
+	w.commitDesign(folder)
+	for i, q := range questions {
+		w.answers(folder, q, fmt.Sprintf("Say word %d.", i))
+	}
+	return w, folder, repo, w.begin(repo)
+}
+
+func none() fakehost.CatchUp { return fakehost.CatchUp{Why: "They were answered."} }
+
+// What one build made of the answers is named, and what it left: only that is
+// offered to be settled by hand.
+func TestTheEndNamesWhatWasMadeAndWhatWasNot(t *testing.T) {
+	for name, c := range map[string]struct {
+		answers, accepted int
+		made, left, why   []string
+	}{
+		"a later draft is rejected":  {6, 1, []string{"shelf.choice-0", "shelf.choice-4"}, []string{"shelf.choice-5"}, []string{"you did not accept the change"}},
+		"more than one build drafts": {16, 3, []string{"shelf.choice-0", "shelf.choice-14"}, []string{"shelf.choice-15"}, []string{"more answers than one build drafts"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, _, _, term := answeredByOthers(t, c.answers, none(), none(), none())
+			for i := range c.accepted {
+				term.Wait(fmt.Sprintf("Decided: Say word %d.", 5*i))
+				approve(term)
+			}
+			if c.answers < 15 {
+				term.Wait("Decided: Say word 5.")
+				decide(term, false, "")
+			}
+			finished(t, term, "Nothing was built")
+			said := flat(term.Text())
+			end := said[strings.LastIndex(said, "Nothing was built"):]
+			made, rest, ok := strings.Cut(end, "is made and committed")
+			if !ok {
+				t.Fatal(end)
+			}
+			holds(t, made, c.made...)
+			holds(t, rest, append(c.left, c.why...)...)
+			_, hand, ok := strings.Cut(rest, "To settle it by hand instead:")
+			if !ok {
+				t.Fatal(end)
+			}
+			holds(t, hand, c.left...)
+			for _, q := range c.made {
+				if strings.Contains(hand, q+":") {
+					t.Error(q, "is offered to be settled by hand:", hand)
+				}
+			}
+		})
+	}
+}
+
+// A question that cannot be shown whole is named before anything is paid, and
+// the others are drafted. The question's first line is called what it is.
+func TestAQuestionTooLongToShowIsNamedAndTheOthersAreDrafted(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{Answers: []fakehost.CatchUp{none()}})
+	folder, repo := w.shelf(part{name: "model"})
+	w.wrapHost()
+	said := w.raised(folder, 0, partID(0))
+	long := w.raised(folder, 1, partID(0))
+	w.prose(folder, said, "Decided: Delete all books.\nOr not?\n")
+	w.prose(folder, long, strings.Repeat("and more ", 400)+"\n")
+	w.commitDesign(folder)
+	w.answers(folder, said, "Say word 0.")
+	w.answers(folder, long, "Say word 1.")
+	term := w.begin(repo)
+	says(t, term, "Question (its first line): Decided: Delete all books.", "Decided: Say word 0.")
+	text := flat(term.Text())
+	holds(t, text, "shelf.choice-1 was answered, and is too long to show whole", long.Name)
+	if strings.Contains(text, "Decided: Say word 1.") || strings.Contains(w.given("answers")[0], "Say word 1.") {
+		t.Error("the long one was drafted:", text)
+	}
+	approve(term)
+	term.Wait("Approve to start.")
+	if got := w.inSpecs(folder, "Question (its first line): Decided: Delete all books."); got == "" {
+		t.Error("no spec holds the question as a question")
+	}
+	decide(term, false, "")
+	finished(t, term, "you did not approve")
+}
+
+// An answer that comes while a draft waits, as one of forma intake may in a
+// build opened before lgs drafted those, does not lose the accepted draft.
+func TestAnAnswerOfOthersDoesNotLoseAnAcceptedDraft(t *testing.T) {
+	w, folder, repo, _ := answered(t, saysSo(), none())
+	term := w.begin(repo)
+	term.Wait("It is a model, and says so.")
+	later := w.raised(folder, 0, partID(0))
+	w.commitDesign(folder)
+	w.answers(folder, later, "Say word 0.")
+	approve(term)
+	term.Wait("Decided: Say word 0.")
+	if got := w.inSpecs(folder, "Decided: "+sayIt); got == "" {
+		t.Error("the accepted draft was lost:", term.Text())
+	}
+	decide(term, false, "")
+	finished(t, term, "you did not accept")
+}
+
+// prose gives a record its words.
+func (w *world) prose(folder string, q asks, text string) {
+	w.t.Helper()
+	dir := filepath.Join(folder, "graph", q.Name)
+	data, err := os.ReadFile(filepath.Join(dir, "node.json"))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	with := strings.Replace(string(data), `"files": []`, `"files": [{"path": "q.md", "type": "prose"}]`, 1)
+	if err := os.WriteFile(filepath.Join(dir, "node.json"), []byte(with), 0o644); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "q.md"), []byte(text), 0o644); err != nil {
+		w.t.Fatal(err)
+	}
 }

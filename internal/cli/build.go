@@ -244,7 +244,7 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		return err
 	}
 	drafts := answer.Unfollowed(node, questions)
-	for _, line := range build.Undecided(questions, p.Folder) {
+	for _, line := range append(build.Undecided(questions, p.Folder), build.TooLong(questions, p.Folder)...) {
 		a.say("%s", line)
 	}
 	if node != "" {
