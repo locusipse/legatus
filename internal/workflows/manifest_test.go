@@ -2,9 +2,11 @@ package workflows_test
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -155,6 +157,11 @@ func within(child, parent any) bool {
 	return child == parent
 }
 
+var (
+	wholeList = any(map[string]any{"from_input": "programs"})
+	onlyLgs   = any([]any{map[string]any{"from_input": "lgs"}})
+)
+
 // A child run holds what its parent holds, and no more.
 func TestAParentNeedsWhatItsChildrenNeed(t *testing.T) {
 	all := bundles(t)
@@ -163,7 +170,13 @@ func TestAParentNeedsWhatItsChildrenNeed(t *testing.T) {
 			of, _, _ := strings.Cut(child, "@")
 			for _, n := range all[of].Needs {
 				i := slices.IndexFunc(b.Needs, func(have need) bool { return have.Capability == n.Capability })
-				if i < 0 || !within(map[string]any(n.Limits), map[string]any(b.Needs[i].Limits)) {
+				limits := maps.Clone(n.Limits)
+				// lgs is one of the programs a run is started with, so a parent
+				// that takes the whole list holds a child's lgs.
+				if i >= 0 && reflect.DeepEqual(b.Needs[i].Limits["programs"], wholeList) && reflect.DeepEqual(limits["programs"], onlyLgs) {
+					limits["programs"] = wholeList
+				}
+				if i < 0 || !within(map[string]any(limits), map[string]any(b.Needs[i].Limits)) {
 					t.Errorf("%s: its %s does not hold that of %s", name, n.Capability, child)
 				}
 			}

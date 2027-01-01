@@ -1,10 +1,10 @@
 {
   "schema_version": 2,
   "name": "build",
-  "version": 11,
+  "version": 12,
   "entry": "main.lua",
   "lua_version": "5.5",
-  "engine_version": "lua-5.5-v12",
+  "engine_version": "lua-5.5-v15",
   "purpose": "Builds the units of a project's design that are not built, reviews what was built and patches what the review finds broken.",
   "requires": [
     "the project is one Forma holds, with its repositories",
@@ -21,7 +21,9 @@
       "max_cost_usd": "number",
       "env": "object",
       "lgs": "string",
-      "work": "string"
+      "work": "string",
+      "programs": "array",
+      "path": "string"
     }
   },
   "output_contract": {
@@ -56,11 +58,9 @@
         "worktree": {
           "from_input": "work"
         },
-        "programs": [
-          {
-            "from_input": "lgs"
-          }
-        ],
+        "programs": {
+          "from_input": "programs"
+        },
         "env": {
           "pass": [
             "PATH",
@@ -175,19 +175,39 @@
       "id": "stage-*",
       "kind": "child",
       "repeats": "for each stage",
-      "bundle": "legatus/build-unit@7"
+      "bundle": "legatus/build-unit@8"
     },
     {
       "id": "fix-*",
       "kind": "child",
       "repeats": "for each wave of a round of fixing",
-      "bundle": "legatus/build-unit@7"
+      "bundle": "legatus/build-unit@8"
     },
     {
       "id": "review-*",
       "kind": "child",
       "repeats": "for each review",
       "bundle": "legatus/review@5"
+    },
+    {
+      "id": "copy",
+      "kind": "exec",
+      "repeats": "for each eval that names a command"
+    },
+    {
+      "id": "run",
+      "kind": "exec",
+      "repeats": "for each command of an eval"
+    },
+    {
+      "id": "remove",
+      "kind": "exec",
+      "repeats": "for each working copy"
+    },
+    {
+      "id": "results",
+      "kind": "exec",
+      "repeats": "for each set of commands that ran"
     },
     {
       "id": "record",
@@ -224,7 +244,7 @@
     }
   ],
   "children": [
-    "legatus/build-unit@7",
+    "legatus/build-unit@8",
     "legatus/review@5",
     "legatus/build-draft@2"
   ],

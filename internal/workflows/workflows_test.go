@@ -29,9 +29,9 @@ var frozen = map[string]struct {
 }{
 	"assess-draft": {3, "e924366be9904ef38ed20a82bf97f15efb9d87238620d5b999aef9bd18ec4cd9"},
 	"assess":       {4, "827d4472938d298875419038d9a10facfa89090674e92ac779e47ba151a81aee"},
-	"build":        {11, "c5682bab69e1e5fc0e5bf96734adb8668011d4e4a87570614dc615a93291d793"},
+	"build":        {12, "f1c34887f8fa75b903e7f19f982695468f713e43ea4a7cf08e783c28ff3f05c0"},
 	"build-draft":  {2, "84461ab72139d043320c69959318264123ae28a79ca53f16dab6ed9c8c4a5643"},
-	"build-unit":   {7, "bd173cf07fb8ac6ea6afce8bfe0866034ba39df13575acebe3f70940b7bff444"},
+	"build-unit":   {8, "2adee5c29a43d67913748a030fee99ace6c113cab83142529ae3c5d883963ac1"},
 	"review":       {5, "05bb9ed79e52fe0701827ce440f138745b5f4729f51f789fbbef6d18dfc77c10"},
 }
 
@@ -112,8 +112,14 @@ func TestAStepIsGivenPATH(t *testing.T) {
 // giving every step and every unit run the profiles the build was started with.
 func TestTheWorkflowsPassTheProfilesOn(t *testing.T) {
 	for name, wants := range map[string][]string{
-		"build":      {"value.project, value.profiles, value.held = input.project, input.profiles, held", "env = input.env, profiles = input.profiles,"},
-		"build-unit": {"value.profiles = input.profiles"},
+		// Only the steps that read the profiles are given them: their text is
+		// read again at every step, against a run's limit.
+		// A copy, which is made for every eval, is given the commands of its
+		// own repository's profile only.
+		"build": {`PROFILED = { plan = true, record = true }`, "if PROFILED[name] then",
+			"env = input.env, profiles = input.profiles,", "path = input.path,",
+			`value.profiles, value.path = profile_of(each.repository), input.path`},
+		"build-unit": {`value.profiles, value.path = profile_of(repository), input.path`},
 	} {
 		data, err := os.ReadFile(filepath.Join(root, name, "main.lua"))
 		if err != nil {
@@ -150,15 +156,6 @@ func TestTheHourOfAStepIsSaidAlike(t *testing.T) {
 			t.Error(name, "does not grant a step", step)
 		}
 	}
-	for _, name := range []string{"build", "build-unit"} {
-		data, err := os.ReadFile(filepath.Join(root, name, "main.lua"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(data), "local CHECK_MS = "+ms+"\n") {
-			t.Error(name, "does not give a step that runs commands", step)
-		}
-	}
 }
 
 // What a workflow runs, and where, is what its start names: no manifest holds a
@@ -191,7 +188,16 @@ func TestNeedsNameTheProgramAndFolderOfTheStart(t *testing.T) {
 				continue
 			}
 			runs++
-			for field, want := range map[string]string{"worktree": `{"from_input":"work"}`, "programs": `[{"from_input":"lgs"}]`} {
+			// A workflow that runs a project's commands takes the whole list, in
+			// which lgs is one.
+			programs, listed := `[{"from_input":"lgs"}]`, "string"
+			if name := filepath.Base(filepath.Dir(p)); name == "build" || name == "build-unit" {
+				programs, listed = `{"from_input":"programs"}`, "array"
+				if b.Input.Required["programs"] != listed {
+					t.Errorf("%s: does not require programs: %v", p, b.Input.Required)
+				}
+			}
+			for field, want := range map[string]string{"worktree": `{"from_input":"work"}`, "programs": programs} {
 				var got bytes.Buffer
 				if err := json.Compact(&got, n.Limits[field]); err != nil || got.String() != want {
 					t.Errorf("%s: %s is %s %v, not %s", p, field, got.String(), err, want)
@@ -208,6 +214,9 @@ func TestNeedsNameTheProgramAndFolderOfTheStart(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(root, "build", "main.lua"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if n := strings.Count(string(data), "programs = input.programs"); n != 3 {
+		t.Errorf("build passes the programs on at %d of its plan and 2 starts of unit runs", n)
 	}
 	if n := strings.Count(string(data), "lgs = input.lgs, work = input.work"); n != 3 {
 		t.Errorf("build passes them on at %d of its 3 starts of unit and review runs", n)

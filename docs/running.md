@@ -273,6 +273,38 @@ again. That command, or a later one that finds the run ended, takes what it cost
 off its own limit, until one of them starts the build. A run that failed or was
 stopped says no cost.
 
+### What a build may run
+
+Each command of an eval is a step of the run, and Centurion runs only what the
+run was given: `lgs`, and the programs the commands of the project's design
+name. The first time a project's build names one, Centurion asks you to allow
+it, before anything is planned. [An update](install.md#what-you-approved-after-an-update)
+carries your yes to the new build; you are asked again only for what it did not
+hold, or for a build workflow you changed yourself.
+A script of a repository, such as `./scripts/check`, is allowed by its path, for
+that project and repository: it can change with each build, and runs as the
+build left it. `claude` and `codex` cannot be a command.
+
+A design change the build accepts may name a program nobody allowed. The build
+then ends, keeps what it built and says so; the next `lgs build` asks and goes
+on.
+
+Of what a command that did not pass wrote, the builder is given the end of
+stdout and the end of stderr, up to 2,000 bytes of each, and is told when one
+was cut. When that is more than a turn is given for several failed evals, each
+has an equal share of it, its name and the end of its reason. A command that passes leaves as much in Centurion's history, which
+Explorer shows too: a secret that a test prints stays there.
+
+A command that cannot be started as the code has it, such as a script with no
+`#!` line, fails its eval, and the builder is told why. A working copy that cannot be made is asked for again, five times in all, with
+no turn of the builder; `lgs` makes and removes the copies of one repository one
+at a time. A command whose end was
+not seen, as when the daemon died, is run again in a new copy.
+
+A command that leaves a process running in its folder, such as a server, makes
+the build wait up to a minute each time it removes that copy and once more at
+the end. The copy is kept and named; this can add several minutes to a build.
+
 ### Heavy commands
 
 Commands the profile marks heavy wait for a slot of Centurion's pool `heavy`,
@@ -281,11 +313,8 @@ has one slot unless Centurion's `config.toml` sets more under `[pools]`. So
 two projects that build at once run their heavy commands one after the other,
 and a light one is not held up.
 
-- A step that finds a heavy command to run asks for the slot: the checks of a
-  unit, a commit that has to run them again, and the results at the end. A
-  step that runs no command, or light ones only, waits for nothing. A step
-  holds the slot until it ends, so the light commands of a unit that also has
-  a heavy one run while it holds the slot, and others wait for them too.
+- Each command is a step of the run, and a heavy one holds the slot for itself
+  alone. Light commands wait for nothing.
 - Waiting does not count against the time limit of the step or the run.
 - The run screen says `waiting for a slot of the pool heavy` and who holds it.
   `lgs centurion pool list` shows everyone in line.
@@ -294,9 +323,11 @@ and a light one is not held up.
   waits in line, the wait counts against the command's own limit, and the unit
   can fail with that limit: mark such a command heavy.
 - Waiting and holding are the run's: a daemon killed while a heavy command runs
-  leaves the command running and ends its hold on the slot. The step is run
-  again, so the same command can run beside its first copy until that ends,
-  which with a long command can be hours. End the first one yourself.
+  leaves the command running and ends its hold on the slot, so other work of
+  the pool may run beside it. The build waits for the first to end, as long as
+  the command may take, before it runs it again. If something still works in
+  the copy then, such as a server the command started, the build goes on in a
+  new copy and says that the old command may still run.
 - A Centurion with no pools is refused before anything starts.
 
 ```json
@@ -394,8 +425,8 @@ and no first gate.
    of the repository's files and the files it asks for, and answers with files
    to write; `lgs` writes them, in that worktree only, through no link and into
    no `.git`. It is not given the code of the units the unit requires.
-5. The commands the evals name run on the result, each in a fresh worktree.
-   The other evals go to a judge, a separate model that reads and writes
+5. The commands the evals name run on the result, the commands of one eval in a
+   fresh worktree. The other evals go to a judge, a separate model that reads and writes
    nothing; a pass with no evidence is a fail.
 6. A unit with no failing eval is one commit, `Build: <unit>`. One that fails
    goes back to the builder, three attempts in all. A unit that keeps failing
@@ -714,10 +745,10 @@ Their `HOME` is the run's own, empty at its start, and they get no variable
 whose name starts with `FORMA_`, `LEGATUS_`, `LGS_`, `CENTURION_`, `PLANAR_`,
 `ANTHROPIC_`, `CLAUDE_`, `OPENAI_`, `CODEX_` or `GIT_`, apart from
 `GIT_CONFIG_NOSYSTEM`, `CENTURION_POOL_LEASE` and `CENTURION_POOL_DATABASE`,
-which let a `centurion pool run` use the step's slot. Each has five minutes, or the time the
-[profile](#the-profile) gives it. A command that outlives its run,
-as when the daemon is killed, is not ended, and the step's next try runs it
-again beside it.
+which let a `centurion pool run` use the command's slot. Each has five minutes,
+or the time the [profile](#the-profile) gives it. A command that outlives its
+run, as when the daemon is killed, is not ended. It is run again in another
+worktree, and the first is removed only once nothing works there.
 
 ### Limits
 

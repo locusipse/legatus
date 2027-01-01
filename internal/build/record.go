@@ -34,7 +34,11 @@ const Apart = "it is about units in more than one repository, and no build has t
 func (x *step) record() (any, error) {
 	ctx, done := signals(x.ctx)
 	defer done()
-	ran := map[string]rerun{}
+	ran, err := reruns(x.in.Ran)
+	if err != nil {
+		return nil, err
+	}
+	var run []toRun
 	records, err := x.records("", "")
 	if err != nil {
 		return nil, err
@@ -49,6 +53,7 @@ func (x *step) record() (any, error) {
 			return nil, err
 		}
 		var again []Eval
+		var of []evalRef // a unit that has each
 		for _, u := range x.all {
 			at := records[u.ID]
 			// Only what the question listed: what counts as built can have changed
@@ -62,9 +67,15 @@ func (x *step) record() (any, error) {
 			}
 			for _, e := range evals {
 				if e.Method == ByCommand && !slices.ContainsFunc(again, func(o Eval) bool { return o.ID == e.ID }) {
-					again = append(again, e)
+					again, of = append(again, e), append(of, evalRef{u.Unit, e.ID})
 				}
 			}
+		}
+		if x.in.Split {
+			if len(again) > 0 {
+				run = append(run, toRun{r.Name, tip, of})
+			}
+			continue
 		}
 		results, err := x.runEvals(ctx, r.Name, repo, tip, again)
 		if err != nil {
@@ -73,6 +84,10 @@ func (x *step) record() (any, error) {
 		for _, o := range results {
 			ran[o.ID] = rerun{tip, o}
 		}
+	}
+	// The workflow runs them and asks again, with what they did.
+	if x.in.Ran == nil && len(run) > 0 {
+		return map[string]any{"run": run}, nil
 	}
 	unlock, err := x.lock(x.ctx)
 	if err != nil {
@@ -277,28 +292,28 @@ func (x *step) clean() (any, error) {
 		return nil, err
 	}
 	defer unlock()
-	removed, err := x.cleaned()
-	return map[string]any{"removed": removed}, err
+	removed, kept, err := x.cleaned()
+	return map[string]any{"removed": removed, "kept": kept}, err
 }
 
-// cleaned removes the worktrees under the build's folder, and the folder. It
-// needs no design: each worktree says which repository it is of. The caller
+// cleaned removes the worktrees under the build's folder, and the folder. A
+// copy that a command still works in is kept, with the folder. It needs no design: each worktree says which repository it is of. The caller
 // holds the project's lock.
 //
 // No link is followed: a person or an eval's command can put one in the folder,
 // and git would remove the working tree it points at. Only a real folder that
 // its repository lists, at that very path, as a working tree with no branch is
 // removed with git; the folder's removal takes a link and not what it names.
-func (x *step) cleaned() ([]string, error) {
+func (x *step) cleaned() (removed, kept []string, err error) {
 	folder, err := x.folder()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	entries, err := os.ReadDir(folder)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
+		return nil, nil, err
 	}
-	removed := []string{}
+	removed, kept = []string{}, []string{}
 	for _, e := range entries {
 		dir := filepath.Join(folder, e.Name())
 		if strings.HasPrefix(e.Name(), "check-") {
@@ -307,20 +322,42 @@ func (x *step) cleaned() ([]string, error) {
 		if !realFolder(filepath.Join(folder, e.Name())) || !realFolder(dir) {
 			continue
 		}
-		// Without it git would answer for a repository above the folder.
-		if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
-			continue
+		// Held until the folder is gone, whatever git still knows of it.
+		if strings.HasPrefix(e.Name(), "check-") {
+			release, ok := x.free(dir)
+			if !ok {
+				kept = append(kept, dir)
+				continue
+			}
+			defer release()
 		}
-		list, err := (Repo{Dir: dir}).Worktrees()
-		if err != nil || !slices.ContainsFunc(list, func(w Worktree) bool { return w.Path == dir && !w.Main && w.Branch == "" }) {
+		repo, ok := linkedCopy(dir)
+		if !ok {
 			continue // no working tree of a build's: the folder is removed below
 		}
-		if err := (Repo{Dir: list[0].Path}).RemoveWorktree(dir); err != nil {
-			return nil, err
+		if err := repo.RemoveWorktree(dir); err != nil {
+			return nil, nil, err
 		}
 		removed = append(removed, dir)
 	}
-	return removed, os.RemoveAll(folder)
+	if len(kept) > 0 {
+		return removed, kept, nil
+	}
+	return removed, kept, os.RemoveAll(folder)
+}
+
+// linkedCopy is the repository of dir, when it is a working tree of a build's:
+// one its repository lists at that very path, with no branch.
+func linkedCopy(dir string) (Repo, bool) {
+	// Without it git would answer for a repository above the folder.
+	if _, err := os.Lstat(filepath.Join(dir, ".git")); err != nil {
+		return Repo{}, false
+	}
+	list, err := (Repo{Dir: dir}).Worktrees()
+	if err != nil || !slices.ContainsFunc(list, func(w Worktree) bool { return w.Path == dir && !w.Main && w.Branch == "" }) {
+		return Repo{}, false
+	}
+	return Repo{Dir: list[0].Path}, true
 }
 
 // realFolder reports whether a path is a folder itself, and no link to one.
@@ -388,8 +425,11 @@ func (t Tools) Tidy(ctx context.Context, project string) error {
 				unrecorded = fmt.Errorf("the results of %s were not recorded: %w", x.in.Branch, err)
 			}
 		}
-		if _, err := x.cleaned(); err != nil {
+		switch _, kept, err := x.cleaned(); {
+		case err != nil:
 			return left(err)
+		case len(kept) > 0:
+			return left(fmt.Errorf("a command may still be working in %s", strings.Join(kept, ", ")))
 		}
 	}
 	return unrecorded

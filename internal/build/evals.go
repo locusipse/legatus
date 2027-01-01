@@ -23,7 +23,11 @@ type Outcome struct {
 }
 
 // The most of a detail that is kept.
-const maxDetail = 4000
+const (
+	maxDetail = 4000
+	// The detail of a command holds the end of each of its two streams.
+	maxCommandDetail = 2 * maxDetail
+)
 
 // Settle gives each eval of a unit one status, from what its commands did and
 // what the judge said. A command's eval is only its command's, a judged eval
@@ -67,8 +71,12 @@ func Settle(evals []Eval, commands, verdicts []Outcome) (results []Result, passe
 		if r.Status != StatusPass && r.Status != StatusSkip {
 			r.Status, passed = StatusFail, false
 		}
-		if len(r.Detail) > maxDetail {
-			r.Detail = strings.ToValidUTF8(r.Detail[:maxDetail], "")
+		most := maxDetail
+		if e.Method == "command" {
+			most = maxCommandDetail
+		}
+		if len(r.Detail) > most {
+			r.Detail = strings.ToValidUTF8(r.Detail[:most], "")
 		}
 		results = append(results, r)
 	}

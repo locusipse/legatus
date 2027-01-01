@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Each command of a build's evals is a step of the run**, run by Centurion and
+  shown in its history. The first build of a project asks you to allow the
+  programs its commands name, and `lgs build` refuses one whose program is not
+  found ([what a build may run](docs/running.md#what-a-build-may-run)). A heavy
+  command holds its slot alone.
 - **Centurion backs up and restores its own database** (`db backup`, `db
   restore`), and `lgs` calls it: before an update, and going back. Without a
   backup of the version gone back to, or with a damaged database, nothing

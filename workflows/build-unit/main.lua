@@ -33,6 +33,11 @@
 -- reading and the writing.
 local wf = require("centurion.workflow")
 
+-- A failure is a text of JSON.
+local function code_of(lost)
+  return type(lost) == "string" and json.decode(lost).code or tostring(lost)
+end
+
 -- of is the unit the turn is for, or nil: the turn's key names it, which is how
 -- the progress of a build says what each model works on.
 local turns = 0
@@ -146,7 +151,7 @@ Rules:
     deadline_ms = 600000,
   }), { attempt_timeout_ms = 660000 })
   if answered == nil then
-    return { outcome = "lost (" .. tostring(type(lost) == "table" and lost.code or lost) .. ")", cost_usd = 0, cost_unknown = true }
+    return { outcome = "lost (" .. code_of(lost) .. ")", cost_usd = 0, cost_unknown = true }
   end
   local reply = json.decode(answered)
 
@@ -215,49 +220,244 @@ if input.options.attempts % 1 ~= 0 then
 end
 local ATTEMPTS, BUILD_TURNS, JUDGE_TURNS = math.floor(input.options.attempts), 6, 4
 local TURN_BUDGET, LEAST_BUDGET = 1, 0.05
--- The commands of a unit's evals run one after another, each with a limit of
--- its own.
-local CHECK_MS = 14400000
 
 local spent, notes = 0, {}
 -- Of the unit being built.
 local unit, budget, cost, results, steps
+local repository
 -- Of a unit that is worked on after a review: its commit and what was found of it.
 local was, findings
+
+-- A copy is given only the commands of its own repository's profile: its text
+-- is read again at every step of the run.
+local profiles, profile_texts = nil, {}
+local function profile_of(repository)
+  if not repository or not input.profiles or input.profiles == "" then
+    return ""
+  end
+  if not profile_texts[repository] then
+    profiles = profiles or json.decode(input.profiles)
+    local entry = profiles[repository]
+    profile_texts[repository] = entry
+      and json.encode({ [repository] = { commands = json.array(entry.commands or {}) } }) or ""
+  end
+  return profile_texts[repository]
+end
 
 -- Runs one step of lgs for the unit. A step gives the same end when it is run
 -- again, so one whose daemon died is. A step that fails ends its unit, as a
 -- refusal does: the other units of this run go on.
--- A step that finds it has a heavy command to run answers that it needs a slot
--- of the machine's pool "heavy", and is asked again holding one. It waits for
--- the slot as long as that takes: the time limit of its attempt starts when it
--- has it.
-local function step(name, value, deadline_ms, held)
+local function step(name, value)
   value = value or {}
-  value.held = held
   value.project, value.unit, value.graph, value.branch = input.project, unit, input.graph, input.branch
-  value.profiles = input.profiles
+  if name == "copy" then
+    value.profiles, value.path = profile_of(repository), input.path
+  end
   steps = steps + 1
   local key = name .. "-" .. steps
-  deadline_ms = deadline_ms or 900000
+  local deadline_ms = 900000
   local answered, lost = workflow.try_activity(key, "centurion.check@1", json.encode({
     name = name, argv = json.array({ "lgs", "step", "build-" .. name }), stdin = json.encode(value), env = input.env,
     deadline_ms = deadline_ms,
-  }), { attempt_timeout_ms = deadline_ms + 60000, retry = { max_attempts = 5 }, uses = held and { heavy = 1 } or nil })
+  }), { attempt_timeout_ms = deadline_ms + 60000, retry = { max_attempts = 5 } })
   if answered == nil then
-    local code = type(lost) == "table" and lost.code or lost
-    return { refused = "step", why = "the step " .. name .. " did not finish (" .. tostring(code) .. ")" }
+    return { refused = "step", why = "the step " .. name .. " did not finish (" .. code_of(lost) .. ")" }
   end
   local ran = json.decode(answered)
   if not ran.passed or ran.stdout.truncated then
     local said = ran.stderr.text ~= "" and ran.stderr.text or "no message"
     return { refused = "step", why = "the step " .. name .. " failed: " .. said }
   end
-  local out = json.decode(ran.stdout.text)
-  if out.needs_slot and not held then
-    return step(name, value, deadline_ms, true)
+  return json.decode(ran.stdout.text)
+end
+
+-- The commands of an eval are steps of this run, each in a working copy that one
+-- step makes and another removes. A command that was lost, as with the daemon,
+-- is run again in a new copy: it says nothing about the code.
+local LOST_TRIES, KEPT_BYTES = 5, 2000
+-- What Centurion says of a command whose end was not seen. UNSTARTED cannot
+-- start as the code has it: its eval fails, and the builder is told. NOT_LET is
+-- one the run may not start: no other copy changes that, so it ends the unit at
+-- once and no builder is paid for it. Every other code says nothing of the code:
+-- the command is lost, and runs again in a new copy.
+local UNSTARTED = { spawn_failed = true, script_missing = true, script_outside_folder = true,
+  script_not_executable = true, invalid_input = true, cwd_outside_worktree = true }
+local NOT_LET = { program_not_granted = true, env_not_granted = true, invalid_grant = true,
+  capability_not_granted = true, exec_admission_refused = true }
+local commands_run = 0
+
+-- The last of a text, cut at a character.
+local function ending(text, most)
+  local from = math.max(1, #text - (most or KEPT_BYTES) + 1)
+  while from > 1 and from <= #text and text:byte(from) & 0xC0 == 0x80 do
+    from = from + 1
+  end
+  return text:sub(from)
+end
+
+-- The end of what a command wrote, each stream with room of its own, so that
+-- noise on one does not push out what the other says.
+local function said_by(ran)
+  local parts, both = {}, ran.stdout.text ~= "" and ran.stderr.text ~= ""
+  for _, name in ipairs({ "stdout", "stderr" }) do
+    local stream = ran[name]
+    if stream.text ~= "" then
+      if stream.truncated then
+        local of = stream.bytes and string.format(" of %d bytes", stream.bytes) or ""
+        parts[#parts + 1] = name .. of .. ", only its end is kept:"
+      elseif both then
+        parts[#parts + 1] = name .. ":"
+      end
+      parts[#parts + 1] = ending(stream.text)
+    end
+  end
+  return table.concat(parts, "\n")
+end
+
+-- What a command is given of the run's variables: its compiler's folders.
+local function command_env()
+  local out = {}
+  for _, name in ipairs({ "GOCACHE", "GOMODCACHE", "RUSTUP_HOME" }) do
+    out[name] = input.env[name]
   end
   return out
+end
+
+-- Runs one command in a copy. Answers what it did, or nil and why it was lost.
+local function run_command(c, cwd)
+  local argv = { c.program }
+  for i = 2, #c.argv do
+    argv[i] = c.argv[i]
+  end
+  commands_run = commands_run + 1
+  local answered, lost = workflow.try_activity("run-" .. commands_run, "centurion.check@1", json.encode({
+    name = ending(table.concat(c.argv, " ")):sub(1, 128), argv = json.array(argv), cwd = cwd, env = command_env(),
+    deadline_ms = c.deadline_ms, output_bytes = KEPT_BYTES, output_keep = "end", hold_folder = true,
+  }), { attempt_timeout_ms = c.deadline_ms + 60000, retry = { max_attempts = 1 }, uses = c.heavy and { heavy = 1 } or nil })
+  local one = { argv = json.array(c.argv), deadline_ms = c.deadline_ms }
+  if answered == nil then
+    local code = code_of(lost)
+    if UNSTARTED[code] then
+      one.error = code .. ": " .. ending(json.decode(lost).message or "")
+      return one
+    end
+    return nil, code
+  end
+  local ran = json.decode(answered)
+  one.passed, one.exit_status, one.timed_out = ran.passed, ran.exit_status, ran.timed_out
+  if not ran.passed then
+    one.output = said_by(ran)
+    one.signal = type(ran.signal) == "number" and ran.signal or nil
+  end
+  return one
+end
+
+-- Runs the commands of one eval, up to the first that does not pass, on of.commit
+-- or else on the work of.base and of.tree name.
+-- Answers what they did and the copy, or nil and the refusal.
+local function run_eval(id, of)
+  local why
+  for _ = 1, LOST_TRIES do
+    -- A copy that could not be made is asked for again: the builder is paid by
+    -- now, and one failure must not lose its work.
+    local copy
+    for _ = 1, LOST_TRIES do
+      copy = step("copy", { eval = id, commit = of.commit, base = of.base, tree = of.tree })
+      if copy.refused ~= "step" then
+        break
+      end
+    end
+    if copy.refused then
+      return nil, copy
+    end
+    -- What is run again, and what follows, is of the same commit.
+    of.commit = copy.commit
+    -- slow is the time limit of a heavy command that was lost.
+    local said, lost, slow = {}, nil, nil
+    for _, c in ipairs(copy.commands) do
+      local one
+      one, lost = run_command(c, copy.cwd)
+      slow = lost and c.heavy and c.deadline_ms or nil
+      if one then
+        said[#said + 1] = one
+      end
+      if not one or not one.passed then
+        break
+      end
+    end
+    -- Removed only when nothing works there any more.
+    local removed = step("remove", { dir = copy.dir })
+    if removed.refused then
+      return nil, removed
+    end
+    -- A daemon that dies gives up the slot and leaves the command running: a
+    -- lost heavy command is waited for, as long as it may take, one step for up
+    -- to a minute of it. What still holds the copy then may be anything the
+    -- command left, so the work goes on beside it.
+    for _ = 1, math.ceil((slow or 0) / 60000) do
+      if not removed.left then
+        break
+      end
+      removed = step("remove", { dir = copy.dir })
+      if removed.refused then
+        return nil, removed
+      end
+    end
+    if removed.left then
+      notes[#notes + 1] = slow
+        and "A heavy command of " .. id .. " was lost and may still run in " .. removed.left
+          .. ", which is kept. It was not waited for longer."
+        or "A command may still be working in " .. removed.left .. ": it is kept."
+    end
+    if not lost then
+      return { id = id, commands = json.array(said) }, copy
+    end
+    if NOT_LET[lost] then
+      return nil, { refused = "step", why = "the run was not let start a command of " .. id .. " (" .. lost .. ")" }
+    end
+    why = lost
+  end
+  return nil, { refused = "step", why = "a command of " .. id .. " did not finish (" .. why .. ")" }
+end
+
+-- What the builder is told of the evals that failed. When that is more than a
+-- turn is given, each has an equal share: its name and the end of its reason.
+local FAILURES_BYTES = 8000
+local function told(said, named)
+  if #table.concat(said, "\n") <= FAILURES_BYTES then
+    return table.concat(said, "\n")
+  end
+  local share, out = FAILURES_BYTES // #said - 1, {}
+  for i, each in ipairs(said) do
+    if #each > share then
+      local head = named[i] .. ": ... "
+      each = head .. ending(each, math.max(share - #head, 40))
+    end
+    out[i] = each
+  end
+  return table.concat(out, "\n")
+end
+
+-- Runs the commands of the evals of the unit that name one, on of as run_eval
+-- takes it, and answers one entry for each and the tree they ran on. Or nil and
+-- the refusal.
+local function check_commands(ids, of)
+  local ran, tree = {}, ""
+  for _, id in ipairs(ids) do
+    local one, copy = run_eval(id, of)
+    if not one then
+      return nil, copy
+    end
+    ran[#ran + 1], tree = one, copy.checked
+  end
+  if #ran == 0 then
+    return { results = json.array({}), checked = "" }
+  end
+  local out = step("results", { ran = json.array(ran) })
+  if out.refused then
+    return nil, out
+  end
+  return { results = out.results, checked = tree }
 end
 
 -- How a unit's build ends.
@@ -413,6 +613,7 @@ local function build(base, check)
   if first.refused then
     return refusal(first)
   end
+  repository = first.repository
   local judged, run, by_judge = 0, 0, {}
   for _, eval in ipairs(first.evals) do
     if eval.method == "judge" then
@@ -456,11 +657,12 @@ local function build(base, check)
       elseif not was and #taken.files == 0 and run + judged == 0 then
         why = "the builder wrote nothing, and no eval of the unit can be run"
       else
-        checked = step("check", { base = taken.base, tree = taken.tree }, CHECK_MS)
-        if checked.refused == "conflict" then
-          why, again = checked.why, true
-        elseif checked.refused then
-          return refusal(checked)
+        local refused_check
+        checked, refused_check = check_commands(taken.run or {}, { base = taken.base, tree = taken.tree })
+        if refused_check and refused_check.refused == "conflict" then
+          why, again = refused_check.why, true
+        elseif refused_check then
+          return refusal(refused_check)
         else
           verdicts, seen = json.array({}), {}
           if judged > 0 then
@@ -493,7 +695,7 @@ local function build(base, check)
     local found
     if verdicts ~= nil then
       local function outcomes()
-        return { commands = json.array(checked.results), checked = checked.checked, verdicts = verdicts,
+        return { split = true, commands = json.array(checked.results), checked = checked.checked, verdicts = verdicts,
           given = json.array(seen), base = taken.base, tree = taken.tree, was = was,
           findings = was and json.array(findings) or nil }
       end
@@ -502,7 +704,7 @@ local function build(base, check)
         return refusal(settled)
       end
       results, found = {}, {}
-      local said, answered = {}, {}
+      local said, named, answered = {}, {}, {}
       for _, each in ipairs(verdicts) do
         answered[each.id] = true
       end
@@ -516,7 +718,7 @@ local function build(base, check)
           results[#results + 1] = each
         end
         if each.status == "fail" then
-          said[#said + 1] = each.id .. ": " .. (each.detail or "")
+          said[#said + 1], named[#named + 1] = each.id .. ": " .. (each.detail or ""), each.id
         end
         if by_judge[each.id] and (attempt > 0 or answered[each.id]) then
           found[#found + 1] = { id = each.id, status = each.status, detail = each.detail, at = taken.base }
@@ -530,7 +732,19 @@ local function build(base, check)
         holds.judged = found
         return holds
       elseif settled.passed then
-        local made = step("commit", outcomes(), CHECK_MS)
+        local made = step("commit", outcomes())
+        -- The branch moved since the check: what would be committed is checked
+        -- first.
+        while made.recheck do
+          local now, refused_check = check_commands(made.evals, { commit = made.recheck })
+          if refused_check then
+            return refusal(refused_check)
+          end
+          checked = { results = now.results, checked = made.checked }
+          local asked = outcomes()
+          asked.rechecked = true
+          made = step("commit", asked)
+        end
         if made.refused == "conflict" or made.refused == "merged" or made.refused == "undoes" then
           why, again, results = made.why, true, made.results or {}
         elseif made.refused then
@@ -543,7 +757,7 @@ local function build(base, check)
           return ended(was and "patched" or "built", nil, made.commit)
         end
       else
-        why = table.concat(said, "\n")
+        why = told(said, named)
       end
     end
 
@@ -567,7 +781,10 @@ end
 
 -- Gives the unit its share of the money and builds it.
 local function work(at, u, share, check)
-  unit, cost, results, steps, refused = u.unit, 0, {}, (at - 1) * 1000 + (check and 500 or 0), ""
+  unit, cost, results, refused = u.unit, 0, {}, ""
+  -- Each unit starts its numbers at its own thousand, or goes on from where the
+  -- last one came: two steps with one key would end the run.
+  steps = math.max(steps or 0, (at - 1) * 1000 + (check and 500 or 0))
   budget = share
   local out = build(u.base, check)
   spent = spent + cost
@@ -613,7 +830,8 @@ local function fix()
     end
     if out ~= nil and out.state == "patched" and u.required then
       was = u.was
-      unit, cost, steps = u.unit, 0, (at - 1) * 1000 + 900
+      unit, cost = u.unit, 0
+      steps = math.max(steps or 0, (at - 1) * 1000 + 900)
       budget = math.floor((input.budget_usd - spent) * 100) / 100
       -- The answer is recorded as it is: it is of this commit.
       units[#units].changed = gives_else(out.commit)
@@ -628,7 +846,8 @@ local function fix()
     end
     if u.ask and (out == nil or out.state == "holds") then
       was = u.was
-      unit, cost, steps = u.unit, 0, (at - 1) * 1000 + 950
+      unit, cost = u.unit, 0
+      steps = math.max(steps or 0, (at - 1) * 1000 + 950)
       budget = math.floor((input.budget_usd - spent) * 100) / 100
       local asked = u.asked or u.was
       local answer = gives_else(asked)
