@@ -9,45 +9,32 @@ import (
 	"testing"
 )
 
-// Each thing that keeps a design from being built is said in words, with a
-// command that is an lgs user's.
-func TestWhatIsOpenSaysWhatHelps(t *testing.T) {
+// What is not green is told as forma tells it, and then how its commands are
+// run through lgs. No command of another tool is spelled in forma's stead.
+func TestWhatIsOpenIsSaidByForma(t *testing.T) {
 	var g Green
 	if err := json.Unmarshal([]byte(`{"missing":{
-		"errors":["graph/x: broken"],
-		"gaps":[
-			{"file":"CLI-1/node.json","line":1,"code":"no-evals","message":"\"todo.cli\" has no accept, invariant, budget or promise"},
-			{"file":"CLI-1/node.json","line":1,"code":"no-pattern","message":"\"todo.cli\" follows no pattern"},
-			{"file":"LIB-2/node.json","line":3,"code":"other","message":"\"todo.store\" is odd"}],
+		"gaps":[{"file":"CLI-1/node.json","line":1,"code":"no-evals","message":"\"todo.cli\" has no accept"}],
 		"records":[{"id":"Q-1","name":"where-is-it-kept","kind":"question"}],
 		"specs":[{"path":"generated/specs/todo.cli.md","state":"missing"}]}}`), &g); err != nil {
 		t.Fatal(err)
 	}
-	g.Folder = "/my projects/todo"
+	g.Folder, g.Said = "/my projects/todo", []string{"the graph is not green:", "  spec missing: generated/specs/todo.cli.md (forma spec)"}
 	why := g.NotGreen("", "todo")
 	for _, want := range []string{
-		`the project "todo" is not green, so nothing is built`,
-		`Nothing says what must hold of "todo.cli"`,
-		"lgs forma drop --commit --project todo <file>",
-		"lgs forma intake --project todo",
-		`"todo.cli" follows no pattern`,
-		`add "pattern": "<name>" to '/my projects/todo/graph/CLI-1/node.json'`,
-		"lgs forma fmt '/my projects/todo'",
-		"LIB-2/node.json:3: \"todo.store\" is odd [other]",
-		"/forma:gap-check",
-		"graph/x: broken",
-		"lgs forma lint '/my projects/todo'",
-		"open question: where-is-it-kept",
-		"lgs forma queue --project todo",
-		"spec missing: generated/specs/todo.cli.md",
-		"lgs forma spec '/my projects/todo'",
+		`the project "todo" is not green, so nothing is built. Forma says:`,
+		"spec missing: generated/specs/todo.cli.md (forma spec)",
+		"'lgs forma <command> '/my projects/todo''",
+		"'lgs forma queue --project todo'",
+		"open Claude Code in /my projects/todo and run /forma:gap-check",
 	} {
 		if !strings.Contains(why, want) {
 			t.Errorf("no %q in:\n%s", want, why)
 		}
 	}
-	if strings.Contains(why, "'forma") || strings.Contains(why, "Run 'forma") {
-		t.Errorf("a command an lgs user does not have:\n%s", why)
+	g.Edited = []string{"generated/specs/todo.cli.md"}
+	if why := g.NotGreen("", "todo"); !strings.Contains(why, "commit them or put them back") || strings.Contains(why, "<command>") {
+		t.Error(why)
 	}
 }
 

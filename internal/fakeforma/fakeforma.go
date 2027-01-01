@@ -146,7 +146,7 @@ func answer(file string, args []string, out io.Writer) (int, error) {
 	case len(args) >= 2 && args[0] == "change" && args[1] == "try":
 		// Asked to try no change, forma refuses that.
 		return 1, enc.Encode(map[string]any{"forma": "change", "version": 1, "refused": "edits", "why": "the change holds no edit and no link"})
-	case len(args) >= 3 && args[0] == "green":
+	case len(args) >= 2 && args[0] == "green":
 		missing := map[string]any{}
 		if len(d.NotGreen) > 0 {
 			missing["errors"] = d.NotGreen
@@ -159,6 +159,14 @@ func answer(file string, args []string, out io.Writer) (int, error) {
 		green, code := len(d.NotGreen)+len(d.Open) == 0, 0
 		if !green {
 			code = 1
+		}
+		if !slices.Contains(args, "--json") {
+			said := append([]string{"the graph is not green:"}, d.NotGreen...)
+			for _, name := range d.Open {
+				said = append(said, "  open question: "+name)
+			}
+			_, err := fmt.Fprintln(out, strings.Join(said, "\n"))
+			return code, err
 		}
 		return code, enc.Encode(map[string]any{"forma": "green", "version": 1, "graph": d.Graph, "green": green, "missing": missing})
 	case len(args) == 3 && args[0] == "results":

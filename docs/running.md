@@ -135,14 +135,14 @@ dropped connection or a restarted daemon loses no event. An answer whose reply
 is lost is sent again and counted once.
 
 The line under the run says which models work and which commands run, and for how
-long.
+long. A command that waits for a slot is not among them: the line says what it
+waits for.
 
-**When Centurion is stopped** while a model or a command of the run is at work,
-as by `lgs centurion serve stop`, the screen does not start it again, which would
-take the work up and pay again for a turn that was cut off. It says so, and how
-to end the run or go on; it goes on by itself once Centurion runs. After a crash,
-and after a stop while the run only waited, as an update makes, the screen starts
-Centurion and goes on.
+**When Centurion is stopped** under a run that has not ended, as by `lgs
+centurion serve stop`, also between two turns or while the run waits for you, the
+screen does not start it again, which would take the work up and pay for it. It
+says so, and how to end the run or go on; it goes on by itself once Centurion
+runs. After a crash the screen starts Centurion and goes on.
 
 ## Short names for Forma's commands
 

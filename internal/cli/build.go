@@ -265,7 +265,7 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	switch {
 	case drafts > 0 && len(unmerged) == 0:
 	case len(answer.Units) == 0 && len(unmerged) == 0:
-		a.say("there is nothing to build: %s", build.NoParts(p.Name))
+		a.say("there is nothing to build: %s", build.NoParts(p.Name, p.Folder))
 		return nil
 	case all && drafts == 0:
 		if len(unmerged) == 0 {

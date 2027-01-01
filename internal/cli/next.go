@@ -4,7 +4,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 
@@ -33,13 +32,14 @@ func (a *app) next(ctx context.Context) {
 	switch {
 	case err != nil:
 	case !g.Green:
-		a.say("before %s: %s", command, g.NotGreen("", p.Name))
+		// forma has just said what is open.
+		a.say("before %s: close what 'lgs forma green %s' lists", command, build.Word(p.Folder))
 	default:
 		answer, err := t.Units(ctx, p.ID, "", nil)
 		switch {
 		case err != nil || answer.Refused != "":
 		case len(answer.Units) == 0:
-			a.say("before %s: %s", command, build.NoParts(p.Name))
+			a.say("before %s: %s", command, build.NoParts(p.Name, p.Folder))
 		case !answer.Committed:
 			a.say("before %s: %s", command, build.Uncommitted(p.Folder))
 		default:
@@ -92,11 +92,11 @@ func (a *app) firstCommit(ctx context.Context, folder string) {
 	}
 	err := tool.CanCommit(ctx, folder)
 	if err == nil {
-		_, err = tool.Run(ctx, nil, "git", "-C", folder, "commit", "--quiet", "--allow-empty", "-m", "Start the project")
+		_, err = tool.Run(ctx, nil, "git", "-C", folder, "commit", "--quiet", "--allow-empty", "--only", "-m", "Start the project")
 	}
 	if err != nil {
-		a.say("the new repository has no commit, and a build starts from one (%v). Make one with\n  git -C %s commit --allow-empty -m \"Start the project\"",
-			errors.Unwrap(err), build.Word(folder))
+		a.say("the new repository has no commit, and a build starts from one (%v). Make one with\n  git -C %s commit --allow-empty --only -m \"Start the project\"",
+			err, build.Word(folder))
 		return
 	}
 	a.say("made the first commit of the new repository, with nothing in it and your git identity: a build starts from a commit")

@@ -95,7 +95,7 @@ func TestTheAnswerOfGreenOfTheContract(t *testing.T) {
 		t.Fatalf("%+v %+v", no, no.Node)
 	}
 	why := no.NotGreen("desk-rules", "desk")
-	for _, want := range []string{`Nothing says what must hold of "desk-rules"`, "open question: which", "spec stale: generated/specs/desk-rules.md"} {
+	for _, want := range []string{`"desk-rules" of the project "desk"`, "'lgs forma queue --project desk'", "/forma:gap-check"} {
 		if !strings.Contains(why, want) {
 			t.Errorf("no %q in:\n%s", want, why)
 		}

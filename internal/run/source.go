@@ -103,7 +103,8 @@ type source struct {
 	commands []command
 	turns    string
 	names    map[turnID]string // what each turn asked about works on
-	// A person stopped the daemon while work went on: none is started.
+	// A person stopped the daemon under a run that had not ended: none is
+	// started.
 	stopped bool
 	over    bool   // the final event is made
 	waits   string // what was last said of the slots steps wait for
@@ -137,11 +138,11 @@ func (s *source) stepped(key string) {
 	}
 }
 
-// stop notes that the daemon stops, and says whether work went on.
+// stop notes that the daemon stops, and says whether the run had not ended.
 func (s *source) stop() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.stopped = !s.over && s.turns != ""
+	s.stopped = !s.over
 	if s.stopped {
 		s.emit(etui.Event{Progress: "Centurion was stopped: it is not started again"})
 		for _, line := range s.afterStop() {
@@ -151,15 +152,17 @@ func (s *source) stop() bool {
 	return s.stopped
 }
 
-// A command is one that runs, since when.
+// A command is one of a run that is scheduled and not over: it runs since when,
+// or waits for a slot and does not run yet.
 type command struct {
-	id, name string
-	since    time.Time
+	run, id, name string
+	since         time.Time
+	waits         bool
 }
 
 // activity keeps which commands run, from the events of the activities that
 // run them. s.mu is held.
-func (s *source) activity(kind, id, key, at string) {
+func (s *source) activity(run, kind, id, key, at string) {
 	if s.view.Command == nil || id == "" {
 		return
 	}
@@ -173,7 +176,7 @@ func (s *source) activity(kind, id, key, at string) {
 		if err != nil {
 			since = time.Now()
 		}
-		s.commands = append(s.commands, command{id, name, since})
+		s.commands = append(s.commands, command{run: run, id: id, name: name, since: since})
 	case "activity.completed", "activity.failed", "activity.cancelled", "activity.reconciliation_required":
 		s.commands = slices.DeleteFunc(s.commands, func(c command) bool { return c.id == id })
 	}
@@ -187,6 +190,9 @@ func (s *source) atWork(turns []string) string {
 	}
 	var commands []string
 	for _, c := range s.commands {
+		if c.waits {
+			continue // the line of the slots says so
+		}
 		line := tool.Line(c.name, tool.MaxName)
 		// In steps, so that the line does not change at every look.
 		if d := time.Since(c.since).Truncate(30 * time.Second); d > 0 {
@@ -232,8 +238,8 @@ func (s *source) Follow(ctx context.Context, after uint64) (etui.Stream, error) 
 }
 
 // connect reaches the daemon, starting it when none answers, unless a person
-// stopped it under work that goes on: a start would take the work up again, and
-// pay again for what was cut off.
+// stopped it under a run that had not ended: a start would take the work up
+// again, and pay for it.
 func (s *source) connect(ctx context.Context) (*conn, error) {
 	s.mu.Lock()
 	stopped := s.stopped
@@ -338,12 +344,11 @@ func (st *stream) take(m message) {
 		st.dirty = true
 		if e.Command != nil && !s.over {
 			s.stepped(*e.Command)
-			s.activity(e.Type, e.Activity, *e.Command, e.At)
+			s.activity(id, e.Type, e.Activity, *e.Command, e.At)
 		}
 	case "end", "response":
 		// The daemon is stopping or fell behind: follow again. It says that
-		// it stops when a person or lgs stops it, and lgs stops none at work:
-		// with something at work, a person did.
+		// it stops when a person or lgs stops it.
 		st.broken = fmt.Errorf("the daemon stopped sending: %s", m.Reason)
 		if m.Reason == "shutdown" && st.s.stop() {
 			st.broken = st.s.wasStopped()
@@ -403,8 +408,9 @@ func (st *stream) refresh(ctx context.Context) error {
 		of[r.ID] = true
 	}
 	var waits string
+	var queued map[string]bool // the runs that have a step waiting for a slot
 	if !now.Ended {
-		if waits, err = st.waiting(ctx, of); err != nil {
+		if waits, queued, err = st.waiting(ctx, of); err != nil {
 			return err
 		}
 	}
@@ -430,6 +436,13 @@ func (st *stream) refresh(ctx context.Context) error {
 	// Nothing is at work once the run has ended.
 	if now.Ended {
 		turns, s.commands = nil, nil
+	}
+	for i := range s.commands {
+		c := &s.commands[i]
+		if c.waits && !queued[c.run] {
+			c.since = time.Now() // it has its slot now
+		}
+		c.waits = queued[c.run]
 	}
 	if line := s.atWork(turns); line != s.turns {
 		s.turns = line
@@ -501,18 +514,18 @@ func (st *stream) refresh(ctx context.Context) error {
 }
 
 // waiting says which pool of slots steps of the runs in of wait for, and who
-// holds it, or "" when none waits or the daemon has no pools.
-func (st *stream) waiting(ctx context.Context, of map[string]bool) (string, error) {
+// holds it, or "" when none waits or the daemon has no pools, and which runs wait.
+func (st *stream) waiting(ctx context.Context, of map[string]bool) (string, map[string]bool, error) {
 	if !slices.Contains(st.c.ops, "pool.list") {
-		return "", nil
+		return "", nil, nil
 	}
 	raw, err := st.c.call(ctx, "pool.list", map[string]string{}, st.take)
 	var refused *apiError
 	switch {
 	case errors.As(err, &refused):
-		return "", nil
+		return "", nil, nil
 	case err != nil:
-		return "", err
+		return "", nil, err
 	}
 	type slot struct {
 		Run    string `json:"run_id"`
@@ -527,11 +540,18 @@ func (st *stream) waiting(ctx context.Context, of map[string]bool) (string, erro
 		} `json:"pools"`
 	}
 	if json.Unmarshal(raw, &list) != nil {
-		return "", nil
+		return "", nil, nil
 	}
 	var said []string
+	queued := map[string]bool{}
 	for _, p := range list.Pools {
-		if !slices.ContainsFunc(p.Waiters, func(w slot) bool { return w.ForOne && of[w.Run] }) {
+		waited := false
+		for _, w := range p.Waiters {
+			if w.ForOne && of[w.Run] {
+				waited, queued[w.Run] = true, true
+			}
+		}
+		if !waited {
 			continue
 		}
 		var by []string
@@ -552,7 +572,7 @@ func (st *stream) waiting(ctx context.Context, of map[string]bool) (string, erro
 		}
 		said = append(said, line)
 	}
-	return strings.Join(said, "; "), nil
+	return strings.Join(said, "; "), queued, nil
 }
 
 // working names what a turn works on, "" when that cannot be told, and says

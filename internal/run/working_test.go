@@ -188,16 +188,41 @@ func TestALineSaysWhatCommandsRun(t *testing.T) {
 	r.until(func(e etui.Event) bool { return e.State == etui.Finished })
 }
 
-// A daemon that says it is stopping while work of the run goes on was stopped
-// by a person: the screen starts none and says so, and goes on once one runs.
-// One that stops while nothing is at work, or breaks off, is started again.
+// A command whose step waits for a slot has not started: it is not said to run,
+// and its time starts when it has its slot.
+func TestACommandThatWaitsForASlotIsNotRunning(t *testing.T) {
+	view := naming
+	view.Command = func(key string) string {
+		what, _ := strings.CutPrefix(key, "run:")
+		return what
+	}
+	f, id, join := follower(t, view)
+	f.d.Add("unit", id)
+	f.d.Pools(map[string]any{"name": "heavy", "holders": []any{map[string]any{"run_id": "other"}},
+		"waiters": []any{map[string]any{"run_id": "unit", "waits_for_slot": true}}})
+	f.d.Activity("unit", "activity.scheduled", "run:make test", "a1", time.Now().Add(-95*time.Second))
+	r := join()
+	r.until(func(e etui.Event) bool {
+		if strings.HasPrefix(e.Progress, "running:") {
+			t.Fatal(e.Progress)
+		}
+		return strings.HasPrefix(e.Progress, "waiting for a slot")
+	})
+	f.d.Pools()
+	f.d.Step("unit", "turn-1:shelf")
+	r.until(func(e etui.Event) bool { return e.Progress == "running: make test" })
+}
+
+// A daemon that says it is stopping while the run has not ended was stopped by
+// a person, also between two turns: the screen starts none and says so, and
+// goes on once one runs. One that breaks off is started again.
 func TestAStoppedDaemonIsNotStartedWhileAtWork(t *testing.T) {
 	for name, c := range map[string]struct {
 		turn, shutdown, starts bool
 	}{
-		"stopped at work":    {true, true, false},
-		"stopped while idle": {false, true, true},
-		"broke off at work":  {true, false, true},
+		"stopped at work":       {true, true, false},
+		"stopped between turns": {false, true, false},
+		"broke off at work":     {true, false, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			view := naming

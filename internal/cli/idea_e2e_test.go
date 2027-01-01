@@ -4,6 +4,7 @@ package cli
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -100,4 +101,57 @@ func TestAStoppedBuildIsNotTakenUpAgain(t *testing.T) {
 			term.Exit()
 		})
 	}
+}
+
+// The first commit of a new repository holds nothing, also when a file is
+// staged by then.
+func TestTheFirstCommitTakesNothingStaged(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"config", "user.name", "t"}, {"config", "user.email", "t@example.invalid"}} {
+		git(t, dir, args...)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "mine.txt"), []byte("mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "add", "mine.txt")
+	var said strings.Builder
+	(&app{stderr: &said}).firstCommit(t.Context(), dir)
+	if got := git(t, dir, "show", "--name-only", "--format=%s", "HEAD"); strings.TrimSpace(got) != "Start the project" {
+		t.Errorf("%q %s", got, said.String())
+	}
+}
+
+// When the first commit fails, the reason is said.
+func TestWhyTheFirstCommitFailedIsSaid(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{{"init", "-q"}, {"config", "user.name", "t"}, {"config", "user.email", "t@example.invalid"}} {
+		git(t, dir, args...)
+	}
+	hook := filepath.Join(dir, ".git", "hooks", "pre-commit")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho the hook says no >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var said strings.Builder
+	(&app{stderr: &said}).firstCommit(t.Context(), dir)
+	if strings.Contains(said.String(), "<nil>") || !strings.Contains(said.String(), "the hook says no") {
+		t.Error(said.String())
+	}
+	// The command it names makes the commit, once the hook lets it.
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	_, command, _ := strings.Cut(said.String(), "Make one with\n")
+	if out, err := exec.Command("sh", "-c", strings.TrimSpace(command)).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
+	}
+	git(t, dir, "rev-parse", "HEAD")
+}
+
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatal(err, string(out))
+	}
+	return string(out)
 }
