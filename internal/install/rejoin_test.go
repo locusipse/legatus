@@ -128,7 +128,8 @@ func TestAnInstallPassesOnTheWarningWithoutAStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	said := strings.Join(res.Closing, "\n")
-	for _, want := range []string{"1 unfinished run(s)", "would act again", "--daemon never run show run-a", "--daemon never run cancel run-a"} {
+	for _, want := range []string{"1 unfinished run(s)", "would act again", "--daemon never run show run-a", "Do not let another copy",
+		"before Centurion's background service next starts", "--daemon never run cancel run-a"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("no %q in:\n%s", want, said)
 		}
@@ -505,6 +506,30 @@ func TestAFailureAfterAYesIsNotCalledANo(t *testing.T) {
 				t.Fatal(said)
 			}
 		})
+	}
+}
+
+// A join that fails after a yes leaves the backup one of a store that is not
+// joined, which is said before it is made.
+func TestAJoinThatFailsAfterAYesIsSaid(t *testing.T) {
+	f, db := unproven(t)
+	said := f.updated(t, func(in *Installer) {
+		in.KeepRuns = func(context.Context) bool { write(t, db+".nojoin", ""); return true }
+	})
+	warned, backed := strings.Index(said, "the backup made now is of a store that is not joined"), strings.Index(said, "backed up")
+	if warned < 0 || backed < warned || !strings.Contains(said, "the fake cannot join") || strings.Contains(said, "as printed above") {
+		t.Fatal(said)
+	}
+}
+
+// The end speaks of steps above only where some were printed.
+func TestTheEndNamesNoStepsThatWereNotPrinted(t *testing.T) {
+	f, db := unproven(t)
+	said := f.updated(t, func(in *Installer) {
+		in.KeepRuns = func(context.Context) bool { write(t, db+".fails", ""); return true }
+	})
+	if !strings.Contains(said, "cannot go back to release 1") || strings.Contains(said, "above") {
+		t.Fatal(said)
 	}
 }
 

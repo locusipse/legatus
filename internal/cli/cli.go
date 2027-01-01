@@ -397,7 +397,11 @@ func (a *app) yes(ctx context.Context, question string) bool {
 		question += " "
 	}
 	// What was typed before the question does not answer it.
-	tool.FlushInput(os.Stdin.Fd())
+	if err := tool.FlushInput(os.Stdin.Fd()); err != nil {
+		fmt.Fprintf(a.stderr, "lgs: %sThis counts as no, as what was typed before the question could not be thrown away (%v). "+
+			"Run this again in another terminal.\n", question, err)
+		return false
+	}
 	fmt.Fprintf(a.stderr, "lgs: %s[y/N] ", question)
 	answered := make(chan string, 1)
 	go func() {

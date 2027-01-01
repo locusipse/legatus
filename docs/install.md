@@ -341,11 +341,12 @@ daemon starts, the update goes on as after a refused join, and `check` does
 not call the setup sound. Cancel the runs that must not go on and run `lgs
 update` again, or run it again and answer yes. Until they are joined, do not
 run anything with `--local` on this database with an older Centurion, which
-would carry these runs out; the release's Centurion refuses that. A store that
-is missing or names no database has no join to hold: `lgs` warns of the same
-and prints the same commands. With an older Centurion nothing mends it.
-`check` does not try whether the daemon starts for any other reason: Centurion
-has no command that says so without starting one.
+would carry these runs out; the release's Centurion refuses that, unless
+`CENTURION_STORE` names another store. A store that is missing or names no
+database has no join to hold: `lgs` warns of the same and prints the same
+commands. With an older Centurion nothing mends it. `check` does not try
+whether the daemon starts for any other reason: Centurion has no command that
+says so without starting one.
 
 After an update or a going back that replaced only `lgs`, `check` verifies the
 release's files, `share/`, `bin/lgs` and the homes, but not the launchers'

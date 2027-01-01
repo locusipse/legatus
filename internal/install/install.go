@@ -94,6 +94,8 @@ type Installer struct {
 	// database, and kept what they answered about the runs that were shown.
 	heldJoin bool
 	kept     map[string]bool
+	// saidRefusal says that what to do about a refused join was printed.
+	saidRefusal bool
 	// unjoined says that the daemon cannot start on the configured database.
 	unjoined bool
 	// GoOn says to install also when the installed workflows do not pass the
@@ -438,12 +440,16 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	}
 	// With the same Centurion, going back keeps the database as it is.
 	if in.refusedJoin && backup != "" && old.Release != "" && in.toolsChange(old, m) {
-		way := "settle the two homes as printed above"
-		if in.heldJoin {
-			way = "cancel or keep the runs as said above"
+		// Only what was printed is spoken of.
+		way := ""
+		switch {
+		case in.heldJoin:
+			way = ". The way on is to cancel or keep the runs as said above"
+		case in.saidRefusal:
+			way = ". The way on is to settle the two homes as printed above"
 		}
 		closing = append(closing, fmt.Sprintf("lgs cannot go back to release %s after this: the backup from before the update, %s, "+
-			"was made while the store was not joined. The way on is to %s", old.Release, backup, way))
+			"was made while the store was not joined%s", old.Release, backup, way))
 	}
 	if in.stopped {
 		closing = append(closing, "Centurion's daemon was running before and is stopped: lgs does not start it again")

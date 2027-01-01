@@ -93,6 +93,7 @@ func (in *Installer) joinStores(ctx context.Context, further []string) (closing 
 			closing = append(closing, "could not ask whether Centurion's store belongs to "+filepath.Clean(database)+": "+err.Error())
 		case r.State == rejoin.Elsewhere:
 			in.unjoined = in.unjoined || database == configured
+			in.saidRefusal = true
 			closing = append(closing, noDaemon+" until its store is joined to "+database+", and Centurion refuses:\n  "+
 				in.why(r, database)+"\nThen run 'lgs update'")
 		}
@@ -124,6 +125,15 @@ func (in *Installer) joinBeforeBackup(ctx context.Context, program string, old m
 				in.joinedStore = database
 				return in.uncompared(joined, database)
 			}
+			why := ""
+			if err != nil {
+				why = err.Error()
+			} else {
+				why = joined.Refusal.Lines()
+			}
+			in.refusedJoin = true
+			in.say("Centurion's store could not be joined to %s, so the backup made now is of a store that is not joined: %s",
+				database, why)
 			return nil
 		}
 		// Refused or not answered after the yes: the store stays as it is.
@@ -351,9 +361,10 @@ func (in *Installer) uncompared(r rejoin.Report, database string) []string {
 		return []string{fmt.Sprintf("%d unfinished run(s) of %s could not be compared with anything at %s: no other copy of this "+
 			"home may go on with them", r.Uncompared, database, tool.Line(r.Remembered, saidBytes))}
 	}
-	return []string{fmt.Sprintf("%d unfinished run(s) of %s could not be compared with any other database: no other copy of this "+
-		"home may go on with them, and one that was finished elsewhere would act again here. To see them, and to cancel "+
-		"those that must not go on:%s", r.Uncompared, database, in.runCommands(database, r.Unfinished))}
+	return []string{fmt.Sprintf("%d unfinished run(s) of %s could not be compared with any other database, and one that was "+
+		"finished elsewhere would act again here. Do not let another copy of this home go on with them, and cancel those "+
+		"that must not go on before Centurion's background service next starts. To see them, and to cancel:%s",
+		r.Uncompared, database, in.runCommands(database, r.Unfinished))}
 }
 
 // joinProblem is what check says of the configured database's store, and
