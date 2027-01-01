@@ -9,6 +9,10 @@ import (
 	"github.com/locusipse/legatus/internal/tool"
 )
 
+// maxUnownedSaid is how much of an eval that no build runs is said, so that the
+// question reaches its cost.
+const maxUnownedSaid = 120
+
 // unownedHelps says how an eval that no build runs comes to be checked. It is
 // short: the question should fit its screen.
 func unownedHelps(project string) string {
@@ -35,7 +39,7 @@ func (t Tools) unowned(ctx context.Context, folder string, ids []string) []strin
 			if t.ask(ctx, &got, "query", folder, "evals", node) == nil {
 				for _, e := range got.Evals {
 					if e.Text != "" {
-						said[e.ID] = tool.Line(got.Node.Name+": "+e.Text, maxText)
+						said[e.ID] = tool.Line(got.Node.Name+": "+e.Text, maxUnownedSaid)
 					}
 				}
 			}

@@ -103,6 +103,20 @@ func TestAStoppedBuildIsNotTakenUpAgain(t *testing.T) {
 	}
 }
 
+// At a question, what is said of a stop fits the screen, and the answer takes
+// the build up.
+func TestAStopAtTheQuestionOfABuild(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	folder, repo := w.system("desk", map[string]string{"model": "test -f shelf.model.txt"})
+	w.keep(folder, repo, "desk", false, "test", "-f", "shelf.model.txt")
+	w.allowed("test")
+	term := w.begin(repo)
+	w.run(w.root, w.lgs, "centurion", "serve", "stop")
+	term.Wait("Centurion was stopped; an answer starts it again")
+	approve(term)
+	finished(t, term, "Built: shelf.model")
+}
+
 // The first commit of a new repository holds nothing, also when a file is
 // staged by then.
 func TestTheFirstCommitTakesNothingStaged(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -144,12 +145,25 @@ func (s *source) stop() bool {
 	defer s.mu.Unlock()
 	s.stopped = !s.over
 	if s.stopped {
-		s.emit(etui.Event{Progress: "Centurion was stopped: it is not started again"})
+		first := "Centurion was stopped: it is not started again"
+		if s.asking() {
+			first = answerStarts
+		}
+		s.emit(etui.Event{Progress: first})
 		for _, line := range s.afterStop() {
 			s.emit(etui.Event{Progress: line})
 		}
 	}
 	return s.stopped
+}
+
+// answerStarts is said of a stop at a question, where the screen has room for
+// one short line: an answer starts the daemon.
+const answerStarts = "Centurion was stopped; an answer starts it again"
+
+// asking says whether a question is open. s.mu is held.
+func (s *source) asking() bool {
+	return slices.Contains(slices.Collect(maps.Values(s.prompt)), true)
 }
 
 // A command is one of a run that is scheduled and not over: it runs since when,
@@ -259,6 +273,11 @@ func (s *source) connect(ctx context.Context) (*conn, error) {
 }
 
 func (s *source) wasStopped() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.asking() {
+		return errors.New(answerStarts)
+	}
 	return fmt.Errorf("the daemon of Centurion was stopped, so it is not started again. %s", strings.Join(s.afterStop(), ". "))
 }
 

@@ -142,7 +142,8 @@ waits for.
 centurion serve stop`, also between two turns or while the run waits for you, the
 screen does not start it again, which would take the work up and pay for it. It
 says so, and how to end the run or go on; it goes on by itself once Centurion
-runs. After a crash the screen starts Centurion and goes on.
+runs. At a question it says only that an answer starts Centurion again, which it
+does. After a crash the screen starts Centurion and goes on.
 
 ## Short names for Forma's commands
 
@@ -302,7 +303,9 @@ run was given: `lgs`, and the programs the commands of the project's design
 name. The first time a project's build names one, Centurion asks you to allow
 it, before anything is planned. [An update](install.md#what-you-approved-after-an-update)
 carries your yes to the new build; you are asked again only for what it did not
-hold, or for a build workflow you changed yourself.
+hold, or for a build workflow you changed yourself. Your yes to a program holds
+for every project: one already allowed for another project is not asked again.
+A script of a repository is allowed for its project only.
 A script of a repository, such as `./scripts/check`, is allowed by its path, for
 that project and repository: it can change with each build, and runs as the
 build left it. `claude` and `codex` cannot be a command.

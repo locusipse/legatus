@@ -10,6 +10,8 @@ import (
 	"time"
 
 	etui "github.com/locusipse/etui-go"
+
+	"github.com/locusipse/legatus/internal/fakedaemon"
 )
 
 // naming names what follows the colon of a step key.
@@ -274,5 +276,21 @@ func TestAStoppedDaemonIsNotStartedWhileAtWork(t *testing.T) {
 			}
 			st.Close()
 		})
+	}
+}
+
+// At a question the one line about the stop that the screen has room for says
+// that an answer takes the work up, and it does.
+func TestAStopAtAQuestionSaysThatAnAnswerStartsIt(t *testing.T) {
+	f, id, join := follower(t, naming)
+	f.d.Open(id, fakedaemon.Gate{ID: "g1", Kind: "question", Prompt: "Which?"})
+	r := join()
+	r.prompt("g1")
+	f.d.Stopping()
+	r.until(func(e etui.Event) bool { return e.Progress == "Centurion was stopped; an answer starts it again" })
+	// The screen says the same where it words why it is not connected.
+	f.d.Down()
+	if _, err := r.src.Follow(t.Context(), 0); err == nil || err.Error() != "Centurion was stopped; an answer starts it again" {
+		t.Fatal(err)
 	}
 }

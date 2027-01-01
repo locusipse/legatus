@@ -49,4 +49,13 @@ func TestAnEvalOfNoUnitIsNamedByItsWords(t *testing.T) {
 	if want := []string{"todo: Tasks never leave the machine.", "contract:DM-2"}; !slices.Equal(got, want) {
 		t.Fatalf("%q", got)
 	}
+	// One that says much is cut, so that the question reaches its cost.
+	long := strings.Replace(answer, "leave the machine", strings.Repeat("and more ", 30), 1)
+	if err := os.WriteFile(forma, []byte("#!/bin/sh\necho '"+long+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got = Tools{Forma: forma}.unowned(t.Context(), "/p", []string{"SYS-1:invariant:1"})
+	if len(got) != 1 || len(got[0]) > 120+len(" [cut]") || !strings.HasPrefix(got[0], "todo: Tasks never and more") {
+		t.Fatalf("%q", got)
+	}
 }
