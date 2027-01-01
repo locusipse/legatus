@@ -158,7 +158,7 @@ func (m *Import) newRuns(ctx context.Context, centurion, staging, rel string) ([
 	}
 	// The old database is held by this move, so that refusal says nothing.
 	if r := report.Refusal; len(runs) == 0 && r != nil && r.Code != rejoin.HeldElsewhere {
-		return nil, fmt.Errorf("Centurion refuses the copy:\n  %s", r.Lines())
+		return nil, fmt.Errorf("the copy is refused by Centurion:\n  %s", r.Lines())
 	}
 	return runs, nil
 }
