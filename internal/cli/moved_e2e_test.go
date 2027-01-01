@@ -474,8 +474,8 @@ func TestARealUpdateAsksBeforeItKeepsRunsItCannotCompare(t *testing.T) {
 			if err != nil || !strings.Contains(said, "would act again") || strings.Contains(said, "joined Centurion's store") {
 				t.Fatal(err, said)
 			}
-			if out, err := approve(); err == nil {
-				t.Fatal("the run acted:", out)
+			if out, err := approve(); err == nil || !strings.Contains(out, "store_mismatch") {
+				t.Fatal("not refused:", err, out)
 			}
 			w.follow(said, `(?m)^ +('.+/bin/centurion' --database .+ run show \S+)$`)
 			w.follow(said, `(?m)^ +('.+/bin/centurion' --database .+ gate list \S+)$`)
@@ -499,6 +499,18 @@ func TestARealUpdateAsksBeforeItKeepsRunsItCannotCompare(t *testing.T) {
 			}
 			if out, err := approve(); err == nil {
 				t.Fatal("the run acted:", out)
+			}
+			// Nor does unrelated work in its own process carry the run out.
+			script := filepath.Join(w.root, "other.lua")
+			w.write(script, "return workflow.complete([[{}]])\n")
+			program := filepath.Join(w.home, "bin", "centurion")
+			out, err := exec.Command(program, "script", "run", script, "--local", "--wait").CombinedOutput()
+			if err == nil || !strings.Contains(string(out), "store_mismatch") {
+				t.Fatal("not refused:", err, string(out))
+			}
+			if listed := w.must(exec.Command(program, "--daemon", "never", "run", "list")); !regexp.MustCompile(
+				`(?m)^.*` + id + `.*waiting_user|^.*waiting_user.*` + id).MatchString(listed) {
+				t.Fatal("the run acted:", listed)
 			}
 			// Cancelled, there is nothing left to ask about.
 			w.follow(said, `(?m)^ +('.+/bin/centurion' --database .+ run cancel \S+)$`)
