@@ -147,7 +147,7 @@ func TestEveryCommandThatRunsIsInTheQuestion(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, script := range strings.Fields(string(ran)) {
-				if !strings.Contains(summary, "  sh "+script+"\n") {
+				if !strings.Contains(summary, "  sh "+script+"  (about ") {
 					t.Errorf("%s ran and is not in the question:\n%.3000s", filepath.Base(script), summary)
 				}
 			}

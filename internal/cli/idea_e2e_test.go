@@ -1,0 +1,100 @@
+package cli
+
+// The way from an idea to a build, by what the screens say.
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/locusipse/legatus/internal/fakehost"
+	"github.com/locusipse/legatus/internal/faketerm"
+	"github.com/locusipse/legatus/internal/service"
+)
+
+// `lgs new` in an empty folder leaves a repository a build can start from, and
+// ends with what is open before one.
+func TestNewEndsWithWhatIsOpen(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	dir := filepath.Join(w.root, "desk")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	term := faketerm.Start(t, w.cmd(dir, w.lgs, "new", "--", "- a lending desk"))
+	term.Wait("q leave")
+	term.Send("q")
+	term.Wait("before 'lgs build': the design of \"desk\" has no part to build yet")
+	term.Exit()
+	says(t, term, "made the first commit of the new repository")
+	if log := w.run(dir, "git", "log", "--format=%s"); log != "Start the project\n" {
+		t.Errorf("%q", log)
+	}
+}
+
+// A queue that is run through lgs ends with the next step.
+func TestTheQueueEndsWithTheNextStep(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	_, repo := w.shelf(part{name: "model"})
+	out, err := w.lgsIn(repo, "forma", "queue", "--project", "desk").CombinedOutput()
+	if err != nil {
+		t.Fatal(err, string(out))
+	}
+	holds(t, string(out), "lgs: next: 'lgs build --project desk'")
+}
+
+// A person who stops Centurion under an open build stops it: the screen starts
+// none and says how to go on or end. After a crash it goes on by itself.
+func TestAStoppedBuildIsNotTakenUpAgain(t *testing.T) {
+	for _, how := range []string{"stopped", "killed"} {
+		t.Run(how, func(t *testing.T) {
+			w := newInstall(t, fakehost.Replies{})
+			at := func(name string) string { return filepath.Join(w.root, name) }
+			w.write("slow.sh", "echo x >>'"+at("ran")+"'; while [ -e '"+at("hold")+"' ]; do sleep 0.2; done; test -f shelf.model.txt\n")
+			w.write("hold", "")
+			folder, repo := w.system("desk", map[string]string{"model": "sh " + at("slow.sh")})
+			w.keep(folder, repo, "desk", false, "sh")
+			term := w.begin(repo)
+			approve(term)
+			term.Wait("running: shelf.model: sh")
+			ran := func() int {
+				data, _ := os.ReadFile(at("ran"))
+				return len(data) / 2
+			}
+			for end := time.Now().Add(time.Minute); ran() == 0; time.Sleep(50 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatal("the command did not start\n" + term.Text())
+				}
+			}
+			served := func() bool {
+				held, err := service.Locked(filepath.Join(w.root, ".legatus", "centurion", "data", "centurion.db.serve.lock"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return held
+			}
+			if how == "killed" {
+				w.killDaemon()
+				for end := time.Now().Add(2 * time.Minute); ran() < 2; time.Sleep(100 * time.Millisecond) {
+					if time.Now().After(end) {
+						t.Fatal("it did not go on\n" + term.Text())
+					}
+				}
+				os.Remove(at("hold"))
+				term.Wait("Built: shelf.model")
+				term.Exit()
+				return
+			}
+			w.run(w.root, w.lgs, "centurion", "serve", "stop")
+			term.Wait("Centurion was stopped")
+			time.Sleep(6 * time.Second)
+			if served() || ran() != 1 {
+				t.Fatalf("a daemon was started again: %v, %d runs of the command\n%s", served(), ran(), term.Text())
+			}
+			says(t, term, "To end this: lgs build --stop", "To go on: lgs follow ")
+			os.Remove(at("hold"))
+			term.Send("q")
+			term.Exit()
+		})
+	}
+}

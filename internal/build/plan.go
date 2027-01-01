@@ -168,7 +168,7 @@ func (x *step) plan() (any, error) {
 	case g.Graph != x.u.Graph:
 		return refusal("graph-changed", "the design changed while it was read: run lgs build again")
 	case !x.u.Committed:
-		return refusal("uncommitted", "the design has changes that are not committed: commit or restore them in "+x.u.Project.Folder+", then run lgs build again")
+		return refusal("uncommitted", Uncommitted(x.u.Project.Folder))
 	}
 
 	switch why, err := x.stale(); {
@@ -738,9 +738,13 @@ func (x *step) summary(waves [][]*Unit, again []*Unit, notAgain int, reasons map
 	}
 	head = append(head, "")
 	if len(commands) > 0 {
-		head = append(head, "These commands of the evals run on this machine as you, with no sandbox, on code a model wrote"+
-			" (those of units built before run again at the end):")
-		head = append(head, commands...)
+		head = append(head, "These commands of the evals run on this machine as you, with no sandbox, on code a model wrote."+
+			" Each runs when its unit is built, again when another unit of the repository was committed meanwhile, and at the end"+
+			" on the finished branch, also for the units built before; a unit that fails or is patched adds runs:")
+		often := x.often(waves, again, func(e Eval) bool { return missing(e) == "" })
+		for _, c := range commands {
+			head = append(head, fmt.Sprintf("%s  (about %s)", c, count(often[strings.TrimPrefix(c, "  ")], "time")))
+		}
 	} else {
 		head = append(head, "No eval names a command.")
 	}
@@ -776,8 +780,16 @@ func (x *step) summary(waves [][]*Unit, again []*Unit, notAgain int, reasons map
 	few(slices.Sorted(maps.Keys(unmet)), func(id string) string {
 		return fmt.Sprintf("%s needs %s, which this build does not build: it is not run.", id, unmet[id])
 	}, "need a unit this build does not build and are not run")
-	if len(x.u.Unowned) > 0 {
-		head = append(head, fmt.Sprintf("Evals of nodes that are no unit, which no build runs, and which are skipped: %d.", len(x.u.Unowned)), "")
+	if n := len(x.u.Unowned); n > 0 {
+		head = append(head, "No build runs these evals, as their nodes are no unit, so this one does not check them:")
+		for _, line := range x.t.unowned(x.ctx, x.u.Project.Folder, x.u.Unowned[:min(n, maxNamed)]) {
+			head = append(head, "  "+line)
+		}
+		if n > maxNamed {
+			head = append(head, fmt.Sprintf("  and %d more.", n-maxNamed))
+		}
+		name := Word(x.u.Project.Name)
+		head = append(head, fmt.Sprintf(unownedHelps, name, name), "")
 	}
 	return strings.Join(append(head, lines...), "\n") + "\n\nNothing is merged, pushed or deleted."
 }

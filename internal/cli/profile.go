@@ -72,7 +72,7 @@ func profiles(ctx context.Context, answer build.Answer) (found map[string]profil
 			found[r.Name] = f.Entry
 			switch {
 			case f.Entry.Branch != branch:
-				notes = append(notes, fmt.Sprintf("the profile of %s is that of %s: %s has none of its own", r.Name, onBranch(f.Entry.Branch), onBranch(branch)))
+				notes = append(notes, fmt.Sprintf("the profile of %s is that of %s: %s has none of its own, so that one is used as it is and there is nothing to do", r.Name, onBranch(f.Entry.Branch), onBranch(branch)))
 			case branch == "" && f.Entry.Commit != r.Base:
 				notes = append(notes, fmt.Sprintf("the profile of %s is that made for a detached HEAD at %s", r.Name, tool.Line(f.Entry.Commit[:min(12, len(f.Entry.Commit))], tool.MaxName)))
 			}

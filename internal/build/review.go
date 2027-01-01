@@ -412,7 +412,7 @@ func (r *reviewing) proven(on map[string]string) (failing, unknown, unjudged, no
 			notRun = append(notRun, name)
 		case current && !moved[u.Repository] && status[e.ID] == StatusPass:
 		case e.Method == ByJudge:
-			unjudged = append(unjudged, name)
+			unjudged = append(unjudged, u.Unit+": "+inWords(e))
 		default:
 			unknown = append(unknown, name)
 		}
@@ -429,6 +429,18 @@ func (r *reviewing) proven(on map[string]string) (failing, unknown, unjudged, no
 		}
 	}
 	return failing, unknown, unjudged, notRun
+}
+
+// unchecked are the evals of nodes that are no unit with no result: no build
+// runs them, and no other runner has.
+func (a Answer) unchecked() []string {
+	has := map[string]bool{}
+	if a.Results != nil && a.Results.Graph == a.Graph {
+		for _, x := range a.Results.Results {
+			has[x.ID] = x.Status == StatusPass || x.Status == StatusFail
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(a.Unowned), func(id string) bool { return has[id] })
 }
 
 // standing names the repositories whose checkout is a build's branch, or
@@ -992,6 +1004,13 @@ func (x *step) reviewSettle() (any, error) {
 		}
 	}
 	said.Failing, said.Unknown, said.Unjudged, said.NotRun = r.proven(x.in.RecordedTips)
+	if open := r.a.unchecked(); len(open) > 0 {
+		n := len(open)
+		said.Unowned = x.t.unowned(x.ctx, r.a.Project.Folder, open[:min(n, maxNamed)])
+		if n > maxNamed {
+			said.Unowned = append(said.Unowned, fmt.Sprintf("and %d more", n-maxNamed))
+		}
+	}
 	said.Open, said.Unfollowed = besides(owed.Open, findings), besides(owed.Unfollowed, findings)
 	units := []string{}
 	for _, u := range r.units {

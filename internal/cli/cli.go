@@ -245,6 +245,10 @@ func (a *app) ended(err error, w io.Writer) int {
 	if err == nil {
 		return ExitOK
 	}
+	var code exited
+	if errors.As(err, &code) {
+		return int(code)
+	}
 	fmt.Fprintf(w, "lgs: error: %v\n", err)
 	var work *run.Error
 	switch {
@@ -267,6 +271,13 @@ func (a *app) pass(name string, args []string) int {
 	var program string
 	if err == nil {
 		program, err = route.Find(dir, self, name)
+	}
+	// The queue of a design ends with what follows it.
+	if err == nil && name == "forma" && len(args) > 0 && args[0] == "queue" && !helps(args, "run", "stop") {
+		ctx := context.Background()
+		if program, err = readyForma(ctx, nil); err == nil {
+			return a.ended(a.formaThen(ctx, program, args, projectOf(args[1:]), nil), a.stderr)
+		}
 	}
 	if err == nil {
 		err = route.Exec(program, name, args)

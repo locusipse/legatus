@@ -19,7 +19,7 @@ var views = map[string]run.View{
 	build.Workflow: {Step: stepWords(map[string]string{
 		"plan": "reading the design and the repositories", "rehearse": "rehearsing the build against stand-ins",
 		"stage-": "building and checking units", "review": "reviewing the branch", "record": "recording the results", "clean": "removing the worktrees",
-	}), Working: build.Working},
+	}), Working: build.Working, Command: build.Command, Stop: "lgs build --stop"},
 	assessWork: {Step: stepWords(map[string]string{
 		"read": "reading the build files", "draft-": "a model is drafting the profile",
 		"check-": "checking the draft", "write": "writing the profile",

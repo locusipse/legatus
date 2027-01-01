@@ -49,7 +49,8 @@ func TestAScriptRunsAsTheBuildLeftIt(t *testing.T) {
 		"shelf.model.txt": "x\n", "scripts/check": "#!/bin/sh\ntest -f shelf.model.txt\n"}}})
 	_, repo := w.scripted("echo not yet\nexit 1\n", 60, false)
 	term := w.begin(repo)
-	says(t, term, "asks to be allowed", ":./scripts/check")
+	says(t, term, "asks to be allowed", ":./scripts/check",
+		"the evals of \"desk\" run commands on this machine", "To take one back: 'lgs centurion grant list'")
 	approve(term)
 	term.Wait("Approve to start")
 	approve(term)

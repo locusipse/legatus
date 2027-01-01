@@ -247,7 +247,25 @@ func (a *app) newProject(ctx context.Context, args []string) error {
 		}
 	}
 	command := []string{"project", "start"}
-	return a.forma(ctx, command, append(slices.Clone(command), args...))
+	argv := append(slices.Clone(command), args...)
+	if helps(args) {
+		return a.forma(ctx, command, argv)
+	}
+	forma, err := readyForma(ctx, command)
+	if err != nil {
+		return err
+	}
+	folder, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("find the current folder: %w", err)
+	}
+	// Only a repository that this run makes is committed in.
+	_, none := tool.GitRead(ctx, folder, nil, "rev-parse", "--git-dir")
+	return a.formaThen(ctx, forma, argv, "", func() {
+		if none != nil {
+			a.firstCommit(ctx, folder)
+		}
+	})
 }
 
 // forma replaces lgs with forma and argv. When command is given, a forma that

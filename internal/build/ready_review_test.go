@@ -522,7 +522,7 @@ func TestAJudgementOfOtherCodeIsNamed(t *testing.T) {
 	})
 	b.record()
 	got, said := b.settle(b.review("scope", nil)["scope"].([]any), nil)
-	if got["ready"] != true || !strings.Contains(said, "These evals are judged, and no judgement of the code as it is stands: search: "+searchID+":invariant:1") {
+	if got["ready"] != true || !strings.Contains(said, "These evals are judged, and no judgement of the code as it is stands, as after a patch or a later change of what was judged: search: \"It holds.\"") {
 		t.Fatal(got["ready"], said)
 	}
 }

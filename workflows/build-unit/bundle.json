@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "name": "build-unit",
-  "version": 8,
+  "version": 9,
   "entry": "main.lua",
   "lua_version": "5.5",
   "engine_version": "lua-5.5-v15",

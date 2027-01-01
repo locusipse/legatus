@@ -247,7 +247,7 @@ func (x stepInput) summary(d Design, given []source) string {
 		lines = append(lines, "  "+said(c.Argv)+": "+applies(c))
 	}
 	if evals := d.Commands[x.Repository]; len(evals) > 0 {
-		lines = append(lines, "", "What applies to each command the evals name:")
+		lines = append(lines, "", "So each command that the evals name runs with:")
 		for _, argv := range evals {
 			lines = append(lines, "  "+said(argv)+": "+applies(Match(x.Commands, argv)))
 		}

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **From an idea to a build by what the screens say.** `lgs new` and `lgs forma
+  queue` end with the next step; a design that is not green says of each thing
+  what is missing and which command helps; `lgs new` makes the first commit of a
+  repository it made.
+- **A build says more of what it does.** Before it starts: why a program may have
+  to be allowed and for what that holds, and about how often each command runs.
+  While it runs: the commands and for how long. At its end: how to look at the
+  branch and merge it. Evals that no build runs, or whose judgement is out of
+  date, are named by what they say.
+- **A stopped Centurion stays stopped.** An open screen no longer starts it again
+  under work that a person stopped.
 - **Each command of a build's evals is a step of the run**, run by Centurion and
   shown in its history. The first build of a project asks you to allow the
   programs its commands name, and `lgs build` refuses one whose program is not

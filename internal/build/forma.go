@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/locusipse/legatus/internal/links"
@@ -188,11 +189,12 @@ func (t Tools) Green(ctx context.Context, folder, node string) (Green, error) {
 		args = append(args, node)
 	}
 	err := t.ask(ctx, &g, args...)
+	g.Folder = folder
 	if err == nil && g.Green && g.Graph == "" {
 		err = errors.New("forma green: unrecognized answer; run 'lgs update'")
 	}
 	if err == nil && !g.Green && len(g.Missing.Specs) > 0 {
-		g.Folder, g.Edited, g.Unread = folder, nil, false
+		g.Edited, g.Unread = nil, false
 		var dirs []string
 		for _, s := range g.Missing.Specs {
 			dirs = append(dirs, path.Dir(s.Path))
@@ -229,56 +231,113 @@ func uncommitted(ctx context.Context, folder string, dirs []string) ([]string, e
 	return files, nil
 }
 
-// maxLacking is how many of the things a node lacks are named.
+// maxLacking is how many of the things of one kind that a node lacks are named.
 const maxLacking = 20
 
-// Lacking words what a node that is not green lacks, a line each, as forma
-// green does.
-func (g Green) Lacking() []string {
-	var out []string
-	add := func(format string, a ...any) { out = append(out, tool.Line(fmt.Sprintf(format, a...), maxText)) }
-	m := g.Missing
-	for _, e := range m.Errors {
-		add("%s", e)
-	}
-	for _, x := range m.Gaps {
-		add("gap: %s:%d: %s [%s]", x.File, x.Line, x.Message, x.Code)
-	}
-	for _, q := range m.Records {
-		add("open %s: %s", q.Kind, q.Name)
-	}
-	for _, s := range m.Specs {
-		add("spec %s: %s", s.State, s.Path)
-	}
-	if n := len(out) - maxLacking; n > 0 {
-		out = append(out[:maxLacking], fmt.Sprintf("and %d more", n))
-	}
-	return out
-}
-
-// NotGreen says why nothing is built of a node that is not green.
+// NotGreen says why nothing is built of a node that is not green: each thing
+// that is open in words, and the command that helps.
 func (g Green) NotGreen(node, project string) string {
 	what := "the project " + tool.Quoted(project)
 	if node != "" {
 		what = tool.Quoted(node) + " of " + what
 	}
-	advice := "Run 'forma' on the project, which shows it."
-	switch {
-	case len(g.Missing.Records) > 0:
-		advice = "What is open is decided in Forma's queue: run 'forma' on the project."
-	case len(g.Missing.Specs) > 0 && len(g.Missing.Errors)+len(g.Missing.Gaps) == 0:
-		// 'forma spec' writes over the specs: what no commit holds is lost.
-		switch {
-		case len(g.Edited) > 0:
-			advice = tool.Line(strings.Join(g.Edited, ", "), maxText) + " in " + g.Folder +
-				" holds changes that are not committed: commit them or put them back, then run lgs build again."
-		case g.Unread:
-			advice = "See in " + g.Folder + " that nothing under the specs is left uncommitted, then run lgs build again."
-		default:
-			advice = "Write the specs with 'lgs forma spec " + g.Folder + "', and commit them."
+	return what + " is not green, so nothing is built. What is open:\n" + g.open(project)
+}
+
+// open is what a node that is not green lacks, by kind, each with what helps.
+func (g Green) open(project string) string {
+	folder, name := Word(g.Folder), Word(project)
+	var out []string
+	part := func(lines []string, helps ...string) {
+		if len(lines) == 0 {
+			return
+		}
+		if n := len(lines) - maxLacking; n > 0 {
+			lines = append(lines[:maxLacking], fmt.Sprintf("and %d more", n))
+		}
+		for _, line := range lines {
+			out = append(out, "  "+tool.Line(line, maxText))
+		}
+		for _, line := range helps {
+			out = append(out, "    "+line)
 		}
 	}
-	return what + " is not green, so nothing is built. What is open:\n  " + strings.Join(g.Lacking(), "\n  ") + "\n" + advice
+	m := g.Missing
+	part(m.Errors, "These are errors of the design: 'lgs forma lint "+folder+"' shows them in its files.")
+	var unchecked, unpatterned, other, patterns []string
+	for _, x := range m.Gaps {
+		quoted, err := strconv.QuotedPrefix(x.Message)
+		switch {
+		case x.Code == "no-evals" && err == nil:
+			unchecked = append(unchecked, quoted)
+		case x.Code == "no-pattern":
+			unpatterned = append(unpatterned, x.Message)
+			patterns = append(patterns, Word(path.Join(g.Folder, "graph", x.File)))
+		default:
+			other = append(other, fmt.Sprintf("gap: %s:%d: %s [%s]", x.File, x.Line, x.Message, x.Code))
+		}
+	}
+	if len(unchecked) > 0 {
+		part([]string{"Nothing says what must hold of " + strings.Join(capped(unchecked), ", ") + " (no accept line, invariant, budget or promise), so a build has nothing to try."},
+			"Write that in a file, then run these two; the second proposes the change and asks you before it makes it:",
+			"  lgs forma drop --commit --project "+name+" <file>",
+			"  lgs forma intake --project "+name)
+	}
+	part(unpatterned, "No command sets a pattern: add \"pattern\": \"<name>\" to "+strings.Join(capped(patterns), ", ")+",",
+		"then run 'lgs forma fmt "+folder+"' and commit.")
+	part(other, "Change the design for these: open Claude Code in "+folder+" and run /forma:gap-check.")
+	var records []string
+	for _, q := range m.Records {
+		records = append(records, fmt.Sprintf("open %s: %s", q.Kind, q.Name))
+	}
+	part(records, "Answer them with 'lgs forma queue --project "+name+"'.")
+	var specs []string
+	for _, s := range m.Specs {
+		specs = append(specs, fmt.Sprintf("spec %s: %s", s.State, s.Path))
+	}
+	// 'forma spec' writes over the specs: what no commit holds is lost.
+	switch {
+	case len(g.Edited) > 0:
+		part(specs, tool.Line(strings.Join(g.Edited, ", "), maxText)+" in "+g.Folder+
+			" holds changes that are not committed: commit them or put them back, then run lgs build again.")
+	case g.Unread:
+		part(specs, "See in "+g.Folder+" that nothing under the specs is left uncommitted, then run lgs build again.")
+	default:
+		part(specs, "Write the specs with 'lgs forma spec "+folder+"', and commit them.",
+			"  git -C "+folder+" add generated/specs && git -C "+folder+" commit -m \"Write the specs\"")
+	}
+	return strings.Join(out, "\n")
+}
+
+// Word is s as one word of a shell, quoted when it needs to be.
+func Word(s string) string {
+	if s != "" && !strings.ContainsFunc(s, func(r rune) bool {
+		return !(r == '_' || r == '-' || r == '.' || r == '/' || r >= '0' && r <= '9' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z')
+	}) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// NoParts says of a design with no unit how it gets one.
+func NoParts(project string) string {
+	name := Word(project)
+	return "the design of " + tool.Quoted(project) + " has no part to build yet. Go on with its intake, 'lgs forma intake --project " + name +
+		"'; or add what it should be with 'lgs forma drop --commit --project " + name + " <file>' and then that"
+}
+
+// Uncommitted says how the design's uncommitted changes are kept.
+func Uncommitted(folder string) string {
+	f := Word(folder)
+	return "the design has changes that are not committed: commit or restore them in " + folder +
+		". See them with 'git -C " + f + " status'; to keep them: git -C " + f + " add -A && git -C " + f + " commit -m \"Keep the changes\""
+}
+
+// NoCommit says of a repository that nothing can be built from it yet, and how
+// to change that.
+func NoCommit(name, dir string) string {
+	return name + " has no commit to build from in " + dir + ": make one with 'git -C " + Word(dir) +
+		" commit --allow-empty -m \"Start the project\"', then run lgs build again"
 }
 
 // Current is how many of the selected units are built and current, and whether
@@ -348,7 +407,7 @@ func (a Answer) Ready(ctx context.Context, maxUSD float64) (kind, why string, in
 			continue
 		}
 		if r.Base == "" {
-			return "repositories", r.Name + " has no commit to build from in " + r.Path, nil, nil
+			return "repositories", NoCommit(r.Name, r.Path), nil, nil
 		}
 		changed, err := Repo{Dir: r.Path}.Changed()
 		if err != nil {

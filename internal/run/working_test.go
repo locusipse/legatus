@@ -1,9 +1,13 @@
 package run
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	etui "github.com/locusipse/etui-go"
 )
@@ -142,5 +146,107 @@ func TestADaemonWithNoPoolsIsNotAskedForThem(t *testing.T) {
 	r.until(func(e etui.Event) bool { return e.State == etui.Working })
 	if got := f.d.Calls("pool.list"); got != 0 {
 		t.Error("asked", got, "times")
+	}
+}
+
+// The commands that run are said, and for how long; and no model is said to
+// work once none does.
+func TestALineSaysWhatCommandsRun(t *testing.T) {
+	view := naming
+	view.Command = func(key string) string {
+		what, ok := strings.CutPrefix(key, "run:")
+		if !ok {
+			return ""
+		}
+		return what
+	}
+	f, id, join := follower(t, view)
+	f.d.Add("unit", id)
+	f.d.Step("unit", "turn-1:shelf")
+	f.d.Turn("unit", "claude", "sonnet")
+	r := join()
+	progress(r, "shelf (claude sonnet)")
+	f.d.TurnDone("unit")
+	line := func(want string) {
+		t.Helper()
+		r.until(func(e etui.Event) bool { return e.Progress == want })
+	}
+	line("no model or command is running")
+	f.d.Activity("unit", "activity.scheduled", "run:make test", "a1", time.Now().Add(-95*time.Second))
+	line("running: make test (1m30s)")
+	f.d.Activity("unit", "activity.scheduled", "run:make lint", "a2", time.Now())
+	line("running: make test (1m30s), make lint")
+	f.d.Activity("unit", "activity.completed", "run:make test", "a1", time.Now())
+	line("running: make lint")
+	f.d.Step("unit", "turn-2:shelf")
+	f.d.Turn("unit", "claude", "sonnet")
+	line("a model is working: shelf (claude sonnet); running: make lint")
+	f.d.Activity("unit", "activity.failed", "run:make lint", "a2", time.Now())
+	f.d.TurnDone("unit")
+	line("no model or command is running")
+	f.d.End(id, "completed", `"Built."`)
+	r.until(func(e etui.Event) bool { return e.State == etui.Finished })
+}
+
+// A daemon that says it is stopping while work of the run goes on was stopped
+// by a person: the screen starts none and says so, and goes on once one runs.
+// One that stops while nothing is at work, or breaks off, is started again.
+func TestAStoppedDaemonIsNotStartedWhileAtWork(t *testing.T) {
+	for name, c := range map[string]struct {
+		turn, shutdown, starts bool
+	}{
+		"stopped at work":    {true, true, false},
+		"stopped while idle": {false, true, true},
+		"broke off at work":  {true, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			view := naming
+			view.Stop = "lgs build --stop"
+			f, id, join := follower(t, view)
+			f.program("centuriond", "echo x >>'"+f.root+"/starts'; exit 1")
+			starts := func() int {
+				data, _ := os.ReadFile(filepath.Join(f.root, "starts"))
+				return len(data)
+			}
+			if c.turn {
+				f.d.Turn(id, "claude", "sonnet")
+			}
+			r := join()
+			if c.turn {
+				progress(r, "claude sonnet")
+			} else {
+				r.until(func(e etui.Event) bool { return e.State == etui.Working })
+			}
+			if c.shutdown {
+				f.d.Stopping()
+			}
+			f.d.Down()
+			src := r.src
+			var err error
+			for err == nil {
+				_, err = r.st.Next(t.Context())
+			}
+			r.st.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			st, err := src.Follow(ctx, 0)
+			if c.starts {
+				if starts() == 0 {
+					t.Fatal("no daemon was started")
+				}
+				return
+			}
+			if err == nil || starts() != 0 || !strings.Contains(err.Error(), "Centurion was stopped") || !strings.Contains(err.Error(), "lgs build --stop") {
+				t.Fatal(starts(), err)
+			}
+			// Someone starts it again.
+			if err := f.d.Up(); err != nil {
+				t.Fatal(err)
+			}
+			if st, err = src.Follow(t.Context(), 0); err != nil {
+				t.Fatal(err)
+			}
+			st.Close()
+		})
 	}
 }

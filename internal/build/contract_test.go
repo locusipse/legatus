@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/locusipse/legatus/internal/folders"
@@ -85,7 +86,7 @@ func TestTheAnswerOfGreenOfTheContract(t *testing.T) {
 	yes := green("green-yes.json", 0)
 	if !yes.Green || yes.Graph != "fa31477c9bccf6ab96aa44c62330405d842952abc9309b6f9b910e85d95b438c" ||
 		yes.Node == nil || *yes.Node != (Node{ID: "DM-01a27f54-e1bd-77ff-b96b-000000000001", Name: "model", Kind: "data-model"}) ||
-		len(yes.Lacking()) != 0 {
+		len(yes.Missing.Gaps)+len(yes.Missing.Records)+len(yes.Missing.Specs) != 0 {
 		t.Fatalf("%+v %+v", yes, yes.Node)
 	}
 
@@ -93,13 +94,11 @@ func TestTheAnswerOfGreenOfTheContract(t *testing.T) {
 	if no.Green || no.Graph != "9865cb80d04fde5dca2c5212b76ce082401dfdf027cb0f48c0ba41f64c881c8e" || no.Node == nil || no.Node.Name != "desk-rules" {
 		t.Fatalf("%+v %+v", no, no.Node)
 	}
-	want := []string{
-		`gap: LIB-01a27f54-f150-72cd-a144-000000000009/node.json:1: "desk-rules" has no accept, invariant, budget or promise [no-evals]`,
-		"open question: which",
-		"spec stale: generated/specs/desk-rules.md",
-	}
-	if got := no.Lacking(); !slices.Equal(got, want) {
-		t.Fatalf("got %q\nwant %q", got, want)
+	why := no.NotGreen("desk-rules", "desk")
+	for _, want := range []string{`Nothing says what must hold of "desk-rules"`, "open question: which", "spec stale: generated/specs/desk-rules.md"} {
+		if !strings.Contains(why, want) {
+			t.Errorf("no %q in:\n%s", want, why)
+		}
 	}
 }
 
