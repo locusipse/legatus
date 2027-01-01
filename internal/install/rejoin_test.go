@@ -188,6 +188,7 @@ func TestTheWayOutNamesTheOldHomesOwnProgram(t *testing.T) {
 	write(t, db+".remembered", remembered+"\n")
 	write(t, db+".refuse", "shared_runs\n")
 	write(t, db+".shared", `[{"id":"run-a","workflow":"build","version":2,"principal":"alice","here":"waiting_user","there":"pending"},`+
+		`{"id":"run-c","workflow":"build","version":2,"principal":"alice","here":"pending","there":"pending"},`+
 		`{"id":"run-b","workflow":"build","version":2,"principal":"local","here":"pending","there":"waiting_user"}]`)
 	said := func() string {
 		t.Helper()
@@ -219,6 +220,10 @@ func TestTheWayOutNamesTheOldHomesOwnProgram(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
 		}
+	}
+
+	if n := strings.Count(got, "--principal alice run list"); n != 1 {
+		t.Errorf("%d times:\n%s", n, got)
 	}
 
 	write(t, db+".refuse", "old_in_use\n")
@@ -263,9 +268,9 @@ func TestABackupThatFailsAfterTheJoinSaysTheStoreWasJoined(t *testing.T) {
 	}
 }
 
-// A backup made while the store could not be joined is put back by hand, with
-// the commands that are printed.
-func TestARefusedJoinSaysHowToGoBackByHand(t *testing.T) {
+// A backup made while the store could not be joined is not offered for going
+// back: where it lies is said, and no command that restores it.
+func TestARefusedJoinSaysThatGoingBackIsOver(t *testing.T) {
 	t.Setenv("FAKE_REJOIN", "2")
 	f := newFixture(t)
 	f.install(t, "1", full("1"))
@@ -278,12 +283,13 @@ func TestARefusedJoinSaysHowToGoBackByHand(t *testing.T) {
 		t.Fatal(err)
 	}
 	said := strings.Join(res.Closing, "\n")
-	for _, want := range []string{"mkdir ", "lgs' update --release 1",
-		f.path("versions/2/centurion/bin/centurion") + "' --database '" + db + "' --daemon never db restore --from '" +
-			f.path("centurion/data/backups/1") + "' --yes"} {
+	for _, want := range []string{"lgs cannot go back to release 1", f.path("centurion/data/backups/1"), "settle the two homes"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("no %q in:\n%s", want, said)
 		}
+	}
+	if strings.Contains(said, "db restore") || strings.Contains(said, "--yes") {
+		t.Fatal(said)
 	}
 }
 

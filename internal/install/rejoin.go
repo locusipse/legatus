@@ -120,7 +120,7 @@ func (in *Installer) checkJoin(ctx context.Context, program string) (database st
 // noGoingBack is what a refused join means for the release installed now.
 func noGoingBack(old manifest.Manifest, database string, r rejoin.Report) string {
 	return fmt.Sprintf("Centurion's store belongs to another database than %s, and cannot be joined to it now (%s): going on, "+
-		"lgs will not go back to release %s; how to do that by hand is said once the update is done",
+		"lgs will not go back to release %s",
 		database, textual.Line(r.Refusal.Code, 60), old.Release)
 }
 
@@ -166,7 +166,7 @@ func (in *Installer) why(r rejoin.Report, database string) string {
 				show = "gate list " + textual.ShellWord(textual.Line(s.ID, 80))
 			}
 			line := "\n    " + was + " --principal " + textual.ShellWord(textual.Line(s.Principal, 80)) + " " + show
-			if !strings.Contains(b.String(), line+"\n") {
+			if !strings.Contains(b.String()+"\n", line+"\n") {
 				b.WriteString(line)
 			}
 		}
