@@ -18,6 +18,7 @@ import (
 	"github.com/locusipse/legatus/internal/fetch"
 	"github.com/locusipse/legatus/internal/folders"
 	"github.com/locusipse/legatus/internal/install"
+	"github.com/locusipse/legatus/internal/service"
 	"github.com/locusipse/legatus/internal/testenv"
 )
 
@@ -1300,4 +1301,26 @@ func TestAStoreNamedByTheEnvironmentRefusesTheMove(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.nothingCopied()
+}
+
+// The commands for the old install name its own program, also where that is
+// the release's and not bin's, and say to use no other.
+func TestTheRefusalNamesTheOldInstallsOwnProgram(t *testing.T) {
+	f := newFixture(t)
+	m := f.migration()
+	m.Old = f.old
+	f.write("current/centurion/bin/centurion", "#!/bin/sh\n")
+	if err := os.Chmod(filepath.Join(f.legacy, "current", "centurion", "bin", "centurion"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(f.legacy, "bin", "centurion")); err != nil {
+		t.Fatal(err)
+	}
+	said := m.refusal([]oldRun{{Run: service.Run{ID: "run-a", Status: "pending"}}}).Error()
+	for _, want := range []string{f.legacy + "/current/centurion/bin/centurion run cancel run-a",
+		"Do not use the new centurion on " + f.legacy} {
+		if !strings.Contains(said, want) {
+			t.Errorf("no %q in:\n%s", want, said)
+		}
+	}
 }

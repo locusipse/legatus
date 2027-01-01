@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	fake "github.com/locusipse/legatus/internal/fakerelease"
 )
@@ -189,6 +190,13 @@ func (w *movedWorld) follow(said, pattern string) {
 
 // stop ends the daemons the test's commands started, each by its own command.
 func (w *movedWorld) stop() {
+	if w.t.Failed() {
+		for _, home := range []string{w.old, filepath.Join(w.home, "centurion")} {
+			if log, err := os.ReadFile(filepath.Join(home, "data", "centurion.db.serve.log")); err == nil {
+				w.t.Log(home, string(log[max(0, len(log)-1500):]))
+			}
+		}
+	}
 	for _, dir := range []string{w.old, filepath.Join(w.home, "centurion")} {
 		program := filepath.Join(w.home, "bin", "centurion")
 		if dir == w.old {
@@ -204,8 +212,11 @@ func (w *movedWorld) stop() {
 
 func TestARealMoveIsRefusedUntilEveryRunHasEnded(t *testing.T) {
 	w := newMoved(t)
-	w.must(w.inOld("", "--daemon", "never", "--principal", "alice", "run", "start", "wait", "--local"))
-	w.must(w.inOld("second.db", "--daemon", "never", "run", "start", "wait", "--local"))
+	w.must(w.inOld("", "--principal", "alice", "run", "start", "wait", "--local"))
+	w.must(w.inOld("second.db", "run", "start", "wait", "--local"))
+	time.Sleep(time.Second)
+	w.must(w.inOld("", serveStop(w.old, "")...))
+	w.must(w.inOld("", serveStop(w.old, "second.db")...))
 	release := w.release("1", w.next, "")
 
 	said, err := w.lgs(nil, "install", "--from-dir", release, "--copy-from-centurion")
@@ -233,12 +244,15 @@ func TestARealMoveWithoutTheOldCenturion(t *testing.T) {
 	w.runs("second.db")
 }
 
+// The releases are named as their Centurions are, which is what Centurion
+// records and lgs compares.
+//
 // A setup moved by a release whose Centurion could not join the store.
 func TestARealUpdateMendsASetupMovedBefore(t *testing.T) {
 	for name, open := range map[string]bool{"every run ended": false, "a run open in both": true} {
 		t.Run(name, func(t *testing.T) {
 			w := newMoved(t)
-			before := w.release("1", w.was, "")
+			before := w.release("0.4.0", w.was, "")
 			if said, err := w.lgs(nil, "install", "--from-dir", before, "--copy-from-centurion"); err != nil {
 				t.Fatal(err, said)
 			}
@@ -260,26 +274,38 @@ func TestARealUpdateMendsASetupMovedBefore(t *testing.T) {
 					}
 				}
 			}
-			after := w.release("2", w.next, "")
+			after := w.release("0.5.0", w.next, "")
 			said, err := w.lgs(nil, "install", "--from-dir", after)
 			if err != nil {
 				t.Fatal(err, said)
 			}
 			if open {
-				w.follow(said, `(?m)^ +(centurion --database .+ run cancel \S+)$`)
+				// Said before the database is backed up, and one step in the
+				// new home settles it.
+				if warned := strings.Index(said, "going back to release 0.4.0 will not be possible"); warned < 0 ||
+					warned > strings.Index(said, "backed up") {
+					t.Fatal(said)
+				}
+				w.follow(said, `(?m)^ +(\S+/bin/centurion --database .+ --daemon never run cancel \S+)$`)
 				if said, err = w.lgs(nil, "install", "--from-dir", after); err != nil {
 					t.Fatal(err, said)
-				}
-				// The cancel in the old home left a daemon there.
-				if strings.Contains(said, "stop it with") {
-					w.follow(said, "stop it with `([^`]+)`")
-					if said, err = w.lgs(nil, "install", "--from-dir", after); err != nil {
-						t.Fatal(err, said)
-					}
 				}
 			}
 			if !strings.Contains(said, "joined Centurion's store") {
 				t.Fatal(said)
+			}
+			w.runs("")
+			// The old home was not brought up to date: its own program reads it.
+			w.must(w.inOld("", "--daemon", "never", "run", "list"))
+			said, err = w.lgs(nil, "install", "--from-dir", before)
+			if open {
+				if err == nil || !strings.Contains(said, "no backup that it can use") {
+					t.Fatal(err, said)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err, said)
 			}
 			w.runs("")
 		})

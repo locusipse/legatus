@@ -2,6 +2,7 @@ package install
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -125,5 +126,102 @@ func TestAnInstallPassesOnTheWarningWithoutAStore(t *testing.T) {
 	}
 	if said := strings.Join(res.Closing, "\n"); !strings.Contains(said, "1 unfinished run(s)") || !strings.Contains(said, "no other copy of this home") {
 		t.Fatal(said)
+	}
+}
+
+// An update joins a moved store before it backs the database up: a backup of a
+// store that belongs elsewhere does not say which Centurion used it, and going
+// back could not use it.
+func TestAnUpdateJoinsTheStoreBeforeItBacksUp(t *testing.T) {
+	t.Setenv("FAKE_REJOIN", "2")
+	f := newFixture(t)
+	f.install(t, "1", full("1"))
+	db := f.path("centurion/data/centurion.db")
+	write(t, db, "a database")
+	write(t, db+".remembered", "/old/data/centurion.db\n")
+	*f.said = nil
+	res, err := f.installer(releaseDir(t, "2", full("2"))).Install(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := read(t, f.path("centurion/order"))
+	if !strings.HasPrefix(order, "rejoin "+db+"\nbackup\n") {
+		t.Fatalf("%q", order)
+	}
+	said := strings.Join(append(*f.said, res.Closing...), "\n")
+	if strings.Count(said, "joined Centurion's store") != 1 || strings.Contains(said, "going back") {
+		t.Fatal(said)
+	}
+}
+
+// Refused, the update goes on, and says before it does that it cannot be gone
+// back from.
+func TestAnUpdateSaysThatARefusedJoinRulesOutGoingBack(t *testing.T) {
+	t.Setenv("FAKE_REJOIN", "2")
+	f := newFixture(t)
+	f.install(t, "1", full("1"))
+	db := f.path("centurion/data/centurion.db")
+	write(t, db, "a database")
+	write(t, db+".remembered", "/old/data/centurion.db\n")
+	write(t, db+".refuse", "shared_runs\n")
+	*f.said = nil
+	if _, err := f.installer(releaseDir(t, "2", full("2"))).Install(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	said := strings.Join(*f.said, "\n")
+	warned := strings.Index(said, "going back to release 1 will not be possible")
+	if backed := strings.Index(said, "backed up"); warned < 0 || backed < warned {
+		t.Fatal(said)
+	}
+}
+
+// For a run that is open in both homes there is one step, in the new one; the
+// old home is reached with its own program alone.
+func TestTheWayOutNamesTheOldHomesOwnProgram(t *testing.T) {
+	t.Setenv("FAKE_REJOIN", "1")
+	f := newFixture(t)
+	f.install(t, "1", full("1"))
+	db := f.path("centurion/data/centurion.db")
+	old := filepath.Join(t.TempDir(), ".centurion")
+	remembered := filepath.Join(old, "data", "centurion.db")
+	write(t, db, "a database")
+	write(t, db+".remembered", remembered+"\n")
+	write(t, db+".refuse", "shared_runs\n")
+	write(t, db+".shared", `[{"id":"run-a","workflow":"build","version":2,"principal":"alice","here":"waiting_user","there":"pending"}]`)
+	said := func() string {
+		t.Helper()
+		in := f.installer(releaseDir(t, "1", full("1")))
+		in.MovedFrom = old
+		res, err := in.Install(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(res.Closing, "\n")
+	}
+	here := f.path("bin/centurion") + " --database " + db + " --principal alice --daemon never run cancel run-a"
+
+	// With no old program, only the cancel in the new home is printed.
+	got := said()
+	if !strings.Contains(got, here) || !strings.Contains(got, "build@2") || strings.Contains(got, old+"/bin") ||
+		strings.Contains(got, "the fake refuses") {
+		t.Fatal(got)
+	}
+
+	write(t, old+"/bin/centurion", "#!/bin/sh\n")
+	if err := os.Chmod(old+"/bin/centurion", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got = said()
+	for _, want := range []string{here, "env CENTURION_HOME=" + old + " " + old + "/bin/centurion --database " + remembered,
+		"Do not use the new centurion on " + old} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in:\n%s", want, got)
+		}
+	}
+
+	write(t, db+".refuse", "old_in_use\n")
+	got = said()
+	if !strings.Contains(got, old+"/bin/centurion --database "+remembered+" serve stop") || strings.Contains(got, "the fake refuses") {
+		t.Fatal(got)
 	}
 }

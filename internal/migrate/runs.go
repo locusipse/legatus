@@ -189,8 +189,19 @@ func (m *Import) daemonRuns(configured string, running *service.Unfinished) erro
 
 // command is the old centurion as a person runs it on the old install.
 func (m *Import) command() string {
-	return "env CENTURION_HOME=" + textual.ShellWord(m.Old.Path) + " " +
-		textual.ShellWord(filepath.Join(m.Old.Path, "bin", "centurion"))
+	program := filepath.Join("bin", "centurion")
+	if rel, err := filepath.Rel(m.Old.Dir, m.oldCLI()); err == nil {
+		if _, err := os.Stat(m.oldCLI()); err == nil {
+			program = rel
+		}
+	}
+	return "env CENTURION_HOME=" + textual.ShellWord(m.Old.Path) + " " + textual.ShellWord(filepath.Join(m.Old.Path, program))
+}
+
+// oldAlone says that the old install is reached with its own program only.
+func (m *Import) oldAlone() string {
+	return "Do not use the new centurion on " + m.Old.Path + ": it would bring the old database up to date, and the old one " +
+		"could not read it again."
 }
 
 // refusal names the runs and the commands of the old install that end them, or
@@ -202,7 +213,7 @@ func (m *Import) refusal(runs []oldRun) error {
 	old := m.command()
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s has %d unfinished run(s), so nothing was copied: a run in both installs could be answered in both and "+
-		"act twice. Answer or cancel each with the old Centurion, then run this again.", m.Old.Path, len(runs))
+		"act twice. Answer or cancel each with the old Centurion, then run this again. %s", m.Old.Path, len(runs), m.oldAlone())
 	for i, r := range runs {
 		command := old
 		if r.principal != "" && r.principal != "local" {

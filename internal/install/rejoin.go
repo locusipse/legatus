@@ -6,9 +6,12 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 
+	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/rejoin"
 	"github.com/locusipse/legatus/internal/service"
+	"github.com/locusipse/legatus/internal/textual"
 	"github.com/locusipse/legatus/internal/tool"
 )
 
@@ -57,10 +60,123 @@ func (in *Installer) joinStores(ctx context.Context, further []string) (closing 
 			closing = append(closing, "could not ask whether Centurion's store belongs to "+filepath.Clean(database)+": "+err.Error())
 		case r.State == rejoin.Elsewhere:
 			closing = append(closing, noDaemon+" until its store is joined to "+database+", and Centurion refuses:\n  "+
-				r.Refusal.Lines()+"\nThen run 'lgs update'")
+				in.why(r, database)+"\nThen run 'lgs update'")
 		}
 	}
 	return closing
+}
+
+// joinBeforeBackup has the centurion of the release being installed join the
+// configured database's store, while the database is still as the installed one
+// left it. What is refused is said here, and in full once the release is in.
+func (in *Installer) joinBeforeBackup(ctx context.Context, program string, old manifest.Manifest) (closing []string) {
+	database, r, ok := in.checkJoin(ctx, program)
+	if !ok {
+		return nil
+	}
+	if r.Refusal == nil {
+		joined, err := rejoin.Join(ctx, program, in.path("centurion"), database)
+		if err == nil && joined.Refusal == nil {
+			in.say("joined Centurion's store to %s", database)
+			return uncompared(joined, database)
+		}
+		return nil
+	}
+	if !in.warnedBack {
+		in.say("%s", noGoingBack(old, database, r))
+	}
+	return nil
+}
+
+// checkJoin is what the centurion at program says of the configured database,
+// where its store belongs to another.
+func (in *Installer) checkJoin(ctx context.Context, program string) (database string, r rejoin.Report, ok bool) {
+	home := in.path("centurion")
+	database, err := service.Database(home)
+	if err != nil || !isFile(database) || !rejoin.Offered(ctx, program, home) {
+		return "", r, false
+	}
+	r, err = rejoin.Check(ctx, program, home, database)
+	return database, r, err == nil && r.State == rejoin.Elsewhere
+}
+
+// noGoingBack is what a refused join means for the release installed now.
+func noGoingBack(old manifest.Manifest, database string, r rejoin.Report) string {
+	return fmt.Sprintf("Centurion's store belongs to another database than %s, and cannot be joined to it now (%s): going on, "+
+		"going back to release %s will not be possible", database, textual.Line(r.Refusal.Code, 60), old.Release)
+}
+
+// why is a refusal as a person reads it. Where it names the old home, lgs words
+// it: that home is reached with its own program alone, as the new one would
+// bring its database up to date.
+func (in *Installer) why(r rejoin.Report, database string) string {
+	was := in.oldCommand(r.Remembered)
+	keep := ""
+	if was != "" {
+		keep = " Do not use the new centurion on " + tool.Line(in.MovedFrom, saidBytes) +
+			": it would bring the old database up to date, and the old one could not read it again."
+	}
+	switch {
+	case r.Refusal.Code == rejoin.HeldElsewhere:
+		said := "a daemon or a run holds " + tool.Line(r.Remembered, saidBytes) + "; wait for the run to end"
+		if was != "" {
+			said += ", or stop it with the old home's own program:\n    " + was + " serve stop\n "
+		}
+		return said + keep
+	case r.Refusal.Code != rejoin.SharedRuns || len(r.Shared) == 0:
+		return r.Refusal.Lines()
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "a run unfinished here is also in %s, so it could be worked on in both:", tool.Line(r.Remembered, saidBytes))
+	for _, s := range r.Shared {
+		fmt.Fprintf(&b, "\n    %s %s@%d (principal %s): %s here, %s there", textual.Line(s.ID, 80), textual.Line(s.Workflow, 80),
+			s.Version, textual.Line(s.Principal, 80), textual.Line(s.Here, 40), textual.Line(s.There, 40))
+	}
+	b.WriteString("\n  Cancel each here, which is the one step:")
+	for _, s := range r.Shared {
+		fmt.Fprintf(&b, "\n    %s --database %s --principal %s --daemon never run cancel %s",
+			textual.ShellWord(in.path("bin", "centurion")), textual.ShellWord(database),
+			textual.ShellWord(textual.Line(s.Principal, 80)), textual.ShellWord(textual.Line(s.ID, 80)))
+	}
+	b.WriteString("\n  Such a run cannot go on here after a move: start it anew here")
+	if was != "" {
+		b.WriteString(", or finish it in the old home with that home's own program:\n    " + was + "\n ")
+	} else {
+		b.WriteString(".")
+	}
+	return b.String() + keep
+}
+
+// oldCommand is the old home's own centurion on its database remembered, as a
+// person runs it, or "" where that home or a program in it is not known.
+func (in *Installer) oldCommand(remembered string) string {
+	if in.MovedFrom == "" || !within(remembered, in.MovedFrom) {
+		return ""
+	}
+	for _, rel := range []string{"bin/centurion", "current/centurion/bin/centurion"} {
+		if program := filepath.Join(in.MovedFrom, rel); isExecutable(program) {
+			return "env CENTURION_HOME=" + textual.ShellWord(in.MovedFrom) + " " + textual.ShellWord(program) +
+				" --database " + textual.ShellWord(remembered)
+		}
+	}
+	return ""
+}
+
+// within says whether path is under dir, also through links.
+func within(path, dir string) bool {
+	// The file itself, and folders above it, may be gone.
+	var resolved func(string) string
+	resolved = func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		if up := filepath.Dir(p); up != p {
+			return filepath.Join(resolved(up), filepath.Base(p))
+		}
+		return p
+	}
+	rel, err := filepath.Rel(resolved(dir), resolved(path))
+	return err == nil && filepath.IsLocal(rel)
 }
 
 // uncompared warns of open runs that Centurion could compare with no other
@@ -79,7 +195,7 @@ func uncompared(r rejoin.Report, database string) []string {
 
 // joinProblem is what check says of the configured database's store, and
 // whether another 'lgs install' leaves it so.
-func joinProblem(r rejoin.Report, database string) (problems []string, kept int) {
+func (in *Installer) joinProblem(r rejoin.Report, database string) (problems []string, kept int) {
 	if r.State != rejoin.Elsewhere {
 		return nil, 0
 	}
@@ -88,7 +204,7 @@ func joinProblem(r rejoin.Report, database string) (problems []string, kept int)
 	if r.Refusal == nil {
 		return []string{said + "Run 'lgs update' to join them"}, 0
 	}
-	return []string{said + "'lgs install' does not mend this, as Centurion refuses to join them:\n  " + r.Refusal.Lines()}, 1
+	return []string{said + "'lgs install' does not mend this, as Centurion refuses to join them:\n  " + in.why(r, database)}, 1
 }
 
 // unique is paths without repeats, in their order.

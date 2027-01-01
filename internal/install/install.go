@@ -81,6 +81,11 @@ type Installer struct {
 	// Moved are the databases an earlier run copied into this home, whose
 	// stores are joined to them if that run did not get so far.
 	Moved []string
+	// MovedFrom is the old home an earlier run copied, or "".
+	MovedFrom string
+	// warnedBack says that the person has been told that a store which cannot
+	// be joined rules out going back.
+	warnedBack bool
 	// GoOn says to install also when the installed workflows do not pass the
 	// check of the release's Centurion. Ask, when set, asks a person that, told
 	// what going on does, and reports a yes.
@@ -299,6 +304,12 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	// The database: copied before the programs that would open it change, or,
 	// going back, put in place once they have. No daemon starts in between.
 	var n need
+	// A moved store is joined first: only then does a backup say which
+	// Centurion used the database.
+	var joined []string
+	if !in.DatabaseByCaller && in.Import == nil && old.Release != "" && in.toolsChange(old, m) && !in.goingBack(old, m) {
+		joined = in.joinBeforeBackup(ctx, filepath.Join(root, "centurion", "bin", "centurion"), old)
+	}
 	if !in.DatabaseByCaller {
 		n, err = in.needs(ctx, m.Release, centurionOf(m, in.Platform), installedCenturionOf(old), in.goingBack(old, m), root)
 	}
@@ -376,7 +387,7 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 		}
 	}
 	unquiet()
-	var closing []string
+	closing := joined
 	// Before the backup: until a store belongs to its database, a backup does
 	// not say which Centurion used it.
 	if !in.DatabaseByCaller {
@@ -385,7 +396,7 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 			in.Import.Unlock()
 			further = append(further, in.Import.Joins()...)
 		}
-		closing = in.joinStores(ctx, further)
+		closing = append(joined, in.joinStores(ctx, further)...)
 	}
 	if in.Import != nil && !in.DatabaseByCaller {
 		var err error

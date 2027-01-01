@@ -252,7 +252,7 @@ func (in *Installer) databaseProblems(ctx context.Context, old manifest.Manifest
 	if program, home := in.path("bin", "centurion"), in.path("centurion"); rejoin.Offered(ctx, program, home) {
 		if database, err := service.Database(home); err == nil && isFile(database) {
 			r, err := rejoin.Check(ctx, program, home, database)
-			if problems, kept := joinProblem(r, database); err == nil && problems != nil {
+			if problems, kept := in.joinProblem(r, database); err == nil && problems != nil {
 				return problems, kept
 			}
 		}

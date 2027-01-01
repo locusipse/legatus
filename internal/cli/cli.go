@@ -305,7 +305,8 @@ func (a *app) installer() (*install.Installer, error) {
 	if err != nil {
 		a.say("%v", err)
 	}
-	return &install.Installer{Home: dir, Platform: platform, Self: self, Log: a.say, Moved: moved}, nil
+	from, _ := migrate.MovedFrom(dir)
+	return &install.Installer{Home: dir, Platform: platform, Self: self, Log: a.say, Moved: moved, MovedFrom: from}, nil
 }
 
 func (a *app) install(ctx context.Context, args *installArgs) error {

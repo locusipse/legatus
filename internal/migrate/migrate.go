@@ -457,7 +457,7 @@ func (m *Import) lock() error {
 		if held {
 			database := strings.TrimSuffix(strings.TrimSuffix(p, ".serve.lock"), ".centuriond.lock")
 			return fmt.Errorf("a service or run of the old install still holds %s; when nothing is at work, stop its daemon with "+
-				"'%s serve stop --database %s' and run this again", p, m.command(), textual.ShellWord(database))
+				"'%s serve stop --database %s' and run this again. %s", p, m.command(), textual.ShellWord(database), m.oldAlone())
 		}
 		if f != nil {
 			m.locks = append(m.locks, f)
@@ -781,6 +781,15 @@ func Moved(home string) ([]string, error) {
 		return nil, err
 	}
 	return placed(home, r.Joins), nil
+}
+
+// MovedFrom is the old home an earlier run copied into home, or "".
+func MovedFrom(home string) (string, error) {
+	r, err := ReadRecord(home)
+	if err != nil || r == nil || !r.Copied {
+		return "", err
+	}
+	return r.From, nil
 }
 
 // Tell says the last words of a copy whose run was cut off before it said them.

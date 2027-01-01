@@ -38,9 +38,24 @@ type Report struct {
 	State      string  `json:"state"`
 	Refusal    *Reason `json:"refusal"`
 	Unfinished []Run   `json:"unfinished"`
+	// Shared are the runs unfinished here that the other database holds too.
+	Shared []Shared `json:"shared"`
 	// Uncompared is how many unfinished runs here there was nothing to compare
 	// with at the other database's path.
 	Uncompared int `json:"uncompared_runs"`
+}
+
+// SharedRuns is the refusal of runs that could be worked on in both homes.
+const SharedRuns = "shared_runs"
+
+// Shared is a run that both databases hold.
+type Shared struct {
+	ID        string `json:"id"`
+	Workflow  string `json:"workflow"`
+	Version   int    `json:"version"`
+	Principal string `json:"principal"`
+	Here      string `json:"here"`
+	There     string `json:"there"`
 }
 
 // Reason is why Centurion refuses, in its own words.

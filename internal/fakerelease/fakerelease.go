@@ -210,9 +210,11 @@ case "$words" in
   fi
   uncompared=0
   { [ -f "$db.nostore" ] || { [ -n "$rem" ] && [ ! -e "$rem" ]; }; } && [ -f "$db.unfinished" ] && uncompared=$(grep -o '"id"' "$db.unfinished" | wc -l | tr -d ' ')
+  shared='[]'
+  [ ! -f "$db.shared" ] || read -r shared <"$db.shared" || :
   refusal=null
   [ -z "$code" ] || refusal="{\"code\":\"$code\",\"message\":\"the fake refuses: $code\"}"
-  printf '{"format":"centurion.db-rejoin.v1","done":%s,"database":"%s","remembered":"%s","state":"%s","refusal":%s,"uncompared_runs":%s,"unfinished":%s}\n' "$done" "$db" "$rem" "$state" "$refusal" "$uncompared" "${runs:-[]}"
+  printf '{"format":"centurion.db-rejoin.v1","done":%s,"database":"%s","remembered":"%s","state":"%s","refusal":%s,"uncompared_runs":%s,"shared":%s,"unfinished":%s}\n' "$done" "$db" "$rem" "$state" "$refusal" "$uncompared" "$shared" "${runs:-[]}"
   [ -z "$code" ] || { echo "error: $code: the fake refuses: $code" >&2; exit 1; }
   exit 0 ;;
 " db backup")

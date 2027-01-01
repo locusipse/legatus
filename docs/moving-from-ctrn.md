@@ -34,7 +34,9 @@
   daemon: a run in both installs could be answered in both and act twice. The
   Centurion being installed is asked about every database that would be copied
   (`db rejoin --check`), and the commands of the old install that answer or
-  cancel each run are printed. When a database cannot be asked about, nothing is
+  cancel each run are printed. Use those and not the new `centurion` on the old
+  folder: it would bring the old database up to date, and the old program could
+  not read it again. When a database cannot be asked about, nothing is
   copied either. A run left in a finished backup
   (`backups/<database>/<number>/`, with its `copy.json`) or in an eval's
   database (with `bundles/eval/` beside it) does not refuse the copy; those are
