@@ -175,6 +175,33 @@ func (x *step) outdated(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
+// RunsLgs reports whether a command's first word comes to lgs that a run starts
+// without asking: by that name, or as one of own by a path or through PATH. A
+// script of a repository does not: it is asked about.
+func RunsLgs(word, path string, own ...string) bool {
+	if word == "lgs" {
+		return true
+	}
+	if !strings.Contains(word, "/") {
+		word = foundOn(path, word)
+	}
+	if !filepath.IsAbs(word) {
+		return false
+	}
+	found, err := os.Stat(word)
+	return err == nil && slices.ContainsFunc(own, func(own string) bool {
+		st, err := os.Stat(own)
+		return err == nil && os.SameFile(found, st)
+	})
+}
+
+// OwnLgs says why such a command is refused, and what to name instead.
+func OwnLgs(word string) string {
+	return fmt.Sprintf("a command of an eval may not run lgs, as %s does: every run may start it without asking, and it can run "+
+		"any command. Name the program that is to run; a build of lgs the project makes, name by its path in the repository, "+
+		"as ./build/lgs, which you are then asked to allow", tool.Line(word, maxText))
+}
+
 // unapproved says which programs the commands name that the run was not
 // started with, as after a change of the design: what a run may run is fixed
 // when it starts. "" when there is none, and for a run that runs no command
@@ -190,9 +217,8 @@ func (x *step) unapproved() string {
 			if err != nil {
 				name = argv[0]
 			}
-			// Every run is given its own lgs.
-			if name == "lgs" {
-				continue
+			if RunsLgs(argv[0], x.in.Path, x.t.Self, filepath.Join(x.t.Home, "bin", "lgs")) {
+				return OwnLgs(argv[0]) + ". The next lgs build goes on after that"
 			}
 			// A bare name is the program PATH finds, and no other of that name.
 			as := name

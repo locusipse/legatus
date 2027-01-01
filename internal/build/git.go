@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -303,11 +304,43 @@ func (r Repo) RemoveWorktree(dir string) error {
 	if info, err := os.Lstat(dir); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		return os.Remove(dir)
 	}
-	// The files first, off the lock: there may be much build output. Git then
-	// drops the entry; twice forced, as one cut off while it was added is locked.
-	err := os.RemoveAll(dir)
-	_, _ = r.git("worktree", "remove", "--force", "--force", dir)
+	// The files first, off the lock: there may be much build output. Git's own
+	// file goes last, by git with the entry, so that a removal that fails or is
+	// cut off leaves no entry without a folder in the person's list.
+	entries, readErr := os.ReadDir(dir)
+	if readErr == nil {
+		_ = os.Chmod(dir, 0o700)
+		for _, e := range entries {
+			if e.Name() != ".git" {
+				_ = removeAll(filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+	// Twice forced: one that was cut off while it was added is locked.
+	_, gitErr := r.git("worktree", "remove", "--force", "--force", dir)
+	err := removeAll(dir)
+	// Git refuses a folder whose own file is gone, and drops the entry of one
+	// that is gone whole.
+	if gitErr != nil && readErr == nil && err == nil {
+		_, _ = r.git("worktree", "remove", "--force", "--force", dir)
+	}
 	return err
+}
+
+// removeAll removes a folder and what is in it. A command may leave folders that
+// let nothing be removed from them, as a module cache does: those in dir are
+// made writable, and nothing a link in it names.
+func removeAll(dir string) error {
+	if os.RemoveAll(dir) == nil {
+		return nil
+	}
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, _ error) error {
+		if d != nil && d.IsDir() {
+			_ = os.Chmod(path, 0o700)
+		}
+		return nil
+	})
+	return os.RemoveAll(dir)
 }
 
 // Snapshot writes the files of a working tree as a tree object: base with what

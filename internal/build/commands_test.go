@@ -5,6 +5,7 @@ package build
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/locusipse/legatus/internal/fakeforma"
 	"github.com/locusipse/legatus/internal/profile"
 )
 
@@ -288,5 +290,128 @@ func TestACopyInUseIsNotRemoved(t *testing.T) {
 	b.step("clean", "")
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatal("still there", err)
+	}
+}
+
+// locked makes folders that let nothing be removed from them, and gives them
+// back when the test ends, so that it can clean up after itself.
+func locked(t *testing.T, dirs ...string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skip("root removes from any folder")
+	}
+	for _, dir := range dirs {
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	}
+}
+
+func (b *bench) copied() string {
+	b.t.Helper()
+	at := b.took("model", map[string]string{"model.txt": "book\n"})
+	return b.step("copy", "model", at, map[string]any{"eval": modelID + ":invariant:1"})["dir"].(string)
+}
+
+// A command may leave folders nothing can be removed from, as a module cache
+// does. Only what is inside the copy is made writable: nothing through a link.
+func TestACopyWithReadOnlyFoldersIsRemoved(t *testing.T) {
+	b := newBench(t)
+	b.plan("")
+	dir := b.copied()
+	outside := realDir(t)
+	for _, folder := range []string{filepath.Join(dir, "cache", "mod"), outside} {
+		if err := os.MkdirAll(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(folder, "f"), nil, 0o400); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "cache", "out")); err != nil {
+		t.Fatal(err)
+	}
+	locked(t, filepath.Join(dir, "cache", "mod"), filepath.Join(dir, "cache"), outside, dir)
+	if answer := b.step("remove", "", map[string]any{"dir": dir}); len(answer) != 0 {
+		t.Fatal(answer)
+	}
+	if _, err := os.Stat(filepath.Dir(dir)); !os.IsNotExist(err) {
+		t.Fatal("still there", err)
+	}
+	if st, err := os.Stat(outside); err != nil || st.Mode().Perm() != 0o500 {
+		t.Fatal("changed through a link", st.Mode(), err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "f")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A copy that cannot be removed is left and named, and is no unit's failure;
+// git lists it no longer.
+func TestACopyThatCannotBeRemovedIsLeft(t *testing.T) {
+	b := newBench(t)
+	b.plan("")
+	dir := b.copied()
+	// The folder around the copy is not the copy's to change.
+	locked(t, filepath.Dir(dir))
+	answer := b.step("remove", "", map[string]any{"dir": dir})
+	if answer["stuck"] != dir || !strings.Contains(answer["why"].(string), "permission denied") {
+		t.Fatal(answer)
+	}
+	if left := gitIn(t, b.code, "worktree", "list"); strings.Contains(left, "check-") {
+		t.Fatal(left)
+	}
+}
+
+func TestACleanUpLeavesWhatCannotBeRemoved(t *testing.T) {
+	b := newBench(t)
+	b.plan("")
+	dir := b.copied()
+	folder := filepath.Dir(filepath.Dir(dir))
+	locked(t, filepath.Dir(folder))
+	kept := b.step("clean", "")["kept"].([]any)
+	if len(kept) != 1 || kept[0] != folder {
+		t.Fatal(kept)
+	}
+	if left := gitIn(t, b.code, "worktree", "list"); strings.Contains(left, "check-") {
+		t.Fatal(left)
+	}
+}
+
+// Every run may start its own lgs without asking, and it can run any command,
+// so no command of a project may come to it: not by its name, its path or a
+// link. A script of the repository is asked about, whatever it is called.
+func TestACommandOfAProjectMayNotRunTheRunsLgs(t *testing.T) {
+	b := newBench(t)
+	home := realDir(t)
+	own := filepath.Join(home, "lgs")
+	if err := os.WriteFile(own, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(own, filepath.Join(home, "wrap")); err != nil {
+		t.Fatal(err)
+	}
+	b.tools.Self = own
+	for i, word := range []string{"lgs", own, "wrap", filepath.Join(home, "wrap")} {
+		b.unit("search").Evals = []fakeforma.Eval{command(fmt.Sprintf("LIB-search:invariant:%d", i+1), word+" update")}
+		b.save()
+		refused, err := b.call("plan", map[string]any{"project": "PRJ-app", "max_cost_usd": 10, "path": home,
+			"programs": []any{own, filepath.Join(home, "wrap"), "/usr/bin/test"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		why, _ := refused["why"].(string)
+		if refused["refused"] != "unprofiled" || !strings.Contains(why, word) || !strings.Contains(why, "by its path") {
+			t.Error(word, refused)
+		}
+		if !RunsLgs(word, home, own) {
+			t.Error("not seen:", word)
+		}
+	}
+	for _, word := range []string{"./scripts/lgs", "scripts/lgs", "test"} {
+		if RunsLgs(word, "/usr/bin", own) {
+			t.Error("refused:", word)
+		}
 	}
 }

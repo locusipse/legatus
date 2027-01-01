@@ -285,6 +285,15 @@ A script of a repository, such as `./scripts/check`, is allowed by its path, for
 that project and repository: it can change with each build, and runs as the
 build left it. `claude` and `codex` cannot be a command.
 
+A command may not run `lgs`, by that name, a path or a link: every run may
+start its own `lgs` without being asked, and it can run any command. Such a
+command starts no build. A build of `lgs` that the project itself makes is named
+by its path in the repository, such as `./build/lgs`, and is asked about like any
+script. What an allowed program or script itself starts is not looked at.
+
+`lgs build` exits 0 when at least one unit passed, also when others failed: they
+are listed as `Failed`. It exits 1 when no unit passed, or the build was stopped.
+
 A design change the build accepts may name a program nobody allowed. The build
 then ends, keeps what it built and says so; the next `lgs build` asks and goes
 on.
@@ -296,7 +305,12 @@ has an equal share of it, its name and the end of its reason. A command that pas
 Explorer shows too: a secret that a test prints stays there.
 
 A command that cannot be started as the code has it, such as a script with no
-`#!` line, fails its eval, and the builder is told why. A working copy that cannot be made is asked for again, five times in all, with
+`#!` line, fails its eval, and the builder is told why. A command may leave folders that let nothing be removed from them, as a module
+cache does: they are made writable, inside the copy only, and removed. A copy
+that still cannot be removed is left behind and named, and the unit goes on.
+When a copy cannot be made at all, the unit fails and the message names the git
+tree that holds what the builder wrote; git keeps it until its clean-up, two
+weeks unless you set otherwise. A working copy that cannot be made is asked for again, five times in all, with
 no turn of the builder; `lgs` makes and removes the copies of one repository one
 at a time. A command whose end was
 not seen, as when the daemon died, is run again in a new copy.

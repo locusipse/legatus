@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -351,4 +352,47 @@ func TestAnUpdateCarriesTheYesToABuildsPrograms(t *testing.T) {
 	}
 	term.Send("q")
 	term.Exit()
+}
+
+// A copy that cannot be made is asked for again; when none can be, the message
+// names the git tree that holds what the builder wrote.
+func TestWhatWasWrittenIsNamedWhenNoCopyCanBeMade(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	_, repo := w.shelf(part{name: "model"})
+	w.wrapHost()
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only a copy for an eval fails: its folder is the one named check-.
+	w.write("cut/git", "#!/bin/sh\ncase \"$*\" in *'worktree add'*/check-*) echo x >>'"+w.root+"/asked'; echo 'fatal: no room' >&2; exit 128;; esac\nexec "+real+" \"$@\"\n")
+	if err := os.Chmod(filepath.Join(w.root, "cut/git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	path := ""
+	for _, e := range w.env {
+		if v, ok := strings.CutPrefix(e, "PATH="); ok {
+			path = v
+		}
+	}
+	w.setenv("PATH", filepath.Join(w.root, "cut")+string(os.PathListSeparator)+path)
+	term := w.begin(repo)
+	approve(term)
+	if code := term.Exit(); code != ExitFailed {
+		t.Error("exit", code)
+	}
+	said := flat(term.Text())
+	tree := regexp.MustCompile(`in git tree ([0-9a-f]{40})`).FindStringSubmatch(said)
+	if tree == nil {
+		t.Fatal(term.Text())
+	}
+	if got := w.run(repo, "git", "show", tree[1]+":shelf.model.txt"); got != "shelf.model\n" {
+		t.Errorf("%q", got)
+	}
+	if asked, err := os.ReadFile(filepath.Join(w.root, "asked")); err != nil || strings.Count(string(asked), "x") != 5 {
+		t.Error("asked", strings.Count(string(asked), "x"), err)
+	}
+	if n := len(w.given("build")); n != 1 {
+		t.Error(n, "turns of the builder")
+	}
 }
