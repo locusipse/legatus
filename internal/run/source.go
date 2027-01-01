@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -37,6 +38,12 @@ type View struct {
 	// Working names what a model turn works on, by the key of its run's
 	// latest step; "" names nothing. Nil leaves every model unnamed.
 	Working func(key string) string
+	// Command names the command an activity runs, by its step key; "" when it
+	// runs none. Nil says no command.
+	Command func(key string) string
+	// Stop is the command that ends this work, said when Centurion was stopped
+	// under it; "" is lgs follow --stop with the run.
+	Stop string
 	// Result words what the work returned.
 	Result func(value json.RawMessage) string
 	// Failure words why it failed.
@@ -88,16 +95,20 @@ type source struct {
 	view  View
 	nonce string // makes this program's request keys its own
 
-	mu     sync.Mutex
-	events []etui.Event
-	cursor map[string]uint64
-	prompt map[string]bool // true while open
-	state  etui.State
-	step   string
-	turns  string
-	names  map[turnID]string // what each turn asked about works on
-	over   bool              // the final event is made
-	waits  string            // what was last said of the slots steps wait for
+	mu       sync.Mutex
+	events   []etui.Event
+	cursor   map[string]uint64
+	prompt   map[string]bool // true while open
+	state    etui.State
+	step     string
+	commands []command
+	turns    string
+	names    map[turnID]string // what each turn asked about works on
+	// A person stopped the daemon under a run that had not ended: none is
+	// started.
+	stopped bool
+	over    bool   // the final event is made
+	waits   string // what was last said of the slots steps wait for
 }
 
 func newSource(d *daemon, runID string, view View) *source {
@@ -128,6 +139,87 @@ func (s *source) stepped(key string) {
 	}
 }
 
+// stop notes that the daemon stops, and says whether the run had not ended.
+func (s *source) stop() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopped = !s.over
+	if s.stopped {
+		first := "Centurion was stopped: it is not started again"
+		if s.asking() {
+			first = "Centurion was stopped; " + answerStarts
+		}
+		s.emit(etui.Event{Progress: first})
+		for _, line := range s.afterStop() {
+			s.emit(etui.Event{Progress: line})
+		}
+	}
+	return s.stopped
+}
+
+// answerStarts is said of a stop at a question, where the screen has room for
+// one short line: an answer starts the daemon.
+const answerStarts = "an answer starts it again"
+
+// asking says whether a question is open. s.mu is held.
+func (s *source) asking() bool {
+	return slices.Contains(slices.Collect(maps.Values(s.prompt)), true)
+}
+
+// A command is one of a run that is scheduled and not over: it runs since when,
+// or waits for a slot and does not run yet.
+type command struct {
+	run, id, name string
+	since         time.Time
+	waits         bool
+}
+
+// activity keeps which commands run, from the events of the activities that
+// run them. s.mu is held.
+func (s *source) activity(run, kind, id, key, at string) {
+	if s.view.Command == nil || id == "" {
+		return
+	}
+	switch kind {
+	case "activity.scheduled":
+		name := s.view.Command(key)
+		if name == "" {
+			return
+		}
+		since, err := time.Parse(time.RFC3339Nano, at)
+		if err != nil {
+			since = time.Now()
+		}
+		s.commands = append(s.commands, command{run: run, id: id, name: name, since: since})
+	case "activity.completed", "activity.failed", "activity.cancelled", "activity.reconciliation_required":
+		s.commands = slices.DeleteFunc(s.commands, func(c command) bool { return c.id == id })
+	}
+}
+
+// at work words what runs now: the models and the commands. s.mu is held.
+func (s *source) atWork(turns []string) string {
+	var parts []string
+	if len(turns) > 0 {
+		parts = append(parts, "a model is working: "+strings.Join(turns, ", "))
+	}
+	var commands []string
+	for _, c := range s.commands {
+		if c.waits {
+			continue // the line of the slots says so
+		}
+		line := tool.Line(c.name, tool.MaxName)
+		// In steps, so that the line does not change at every look.
+		if d := time.Since(c.since).Truncate(30 * time.Second); d > 0 {
+			line += " (" + d.String() + ")"
+		}
+		commands = append(commands, line)
+	}
+	if len(commands) > 0 {
+		parts = append(parts, "running: "+strings.Join(commands, ", "))
+	}
+	return strings.Join(parts, "; ")
+}
+
 // stream is one connection that follows the run and holds the daemon.
 type stream struct {
 	s      *source
@@ -143,7 +235,7 @@ type stream struct {
 // Follow implements etui.Source. The connection holds the daemon until the
 // stream is closed.
 func (s *source) Follow(ctx context.Context, after uint64) (etui.Stream, error) {
-	c, err := s.d.connect(ctx)
+	c, err := s.connect(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -157,6 +249,46 @@ func (s *source) Follow(ctx context.Context, after uint64) (etui.Stream, error) 
 		return nil, err
 	}
 	return st, nil
+}
+
+// connect reaches the daemon, starting it when none answers, unless a person
+// stopped it under a run that had not ended: a start would take the work up
+// again, and pay for it.
+func (s *source) connect(ctx context.Context) (*conn, error) {
+	s.mu.Lock()
+	stopped := s.stopped
+	s.mu.Unlock()
+	if !stopped {
+		return s.d.connect(ctx)
+	}
+	c, err := dial(ctx, s.d.socket(), s.d.client)
+	if err != nil {
+		return nil, s.wasStopped()
+	}
+	c.Close()
+	s.mu.Lock()
+	s.stopped = false
+	s.mu.Unlock()
+	return s.d.connect(ctx)
+}
+
+func (s *source) wasStopped() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.asking() {
+		return fmt.Errorf("the daemon of Centurion was stopped; %s", answerStarts)
+	}
+	return fmt.Errorf("the daemon of Centurion was stopped, so it is not started again. %s", strings.Join(s.afterStop(), ". "))
+}
+
+// afterStop says how to end the work or to go on with it, each short enough for
+// a line of the screen.
+func (s *source) afterStop() []string {
+	end := s.view.Stop
+	if end == "" {
+		end = "lgs follow --stop " + s.run
+	}
+	return []string{"To end this: " + end, "To go on: " + ComeBack(s.run), "Going on pays again for a model turn that was cut off"}
 }
 
 // Close implements etui.Stream.
@@ -213,6 +345,9 @@ func (st *stream) take(m message) {
 		var e struct {
 			Sequence uint64  `json:"sequence"`
 			Command  *string `json:"command_key"`
+			Type     string  `json:"type"`
+			Activity string  `json:"activity_id"`
+			At       string  `json:"at"`
 		}
 		if err := json.Unmarshal(m.Data, &e); err != nil {
 			st.broken = err
@@ -228,10 +363,15 @@ func (st *stream) take(m message) {
 		st.dirty = true
 		if e.Command != nil && !s.over {
 			s.stepped(*e.Command)
+			s.activity(id, e.Type, e.Activity, *e.Command, e.At)
 		}
 	case "end", "response":
-		// The daemon is stopping or fell behind: follow again.
+		// The daemon is stopping or fell behind: follow again. It says that
+		// it stops when a person or lgs stops it.
 		st.broken = fmt.Errorf("the daemon stopped sending: %s", m.Reason)
+		if m.Reason == "shutdown" && st.s.stop() {
+			st.broken = st.s.wasStopped()
+		}
 	}
 }
 
@@ -287,8 +427,9 @@ func (st *stream) refresh(ctx context.Context) error {
 		of[r.ID] = true
 	}
 	var waits string
+	var queued map[string]bool // the runs that have a step waiting for a slot
 	if !now.Ended {
-		if waits, err = st.waiting(ctx, of); err != nil {
+		if waits, queued, err = st.waiting(ctx, of); err != nil {
 			return err
 		}
 	}
@@ -311,10 +452,24 @@ func (st *stream) refresh(ctx context.Context) error {
 	if now.Step != nil {
 		s.stepped(now.Step.Key)
 	}
-	if list := strings.Join(turns, ", "); list != s.turns {
-		s.turns = list
-		if list != "" {
-			s.emit(etui.Event{Progress: "a model is working: " + list})
+	// Nothing is at work once the run has ended.
+	if now.Ended {
+		turns, s.commands = nil, nil
+	}
+	for i := range s.commands {
+		c := &s.commands[i]
+		if c.waits && !queued[c.run] {
+			c.since = time.Now() // it has its slot now
+		}
+		c.waits = queued[c.run]
+	}
+	if line := s.atWork(turns); line != s.turns {
+		s.turns = line
+		switch {
+		case line != "":
+			s.emit(etui.Event{Progress: line})
+		case !now.Ended:
+			s.emit(etui.Event{Progress: "no model or command is running"})
 		}
 	}
 	// Said after the models at work, so that the line that stays is the one
@@ -378,18 +533,18 @@ func (st *stream) refresh(ctx context.Context) error {
 }
 
 // waiting says which pool of slots steps of the runs in of wait for, and who
-// holds it, or "" when none waits or the daemon has no pools.
-func (st *stream) waiting(ctx context.Context, of map[string]bool) (string, error) {
+// holds it, or "" when none waits or the daemon has no pools, and which runs wait.
+func (st *stream) waiting(ctx context.Context, of map[string]bool) (string, map[string]bool, error) {
 	if !slices.Contains(st.c.ops, "pool.list") {
-		return "", nil
+		return "", nil, nil
 	}
 	raw, err := st.c.call(ctx, "pool.list", map[string]string{}, st.take)
 	var refused *apiError
 	switch {
 	case errors.As(err, &refused):
-		return "", nil
+		return "", nil, nil
 	case err != nil:
-		return "", err
+		return "", nil, err
 	}
 	type slot struct {
 		Run    string `json:"run_id"`
@@ -404,11 +559,18 @@ func (st *stream) waiting(ctx context.Context, of map[string]bool) (string, erro
 		} `json:"pools"`
 	}
 	if json.Unmarshal(raw, &list) != nil {
-		return "", nil
+		return "", nil, nil
 	}
 	var said []string
+	queued := map[string]bool{}
 	for _, p := range list.Pools {
-		if !slices.ContainsFunc(p.Waiters, func(w slot) bool { return w.ForOne && of[w.Run] }) {
+		waited := false
+		for _, w := range p.Waiters {
+			if w.ForOne && of[w.Run] {
+				waited, queued[w.Run] = true, true
+			}
+		}
+		if !waited {
 			continue
 		}
 		var by []string
@@ -429,7 +591,7 @@ func (st *stream) waiting(ctx context.Context, of map[string]bool) (string, erro
 		}
 		said = append(said, line)
 	}
-	return strings.Join(said, "; "), nil
+	return strings.Join(said, "; "), queued, nil
 }
 
 // working names what a turn works on, "" when that cannot be told, and says

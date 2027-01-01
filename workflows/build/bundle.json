@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "name": "build",
-  "version": 12,
+  "version": 13,
   "entry": "main.lua",
   "lua_version": "5.5",
   "engine_version": "lua-5.5-v15",
@@ -175,13 +175,13 @@
       "id": "stage-*",
       "kind": "child",
       "repeats": "for each stage",
-      "bundle": "legatus/build-unit@8"
+      "bundle": "legatus/build-unit@9"
     },
     {
       "id": "fix-*",
       "kind": "child",
       "repeats": "for each wave of a round of fixing",
-      "bundle": "legatus/build-unit@8"
+      "bundle": "legatus/build-unit@9"
     },
     {
       "id": "review-*",
@@ -244,7 +244,7 @@
     }
   ],
   "children": [
-    "legatus/build-unit@8",
+    "legatus/build-unit@9",
     "legatus/review@5",
     "legatus/build-draft@2"
   ],

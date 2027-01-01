@@ -246,6 +246,10 @@ func (a *app) ended(err error, w io.Writer) int {
 	if err == nil {
 		return ExitOK
 	}
+	var code exited
+	if errors.As(err, &code) {
+		return int(code)
+	}
 	fmt.Fprintf(w, "lgs: error: %v\n", err)
 	var work *run.Error
 	switch {

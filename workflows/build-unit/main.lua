@@ -271,6 +271,11 @@ local function step(name, value)
   return json.decode(ran.stdout.text)
 end
 
+-- Whose commands they are, as the key of a command's step says it for the screen.
+local function whose()
+  return unit
+end
+
 -- The commands of an eval are steps of this run, each in a working copy that one
 -- step makes and another removes. A command that was lost, as with the daemon,
 -- is run again in a new copy: it says nothing about the code.
@@ -330,7 +335,8 @@ local function run_command(c, cwd)
     argv[i] = c.argv[i]
   end
   commands_run = commands_run + 1
-  local answered, lost = workflow.try_activity("run-" .. commands_run, "centurion.check@1", json.encode({
+  local answered, lost = workflow.try_activity("run-" .. commands_run .. ":" .. ending(whose(), 100) .. ": " .. ending(table.concat(c.argv, " "), 120),
+    "centurion.check@1", json.encode({
     name = ending(table.concat(c.argv, " ")):sub(1, 128), argv = json.array(argv), cwd = cwd, env = command_env(),
     deadline_ms = c.deadline_ms, output_bytes = KEPT_BYTES, output_keep = "end", hold_folder = true,
   }), { attempt_timeout_ms = c.deadline_ms + 60000, retry = { max_attempts = 1 }, uses = c.heavy and { heavy = 1 } or nil })

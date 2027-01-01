@@ -70,6 +70,12 @@ changed one asks again. [An update](install.md#what-you-approved-after-an-update
 carries what you approved for Legatus's and Forma's workflows to the new
 release.
 
+Before a build starts, `lgs` says which programs and scripts the project's evals
+run, that what you allow holds for the build on this machine, a program such as
+`make` for every project and a script of a repository for its project only, and
+how to take an allowance back: `lgs centurion grant list`, then `lgs centurion grant
+remove <label>`.
+
 ## What a step is given
 
 Centurion gives each run an empty home, so a step reads nothing of yours by
@@ -128,6 +134,17 @@ The daemon is started when none runs and is held while a command follows. A
 dropped connection or a restarted daemon loses no event. An answer whose reply
 is lost is sent again and counted once.
 
+The line under the run says which models work and which commands run, and for how
+long. A command that waits for a slot is not among them: the line says what it
+waits for.
+
+**When Centurion is stopped** under a run that has not ended, as by `lgs
+centurion serve stop`, also between two turns or while the run waits for you, the
+screen does not start it again, which would take the work up and pay for it. It
+says so, and how to end the run or go on; it goes on by itself once Centurion
+runs. At a question it says only that an answer starts Centurion again, which it
+does. After a crash the screen starts Centurion and goes on.
+
 ## Short names for Forma's commands
 
 Repairing links, bringing pinned links forward and making projects of
@@ -149,6 +166,12 @@ are joined by one space, and a `-` alone, or no words with a pipe, is standard
 input. Give a prompt that starts with a dash, or holds a word that does, in
 quotes after `--`, with `--file`, or on standard input: without quotes, such a
 word further on is read as an option.
+
+`lgs new` ends with what comes next when Forma ended well: `lgs build`, or what
+is open first, each with the command that helps. A
+repository that `lgs new` itself made has no commit, and a build starts from one:
+`lgs` makes it, with nothing in it and your git identity. A repository that was
+there before is left as it is.
 
 `FORMA_PLANAR` is set to the install's Planar, unless you set it or Forma's
 settings file has a `planar` line. A Forma without the command is refused
@@ -280,7 +303,9 @@ run was given: `lgs`, and the programs the commands of the project's design
 name. The first time a project's build names one, Centurion asks you to allow
 it, before anything is planned. [An update](install.md#what-you-approved-after-an-update)
 carries your yes to the new build; you are asked again only for what it did not
-hold, or for a build workflow you changed yourself.
+hold, or for a build workflow you changed yourself. Your yes to a program holds
+for every project: one already allowed for another project is not asked again.
+A script of a repository is allowed for its project only.
 A script of a repository, such as `./scripts/check`, is allowed by its path, for
 that project and repository: it can change with each build, and runs as the
 build left it. `claude` and `codex` cannot be a command.

@@ -127,7 +127,7 @@ func TestWhatStopsABuildEarly(t *testing.T) {
 	b.d.Open = []string{"app.which"}
 	b.d.Save(t, b.design)
 	code, out := b.run(b.code, "build", "app")
-	for _, want := range []string{"app.which", "nothing is built", "Forma's queue", "'forma'"} {
+	for _, want := range []string{"app.which", "nothing is built", "lgs forma queue --project app"} {
 		if code != ExitFailed || !strings.Contains(out, want) {
 			t.Error(code, "no", want, "in", out)
 		}

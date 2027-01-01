@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -97,10 +98,19 @@ func TestBuildWithTheRealPrograms(t *testing.T) {
 	if branches() != "" || w.head(repo) != head {
 		t.Fatal("written before the approval: " + branches())
 	}
+	note := regexp.MustCompile(`\(To make one a part's check: [^)]*\)`).FindString(flat(term.Text()))
 	decide(term, false, "not yet")
 	allowedThen(t, term, "you did not approve: not yet")
 	if turns, err := fakehost.Budgets(w.root); err != nil || len(turns) != 0 || branches() != "" {
 		t.Fatal(turns, err, branches())
+	}
+	// What is said of the eval that no build runs names commands, and they run.
+	commands := quoted.FindAllStringSubmatch(note, -1)
+	if len(commands) != 2 {
+		t.Fatalf("the commands in %q: %q", note, commands)
+	}
+	for _, c := range commands {
+		w.runsAsPrinted(repo, c[1], nil)
 	}
 
 	term = faketerm.Start(t, w.lgsIn(repo, "build"))

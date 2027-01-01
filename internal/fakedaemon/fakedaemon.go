@@ -58,6 +58,8 @@ type event struct {
 	Sequence int     `json:"sequence"`
 	Type     string  `json:"type"`
 	Command  *string `json:"command_key"`
+	Activity string  `json:"activity_id,omitempty"`
+	At       string  `json:"at,omitempty"`
 }
 
 type follow struct {
@@ -140,6 +142,15 @@ func (d *Daemon) Down() {
 		d.l = nil
 	}
 	d.drop()
+}
+
+// Stopping ends every followed stream as a daemon that is stopped does.
+func (d *Daemon) Stopping() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, f := range d.follows {
+		f.c.send(map[string]any{"type": "end", "id": f.id, "reason": "shutdown"})
+	}
 }
 
 // Drop closes every connection.
@@ -239,8 +250,12 @@ func (d *Daemon) add(id, parent, bundle string, input json.RawMessage) {
 }
 
 func (d *Daemon) event(id, kind, key string) {
+	d.record(id, event{Type: kind}, key)
+}
+
+func (d *Daemon) record(id string, e event, key string) {
 	r := d.runs[id]
-	e := event{Sequence: len(r.events) + 1, Type: kind}
+	e.Sequence = len(r.events) + 1
 	if key != "" {
 		e.Command = &key
 	}
@@ -251,6 +266,13 @@ func (d *Daemon) event(id, kind, key string) {
 			f.c.send(map[string]any{"type": "event", "id": f.id, "data": e})
 		}
 	}
+}
+
+// Activity records an event of one activity of the run, made at the time given.
+func (d *Daemon) Activity(id, kind, key, activity string, at time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.record(id, event{Type: kind, Activity: activity, At: at.UTC().Format("2006-01-02T15:04:05.000Z")}, key)
 }
 
 // Step records an event of the run that names a step.

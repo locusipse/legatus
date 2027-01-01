@@ -49,7 +49,8 @@ func TestAScriptRunsAsTheBuildLeftIt(t *testing.T) {
 		"shelf.model.txt": "x\n", "scripts/check": "#!/bin/sh\ntest -f shelf.model.txt\n"}}})
 	_, repo := w.scripted("echo not yet\nexit 1\n", 60, false)
 	term := w.begin(repo)
-	says(t, term, "asks to be allowed", ":./scripts/check")
+	says(t, term, "asks to be allowed", ":./scripts/check",
+		"the evals of \"desk\" run commands on this machine", "To take one back: 'lgs centurion grant list'")
 	approve(term)
 	term.Wait("Approve to start")
 	approve(term)
@@ -323,7 +324,7 @@ func TestAnUpdateCarriesTheYesToABuildsPrograms(t *testing.T) {
 	}
 	// The next release's build is another one, and needs no more.
 	for file, change := range map[string][2]string{
-		"bundle.json": {`"version": 12`, `"version": 13`},
+		"bundle.json": {`"version": 13`, `"version": 14`},
 		"main.lua":    {"local LOST_TRIES", "-- The next release.\nlocal LOST_TRIES"},
 	} {
 		path := filepath.Join(tree, "workflows", "build", file)

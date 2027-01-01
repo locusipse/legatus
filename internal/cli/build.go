@@ -24,6 +24,7 @@ import (
 	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/route"
 	"github.com/locusipse/legatus/internal/run"
+	"github.com/locusipse/legatus/internal/tool"
 )
 
 type buildArgs struct {
@@ -231,7 +232,7 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	case answer.Refused != "":
 		return fmt.Errorf("%s; nothing was started or changed", answer.Why)
 	case !answer.Committed:
-		return fmt.Errorf("the design has changes that are not committed: commit or restore them in %s, then run lgs build again", p.Folder)
+		return errors.New(build.Uncommitted(p.Folder))
 	}
 	asked, err := t.Asked(ctx, answer)
 	if err != nil {
@@ -263,6 +264,9 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	}
 	switch {
 	case drafts > 0 && len(unmerged) == 0:
+	case len(answer.Units) == 0 && len(unmerged) == 0:
+		a.say("there is nothing to build: %s", build.NoParts(p.Name, p.Folder))
+		return nil
 	case all && drafts == 0:
 		if len(unmerged) == 0 {
 			return a.checkedOut(ctx, c, p.ID, answer, done)
@@ -399,6 +403,9 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	if input["programs"], err = programs(answer, own...); err != nil {
 		return fmt.Errorf("%w; nothing was started or changed", err)
 	}
+	if named := input["programs"].([]string); len(named) > 0 {
+		a.say("%s", allowing(p.Name, named))
+	}
 	// What a draft that was left cost is in this build's limit: it is paid.
 	if err := settle(); err != nil {
 		return err
@@ -406,6 +413,15 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	err = c.Start(ctx, req)
 	a.tidy(ctx, c, t, req, p.ID)
 	return err
+}
+
+// allowing says, before Centurion may ask, why a build of the project wants to
+// run the programs and what allowing them means.
+func allowing(project string, programs []string) string {
+	return fmt.Sprintf("the evals of %s run commands on this machine. If Centurion now asks to allow one of these, that is why: %s. "+
+		"What you allow holds for lgs's build on this machine: a program such as make for every project, a script of a repository for this project only. "+
+		"To take one back: 'lgs centurion grant list', then 'lgs centurion grant remove <label>'.",
+		tool.Quoted(project), tool.Line(strings.Join(programs, ", "), 400))
 }
 
 // programs are what the commands of a build's evals name, as the run is

@@ -168,7 +168,7 @@ func (x *step) plan() (any, error) {
 	case g.Graph != x.u.Graph:
 		return refusal("graph-changed", "the design changed while it was read: run lgs build again")
 	case !x.u.Committed:
-		return refusal("uncommitted", "the design has changes that are not committed: commit or restore them in "+x.u.Project.Folder+", then run lgs build again")
+		return refusal("uncommitted", Uncommitted(x.u.Project.Folder))
 	}
 
 	switch why, err := x.stale(); {
@@ -249,13 +249,25 @@ func (x *step) plan() (any, error) {
 	}
 	Order(todo)
 	waves := Waves(todo)
-	summary := x.summary(waves, again, 0, reasons, repositories, branch, done)
+	// What says how often a command runs, and what no build checks, is left
+	// out where the question has no room for it: it refuses no build.
+	brief := false
+	ask := func(again []*Unit, notAgain int) string {
+		summary := x.summary(waves, again, notAgain, reasons, repositories, branch, done, brief)
+		if len(summary) > maxPlanSummary && !brief {
+			brief = true
+			summary = x.summary(waves, again, notAgain, reasons, repositories, branch, done, brief)
+		}
+		return summary
+	}
+	summary := ask(again, 0)
 	notAgain := 0
 	if len(summary) > maxPlanSummary && x.in.Node != "" {
 		// A part is shorter only when the rest is not run again.
 		part := slices.DeleteFunc(slices.Clone(again), func(u *Unit) bool { return !slices.Contains(x.u.Selected, u.Unit) })
 		notAgain = len(again) - len(part)
-		summary = x.summary(waves, part, notAgain, reasons, repositories, branch, done)
+		brief = false
+		summary = ask(part, notAgain)
 		again = part
 	}
 	if len(summary) > maxPlanSummary {
@@ -632,7 +644,7 @@ func files(ctx context.Context, repo, commit, under string) ([2]int, error) {
 }
 
 // summary is what the person approves, without the cost.
-func (x *step) summary(waves [][]*Unit, again []*Unit, notAgain int, reasons map[string]string, repositories []planRepository, branch string, done []string) string {
+func (x *step) summary(waves [][]*Unit, again []*Unit, notAgain int, reasons map[string]string, repositories []planRepository, branch string, done []string, brief bool) string {
 	built := len(done)
 	if len(waves) == 0 {
 		return nothingToBuild(built)
@@ -737,11 +749,19 @@ func (x *step) summary(waves [][]*Unit, again []*Unit, notAgain int, reasons map
 		}
 	}
 	head = append(head, "")
-	if len(commands) > 0 {
+	switch {
+	case len(commands) > 0 && brief:
 		head = append(head, "These commands of the evals run on this machine as you, with no sandbox, on code a model wrote"+
 			" (those of units built before run again at the end):")
 		head = append(head, commands...)
-	} else {
+	case len(commands) > 0:
+		head = append(head, "These commands of the evals run on this machine as you, with no sandbox, on code a model wrote, when their"+
+			" unit is built or built on, and again at the end:")
+		often := x.often(waves, again, func(e Eval) bool { return missing(e) == "" })
+		for _, c := range commands {
+			head = append(head, fmt.Sprintf("%s  (about %s)", c, count(often[strings.TrimPrefix(c, "  ")], "time")))
+		}
+	default:
 		head = append(head, "No eval names a command.")
 	}
 	if notAgain > 0 {
@@ -776,8 +796,14 @@ func (x *step) summary(waves [][]*Unit, again []*Unit, notAgain int, reasons map
 	few(slices.Sorted(maps.Keys(unmet)), func(id string) string {
 		return fmt.Sprintf("%s needs %s, which this build does not build: it is not run.", id, unmet[id])
 	}, "need a unit this build does not build and are not run")
-	if len(x.u.Unowned) > 0 {
-		head = append(head, fmt.Sprintf("Evals of nodes that are no unit, which no build runs, and which are skipped: %d.", len(x.u.Unowned)), "")
+	if n := len(x.u.Unowned); n > 0 && brief {
+		head = append(head, fmt.Sprintf("Evals of nodes that are no unit, which no build runs, and which are skipped: %d.", n), "")
+	} else if n > 0 {
+		named := x.t.unowned(x.ctx, x.u.Project.Folder, x.u.Unowned[:min(n, maxNamed)])
+		if n > maxNamed {
+			named = append(named, fmt.Sprintf("and %d more", n-maxNamed))
+		}
+		head = append(head, "Not checked by a build, as their nodes are no unit: "+strings.Join(named, "; ")+" "+unownedHelps(x.u.Project.Name), "")
 	}
 	return strings.Join(append(head, lines...), "\n") + "\n\nNothing is merged, pushed or deleted."
 }

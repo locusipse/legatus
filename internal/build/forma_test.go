@@ -41,7 +41,7 @@ func TestTheSpecsAreWrittenThroughLgs(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.Folder = "/p/desk"
-	if why := g.NotGreen("", "desk"); !strings.Contains(why, "Write the specs with 'lgs forma spec /p/desk', and commit them.") {
+	if why := g.NotGreen("", "desk"); !strings.Contains(why, "Run a command of forma named above as 'lgs forma <command> /p/desk'.") {
 		t.Fatal(why)
 	}
 }

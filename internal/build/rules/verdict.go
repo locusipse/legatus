@@ -63,12 +63,12 @@ type Verdict struct {
 
 // Proof is what a review comes to besides its findings.
 type Proof struct {
-	NotShown, Failing, Unknown, Unjudged, NotRun []string
-	Broken                                       []string // units not checked, or failing, with a patched unit they require
-	Open, Unfollowed                             []string // what Forma holds and no finding here is
-	Gone                                         []GoneUnit
-	Cut                                          int               // blocking findings that were found and are not here
-	Unasked                                      map[string]string // by finding ID, how one no reviewer is asked of leaves
+	NotShown, Failing, Unknown, Unjudged, NotRun, Unowned []string
+	Broken                                                []string // units not checked, or failing, with a patched unit they require
+	Open, Unfollowed                                      []string // what Forma holds and no finding here is
+	Gone                                                  []GoneUnit
+	Cut                                                   int               // blocking findings that were found and are not here
+	Unasked                                               map[string]string // by finding ID, how one no reviewer is asked of leaves
 }
 
 // ReviewSaid words a review of these findings, the blocking first, of which
@@ -170,7 +170,12 @@ func ReviewSaid(findings []Finding, listed int, e Proof) Verdict {
 		v.Lines = append(v.Lines, fmt.Sprintf("%d more findings are not listed.", over))
 	}
 	if len(e.Unjudged) > 0 {
-		v.Lines = append(v.Lines, "These evals are judged, and no judgement of the code as it is stands: "+strings.Join(Capped(e.Unjudged), ", "))
+		v.Lines = append(v.Lines, "These evals are judged, and no judgement of the code as it is stands, as after a patch or a later change "+
+			"of what was judged: "+strings.Join(Capped(e.Unjudged), ", ")+". None was found wrong. No command judges them again: "+
+			"the judge reads them when their unit is built again, as after a change of its design.")
+	}
+	if len(e.Unowned) > 0 {
+		v.Lines = append(v.Lines, "No build runs these evals, as their nodes are no unit, and none has a result: "+strings.Join(e.Unowned, "; "))
 	}
 	if len(e.NotRun) > 0 {
 		v.Lines = append(v.Lines, "These evals cannot be run, and are not checked: "+strings.Join(Capped(e.NotRun), ", "))

@@ -176,7 +176,7 @@ func TestWhatTheDesignMustSayIsAskedInForma(t *testing.T) {
 	if err == nil {
 		t.Error("built with open questions:", string(out))
 	}
-	holds(t, flat(string(out)), p.Name, "Forma's queue")
+	holds(t, flat(string(out)), p.Name, "lgs forma queue --project desk")
 	if len(w.records(folder)) != 3 {
 		t.Error(w.records(folder))
 	}

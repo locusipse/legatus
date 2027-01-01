@@ -637,7 +637,7 @@ func TestNotGreenIsNotPlanned(t *testing.T) {
 	b.save()
 	got := b.plan("model")
 	refusedAs(t, got, "green")
-	if why := got["why"].(string); !strings.Contains(why, "desk.which") || !strings.Contains(why, "Forma's queue") {
+	if why := got["why"].(string); !strings.Contains(why, "desk.which") || !strings.Contains(why, "lgs forma queue --project desk") {
 		t.Fatal(why)
 	}
 }

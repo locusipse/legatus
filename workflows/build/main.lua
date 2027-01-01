@@ -30,7 +30,7 @@
 -- Every read, check and write is done by `lgs step`.
 local wf = require("centurion.workflow")
 
-local UNIT = "legatus/build-unit@8"
+local UNIT = "legatus/build-unit@9"
 local REVIEW = "legatus/review@5"
 local DRAFT = "legatus/build-draft@2"
 local LEAST_COST, MOST_COST = 0.05, 50
@@ -438,6 +438,11 @@ for number, stage in ipairs(plan.stages or {}) do
   end
 end
 
+-- Whose commands they are, as the key of a command's step says it for the screen.
+local function whose()
+  return "on the branch"
+end
+
 local branch = plan.branch or ""
 -- What the judges found of units that were checked after a patch.
 local rejudged = {}
@@ -501,7 +506,8 @@ local function run_command(c, cwd)
     argv[i] = c.argv[i]
   end
   commands_run = commands_run + 1
-  local answered, lost = workflow.try_activity("run-" .. commands_run, "centurion.check@1", json.encode({
+  local answered, lost = workflow.try_activity("run-" .. commands_run .. ":" .. ending(whose(), 100) .. ": " .. ending(table.concat(c.argv, " "), 120),
+    "centurion.check@1", json.encode({
     name = ending(table.concat(c.argv, " ")):sub(1, 128), argv = json.array(argv), cwd = cwd, env = command_env(),
     deadline_ms = c.deadline_ms, output_bytes = KEPT_BYTES, output_keep = "end", hold_folder = true,
   }), { attempt_timeout_ms = c.deadline_ms + 60000, retry = { max_attempts = 1 }, uses = c.heavy and { heavy = 1 } or nil })
@@ -1167,6 +1173,9 @@ if next(committed) ~= nil then
   for _, r in ipairs(plan.repositories) do
     if committed[r.name] then
       say("Look: branch " .. plan.branch .. " of " .. r.name .. ", in " .. r.path)
+      local git = "git -C '" .. r.path .. "' "
+      say("  " .. git .. "log --oneline HEAD.." .. plan.branch .. " lists its commits; " .. git .. "diff HEAD..." .. plan.branch .. " shows the code")
+      say("  " .. (review.ready and "To merge it" or "It is not ready to merge; once it is") .. ": " .. git .. "merge --no-ff " .. plan.branch .. " (do not squash)")
     end
   end
 end
