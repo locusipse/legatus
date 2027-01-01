@@ -427,8 +427,10 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	if backup = cmp.Or(backup, n.unopened); backup != "" && !older(m.Release, old.Release) {
 		closing = append(closing, in.openDatabase(ctx, old, m, n.databases, backup)...)
 	}
-	if in.refusedJoin && backup != "" && old.Release != "" && old.Release != m.Release {
-		closing = append(closing, in.backByHand(n.databases, old.Release, m.Release, backup))
+	// With the same Centurion, going back keeps the database as it is.
+	if in.refusedJoin && backup != "" && old.Release != "" && in.toolsChange(old, m) {
+		closing = append(closing, fmt.Sprintf("lgs cannot go back to release %s after this: the backup from before the update, %s, "+
+			"was made while the store was not joined. The way on is to settle the two homes as printed above", old.Release, backup))
 	}
 	if in.stopped {
 		closing = append(closing, "Centurion's daemon was running before and is stopped: lgs does not start it again")

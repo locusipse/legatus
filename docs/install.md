@@ -320,19 +320,18 @@ well and says why. An update to another Centurion joins it before the backup,
 so that the backup says which Centurion used the database and going back can
 use it; so does an install of the same release. Only the configured database is
 backed up: a second one is joined, and the commands that back it up and bring it
-up to date are printed. Where that is refused, it says before the backup that `lgs` will not go
-back to the earlier release, and after the update it prints the commands that do
-so by hand: they set the database aside, go back and restore the backup with the
-newer Centurion. The runs are then listed, and the daemon cannot start, as
-before the update. For runs that are open in the old home too, and for a program
-that holds the old database, `lgs` words the way out itself: the old home is
-reached with its own program alone, as the new one would bring its database up
-to date. A run that is open in both is cancelled in the new home; it can still
-be finished in the old one. Where nothing is at the other database's path, unfinished
-runs cannot be compared with it: they are counted and the path is named, as no
-other copy of this home may go on with them. With an older Centurion nothing mends it. `check` does not
-try whether the daemon starts for any other reason: Centurion has no command
-that says so without starting one.
+up to date are printed. Where that is refused, it says before the backup that `lgs` will not go back
+to the earlier release, and after the update where the backup lies; the way on
+is to settle the two homes as printed. For runs that are open in the old home
+too, and for a program that holds the old database, `lgs` words the way out
+itself: the old home is reached with its own program alone, as the new one
+would bring its database up to date. A run that is open in both is cancelled
+in the new home; it can still be finished in the old one. Where nothing is at
+the other database's path, unfinished runs cannot be compared with it: they
+are counted and the path is named, as no other copy of this home may go on
+with them. With an older Centurion nothing mends it. `check` does not try
+whether the daemon starts for any other reason: Centurion has no command that
+says so without starting one.
 
 After an update or a going back that replaced only `lgs`, `check` verifies the
 release's files, `share/`, `bin/lgs` and the homes, but not the launchers'
