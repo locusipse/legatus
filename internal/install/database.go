@@ -493,11 +493,7 @@ func (in *Installer) Settle(ctx context.Context) error {
 	if old.Release == in.owedFrom {
 		return nil
 	}
-	if keepsNoFormaTable(old.Release) {
-		if _, err := in.unlistFormaHome(); err != nil {
-			in.say("the workflows of Forma's folder stay listed, which release %s cannot read: %v", old.Release, err)
-		}
-	}
+	in.unlistFormaHome(old.Release)
 	failed := func(err error) error {
 		// bin/lgs may be an older one that knows nothing of this.
 		return fmt.Errorf("release %s is installed, but Centurion's database was not put back; run 'lgs update', then go back again. What stands in the way: %w", old.Release, err)

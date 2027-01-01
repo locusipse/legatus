@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -531,7 +532,8 @@ func TestAFollowedAnswerThatIsCutShort(t *testing.T) {
 		for _, how := range hows {
 			t.Run(at+", "+how, func(t *testing.T) {
 				w, folder, repo, q := answered(t, saysSo())
-				hold := "rm '" + w.root + "/slowly' 2>/dev/null; then echo $PPID >'" + w.root + "/applying'; sleep 3; fi"
+				// The process that holds goes on as forma, or waits for it.
+				hold := "rm '" + w.root + "/slowly' 2>/dev/null; then echo $$ >'" + w.root + "/writer'; echo $PPID >'" + w.root + "/applying'; sleep 3; fi"
 				applies := "if [ \"$1 $2\" = 'change apply' ]; then "
 				w.write("hook-forma", map[string]string{
 					"before the change": applies + "if " + hold + "; fi\n",
@@ -556,18 +558,20 @@ func TestAFollowedAnswerThatIsCutShort(t *testing.T) {
 				}
 				if how == stopped || how == step {
 					term.Exit()
-					for end := time.Now().Add(time.Minute); syscall.Kill(pid, 0) == nil; time.Sleep(100 * time.Millisecond) {
-						if time.Now().After(end) {
-							t.Fatal("the step", pid, "goes on")
-						}
-					}
+					w.gone("the step", pid, time.Minute)
 					if how == step {
 						says(t, term, "Nothing was built", "run lgs build again")
 					}
 					if got := w.commits(repo); got != "shelf.model" {
 						t.Error("built around a change that was cut short:", got)
 					}
-					time.Sleep(4 * time.Second) // the forma of a dead step ends
+					// The forma of a dead step goes on: the next build reads a
+					// half-written design until it has ended.
+					writer, err := strconv.Atoi(strings.TrimSpace(w.run(w.root, "cat", "writer")))
+					if err != nil {
+						t.Fatal(err)
+					}
+					w.gone("forma", writer, 5*time.Minute)
 					term = w.begin(repo)
 					// A change that was put back is drafted and asked again.
 					if strings.Contains(flat(term.Text()), "Decided: "+sayIt) {
@@ -580,6 +584,16 @@ func TestAFollowedAnswerThatIsCutShort(t *testing.T) {
 				says(t, term, "Review: no blocking finding.")
 				w.followed(t, folder, repo, q)
 			})
+		}
+	}
+}
+
+// gone waits until the process pid has ended, for no longer than limit.
+func (w *world) gone(what string, pid int, limit time.Duration) {
+	w.t.Helper()
+	for end := time.Now().Add(limit); syscall.Kill(pid, 0) == nil; time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(end) {
+			w.t.Fatal(what, pid, "goes on")
 		}
 	}
 }

@@ -178,7 +178,7 @@ func (w *walk) link(p, rel string, info fs.FileInfo, followed []string) error {
 	}
 
 	home := resolve(w.m.Home)
-	if within(w.m.Old.Dir, target) || within(home, target) || within(target, home) {
+	if inside(w.m.Old.Dir, target) || inside(home, target) || inside(target, home) {
 		return fmt.Errorf("%s leads to %s, which holds an install; it cannot be copied", p, target)
 	}
 	for _, f := range followed {
