@@ -117,7 +117,8 @@
 - An old install with unfinished runs in any of its databases is not copied,
   also when no daemon is running, and the commands that answer or cancel them
   are printed. With a Centurion without `db rejoin`, runs of a principal other
-  than `local` are not seen. Runs left in backups and in eval databases do not
+  than `local` are not seen; with it, no command to answer such a run is
+  printed, as Centurion may refuse it. Runs left in backups and in eval databases do not
   refuse the move; those databases are named.
 - A moved or copied Centurion store is joined to its database by the move and
   by every update, where Centurion has `db rejoin`, so its daemon starts.
@@ -132,7 +133,7 @@
   update.
 - Copying an old install backs up the copied database and brings it up to date,
   so its runs can be listed at once, and prints the command for each of ctrn's
-  Forma projects.
+  Forma projects, which works whatever the folder is called.
 - An update refused because a client holds Centurion's daemon says who that may
   be.
 - Copying an old install no longer says the old folder may be deleted while a

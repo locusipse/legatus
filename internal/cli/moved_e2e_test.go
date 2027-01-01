@@ -240,6 +240,29 @@ func TestARealMoveIsRefusedUntilEveryRunHasEnded(t *testing.T) {
 	w.runs("second.db")
 }
 
+// A waiting run of another principal: what is printed for it works as printed.
+func TestARealMoveWithAnotherPrincipalsRun(t *testing.T) {
+	w := newMoved(t)
+	w.must(w.inOld("", "--principal", "alice", "run", "start", "wait", "--local"))
+	time.Sleep(time.Second)
+	w.must(w.inOld("", serveStop(w.old, "")...))
+	release := w.release("1", w.next, "")
+
+	said, err := w.lgs(nil, "install", "--from-dir", release, "--copy-from-centurion")
+	if err == nil || !strings.Contains(said, "cannot tell whether it maps alice to one") || strings.Contains(said, "gate approve") {
+		t.Fatal(err, said)
+	}
+	w.follow(said, `see what it asks: +(.+)`)
+	w.follow(said, `if it is no gate: +(.+)`)
+	w.follow(said, `or cancel it: +(.+)`)
+	said, err = w.lgs(nil, "install", "--from-dir", release, "--copy-from-centurion")
+	if err != nil {
+		w.follow(said, `stop its daemon with '(.+)' and`)
+		w.move(release)
+	}
+	w.runs("")
+}
+
 func TestARealMoveWithoutTheOldCenturion(t *testing.T) {
 	w := newMoved(t)
 	if err := os.RemoveAll(filepath.Join(w.old, "bin")); err != nil {

@@ -324,3 +324,24 @@ func TestTheSameReleaseAgainJoinsTheStoreBeforeItBacksUp(t *testing.T) {
 		t.Fatalf("%q\n%s", order, said)
 	}
 }
+
+// While the store is not joined the daemon cannot start, so waiting runs are
+// not said to go on with it.
+func TestWaitingRunsAreNotSaidToGoOnWhileTheStoreIsNotJoined(t *testing.T) {
+	t.Setenv("FAKE_REJOIN", "2")
+	f := newFixture(t)
+	f.install(t, "1", full("1"))
+	db := f.path("centurion/data/centurion.db")
+	write(t, db, "a database")
+	write(t, db+".remembered", "/old/data/centurion.db\n")
+	write(t, db+".refuse", "shared_runs\n")
+	write(t, f.path("centurion/runs.txt"), "R-1  wait  waiting\n")
+	*f.said = nil
+	said := f.closing(t, "2")
+	if !strings.Contains(said, "R-1 wait waiting") || !strings.Contains(said, "lgs started none of them") {
+		t.Fatal(said)
+	}
+	if strings.Contains(said, "next starts") || !strings.Contains(said, "none of them goes on until the store is joined") {
+		t.Error(said)
+	}
+}

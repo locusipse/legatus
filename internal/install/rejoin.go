@@ -36,11 +36,13 @@ func (in *Installer) joinStores(ctx context.Context, further []string) (closing 
 		// A copied store names the database of the old folder. Before the copy
 		// is brought up to date, asking Centurion does not show that.
 		if moving && isFile(d.files()[1]) {
+			in.unjoined = true
 			return append(closing, noDaemon+": the copied store belongs to the database of the old install. "+
 				"This release's Centurion cannot join them; runs can still be listed once it is brought up to date")
 		}
 		if d.present() {
 			if line := in.storeElsewhere(ctx, d); line != "" {
+				in.unjoined = true
 				closing = append(closing, noDaemon+": "+line+". This release's Centurion cannot join them; runs can still be listed")
 			}
 		}
@@ -73,6 +75,7 @@ func (in *Installer) joinStores(ctx context.Context, further []string) (closing 
 		case err != nil:
 			closing = append(closing, "could not ask whether Centurion's store belongs to "+filepath.Clean(database)+": "+err.Error())
 		case r.State == rejoin.Elsewhere:
+			in.unjoined = in.unjoined || database == configured
 			closing = append(closing, noDaemon+" until its store is joined to "+database+", and Centurion refuses:\n  "+
 				in.why(r, database)+"\nThen run 'lgs update'")
 		}
@@ -169,6 +172,11 @@ func (in *Installer) why(r rejoin.Report, database string) string {
 			if !strings.Contains(b.String()+"\n", line+"\n") {
 				b.WriteString(line)
 			}
+		}
+		// gate approve refuses a principal that is no person.
+		if slices.ContainsFunc(r.Shared, func(s rejoin.Shared) bool { return s.Principal != "local" && s.There == "waiting_user" }) {
+			b.WriteString("\n  For a principal other than local no command to answer a gate is printed: Centurion answers one only " +
+				"for a principal that it maps to a person, which lgs cannot tell")
 		}
 		b.WriteString("\n ")
 	} else {

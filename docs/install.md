@@ -240,7 +240,8 @@ keeps no copy or note of its own.
   that made a backup, `lgs` has the new Centurion bring the database up to date
   (`db migrate`). That starts no daemon and no run. The update ends by naming
   the runs that have not ended; they go on when a daemon next starts, such as
-  with `lgs follow <run>`. If the database cannot be opened, the update says
+  with `lgs follow <run>`, and not before a store that
+  [could not be joined](#check) is. If the database cannot be opened, the update says
   where the backup is and how to go back, and `lgs update` run again tries
   again. That also holds when it was cut off after Centurion had written its
   version: `db status` still names what is to be applied, and `lgs check` says

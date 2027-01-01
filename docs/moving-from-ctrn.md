@@ -36,7 +36,10 @@
   (`db rejoin --check`), and the commands of the old install that answer or
   cancel each run are printed. Use those and not the new `centurion` on the old
   folder: it would bring the old database up to date, and the old program could
-  not read it again. When a database cannot be asked about, nothing is
+  not read it again. For a run of a principal other than `local` that waits for
+  a person, no command that answers is printed: Centurion answers a gate only
+  for a principal that it maps to a person, which `lgs` cannot tell. It can be
+  seen and cancelled. When a database cannot be asked about, nothing is
   copied either. A run left in a finished backup
   (`backups/<database>/<number>/`, with its `copy.json`) or in an eval's
   database (with `bundles/eval/` beside it) does not refuse the copy; those are
@@ -49,7 +52,9 @@
   unset it.
 - Is refused while `CENTURION_STORE` is set. The copy takes the store from
   beside its database, and new programs would go on writing to the named one.
-  Where that is another file, it says where to copy it first.
+  Where that is another file, it says where to copy it first, with its `-wal`
+  and `-shm` files; any such files that lie at that place are moved away first,
+  as one left over would damage the copy.
 - Holds the daemon locks while it copies, so none can start.
 - Checks there is room.
 - Copies data and settings into `~/.legatus/centurion`. In `config.toml`,

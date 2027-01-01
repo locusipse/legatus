@@ -264,7 +264,8 @@ func (a *app) ended(err error, w io.Writer) int {
 }
 
 func (a *app) say(format string, args ...any) {
-	fmt.Fprintf(a.stderr, "lgs: "+format+"\n", args...)
+	// What the installer says of lgs itself starts with its name already.
+	fmt.Fprintf(a.stderr, "lgs: %s\n", strings.TrimPrefix(fmt.Sprintf(format, args...), "lgs: "))
 }
 
 func (a *app) pass(name string, args []string) int {

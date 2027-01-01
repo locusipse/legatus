@@ -3,6 +3,7 @@ package migrate
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -622,13 +623,17 @@ func TestTheMoveBringsTheCopiedDatabaseUpToDate(t *testing.T) {
 // The move names the command that brings each of ctrn's Forma projects along.
 func TestTheMoveSaysHowToBringTheFormaProjects(t *testing.T) {
 	f := newFixture(t)
-	f.write("forma-projects.json", `{"default":"app","projects":{"shop":"/srv/my shop","app":"/srv/app","bad":"/srv/a\u001b[2J"}}`)
+	f.write("forma-projects.json", `{"default":"app","projects":{"shop":"/srv/my shop","app":"/srv/app","bad":"/srv/a\u001b[2J","web":"/srv/.Grün web"}}`)
 	said, err := f.installed(f.migration())
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := strings.Index(said, "lgs forma project new --name app /srv/app")
-	shop := strings.Index(said, "lgs forma project new --name shop '/srv/my shop'")
+	// Forma takes no repository name with a space or such, so one is given.
+	app := strings.Index(said, "lgs forma project new --name app --as app /srv/app")
+	shop := strings.Index(said, "lgs forma project new --name shop --as my-shop '/srv/my shop'")
+	if !strings.Contains(said, "--name web --as Gr-n-web '/srv/.Grün web'") {
+		t.Error(said)
+	}
 	if app < 0 || shop < app {
 		t.Error(said)
 	}
@@ -1124,7 +1129,7 @@ func TestTheLastWordsOfACutCopyAreSaidLater(t *testing.T) {
 		return strings.Join(f.said, "\n")
 	}
 	said := tell()
-	for _, want := range []string{"lgs forma project new --name app /src/app", "you may delete it"} {
+	for _, want := range []string{"lgs forma project new --name app --as app /src/app", "you may delete it"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("no %q in:\n%s", want, said)
 		}
@@ -1148,10 +1153,15 @@ func TestTheNewCenturionSaysWhichRunsAreUnfinished(t *testing.T) {
 		t.Fatal("the move went on")
 	}
 	old := "env CENTURION_HOME=" + f.legacy + " " + f.legacy + "/bin/centurion --principal alice --database " + second
-	for _, want := range []string{"1 unfinished run(s)", "nothing was copied", "run-s (waiting_user)", old + " gate approve run-s", old + " run cancel run-s"} {
+	// Only what works for another principal is printed, and why.
+	for _, want := range []string{"1 unfinished run(s)", "nothing was copied", "run-s (waiting_user)", old + " gate list run-s", old + " run cancel run-s",
+		old + " interaction list", "cannot tell whether it maps alice to one"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("no %q in:\n%s", want, err)
 		}
+	}
+	if strings.Contains(err.Error(), old+" gate approve") || strings.Contains(err.Error(), "gate reject run-s") {
+		t.Error(err)
 	}
 	if got := snapshot(t, f.legacy); got != before {
 		t.Fatalf("the old install changed:\n%s\n%s", before, got)
@@ -1300,6 +1310,13 @@ func TestAStoreNamedByTheEnvironmentRefusesTheMove(t *testing.T) {
 		!strings.Contains(err.Error(), "unset CENTURION_STORE") {
 		t.Fatal(err)
 	}
+	// A write-ahead log left beside the place it is copied to would damage it.
+	for _, want := range []string{"first move away " + beside + ", " + beside + "-wal and " + beside + "-shm",
+		"with its -wal and -shm files"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("no %q in:\n%s", want, err)
+		}
+	}
 	f.nothingCopied()
 }
 
@@ -1322,5 +1339,41 @@ func TestTheRefusalNamesTheOldInstallsOwnProgram(t *testing.T) {
 		if !strings.Contains(said, want) {
 			t.Errorf("no %q in:\n%s", want, said)
 		}
+	}
+}
+
+// With LGS_E2E_FORMA, the printed line is run as printed, on a folder that
+// Forma takes no name from.
+func TestTheFormaLineWorksForAFolderWithASpace(t *testing.T) {
+	forma := os.Getenv("LGS_E2E_FORMA")
+	if forma == "" {
+		t.Skip("set LGS_E2E_FORMA")
+	}
+	f := newFixture(t)
+	dir := filepath.Join(f.root, "my app")
+	for _, args := range [][]string{{"init", "-q", dir}, {"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "first"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatal(err, string(out))
+		}
+	}
+	list, err := json.Marshal(map[string]any{"projects": map[string]string{"app": dir}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write("forma-projects.json", string(list))
+	said, err := f.installed(f.migration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, line, found := strings.Cut(said, "lgs forma ")
+	if !found {
+		t.Fatal(said)
+	}
+	line, _, _ = strings.Cut(line, "\n")
+	cmd := exec.Command("/bin/sh", "-c", `"$FORMA" `+line)
+	cmd.Env = append(os.Environ(), "FORMA="+forma, "FORMA_HOME="+filepath.Join(f.root, "forma-home"),
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatal(line, string(out))
 	}
 }

@@ -90,6 +90,8 @@ type Installer struct {
 	// and refusedJoin that Centurion would not join it.
 	joinedStore string
 	refusedJoin bool
+	// unjoined says that the daemon cannot start on the configured database.
+	unjoined bool
 	// GoOn says to install also when the installed workflows do not pass the
 	// check of the release's Centurion. Ask, when set, asks a person that, told
 	// what going on does, and reports a yes.
