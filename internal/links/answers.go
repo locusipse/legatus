@@ -1,6 +1,6 @@
 package links
 
-// The change of the design that follows from an answered question of lgs: a
+// The change of the design that follows from an answered question: a
 // model drafts it, forma tries it, a person accepts it. A decision
 // that cites the question is part of it, and is how the design says that the
 // answer was followed.
@@ -38,7 +38,9 @@ type Answers struct {
 	Project   Project  `json:"project"`
 	Questions []Asked  `json:"questions"`
 	Nodes     []UsedBy `json:"nodes"`
-	LeftOut   []string `json:"left_out"` // the nodes that are too large for the draft
+	LeftOut   []string `json:"left_out"`       // the nodes that are too large for the draft
+	More      int      `json:"more,omitempty"` // the answers that the next draft follows
+	All       []Asked  `json:"-"`              // Questions and those
 	Digest    string   `json:"digest"`
 }
 
@@ -46,7 +48,7 @@ type Answers struct {
 // is nil, whose change is not made, the oldest first.
 func Unfollowed(all []Asked, units []string) (out []Asked) {
 	for _, a := range all {
-		if a.Unfollowed() && (units == nil || slices.ContainsFunc(a.About, func(name string) bool { return slices.Contains(units, name) })) {
+		if a.Unfollowed() && !TooLong(a) && (units == nil || slices.ContainsFunc(a.About, func(name string) bool { return slices.Contains(units, name) })) {
 			out = append(out, a)
 		}
 	}
@@ -55,13 +57,17 @@ func Unfollowed(all []Asked, units []string) (out []Asked) {
 
 // Answers reads what a draft is made from.
 func (t Tools) Answers(ctx context.Context, ref string, units []string) (Answers, error) {
+	return t.answers(ctx, ref, units, t.Answered)
+}
+
+func (t Tools) answers(ctx context.Context, ref string, units []string, list func(context.Context, Project) ([]Asked, error)) (Answers, error) {
 	out := Answers{Questions: []Asked{}, Nodes: []UsedBy{}}
 	p, err := t.project(ctx, ref)
 	if err != nil {
 		return out, err
 	}
 	out.Project, out.Label = p, quoted(p.Name)
-	all, err := t.Asked(ctx, p)
+	all, err := list(ctx, p)
 	if err != nil {
 		return out, err
 	}
@@ -70,6 +76,7 @@ func (t Tools) Answers(ctx context.Context, ref string, units []string) (Answers
 		return out, nil
 	}
 	out.Questions = all[:min(len(all), maxAnswers)]
+	out.All, out.More = all, len(all)-len(out.Questions)
 	if err := clean(ctx, p); err != nil {
 		return out, err
 	}
@@ -100,6 +107,32 @@ func first(text string) string {
 	return oneLine(head)
 }
 
+// maxShown is what one question may take of the question that accepts a draft,
+// so that five fit beside the edits.
+const maxShown = 2000
+
+// worded is the first line of a question, called what it is: it may read like a
+// decision.
+func worded(a Asked) string {
+	switch head := first(a.Text); {
+	case head == "":
+		return "Question: " + a.Name
+	case strings.Contains(strings.TrimSpace(a.Text), "\n"):
+		return "Question (its first line): " + head
+	default:
+		return "Question: " + head
+	}
+}
+
+// shown is a question as the person who accepts its draft reads it.
+func shown(a Asked) string {
+	return fmt.Sprintf("\n%s\n  Decided: %s\n  About: %s\n", worded(a), oneLine(a.Answer), strings.Join(a.About, ", "))
+}
+
+// TooLong reports whether an answered question cannot be shown whole beside
+// others, so that no draft follows it.
+func TooLong(a Asked) bool { return len(shown(a)) > maxShown }
+
 // decisions are the edits that write each answer down as a decision that cites
 // its question, the drop that states them, and where.
 func (a Answers) decisions(product string) (text string, edits []Edit, said []statement) {
@@ -107,9 +140,9 @@ func (a Answers) decisions(product string) (text string, edits []Edit, said []st
 	for i, q := range a.Questions {
 		label, answer := fmt.Sprintf("@answer-%d", i+1), oneLine(q.Answer)
 		lines = append(lines, "The answer to "+q.Name+": "+answer)
-		words := first(q.Text) + "\n\nDecided: " + answer + "\n"
+		words := worded(q) + "\n\nDecided: " + answer + "\n"
 		edits = append(edits, Edit{Op: "add", Node: label, Text: &words, Manifest: map[string]any{
-			"kind": "decision", "name": q.Name + "-answer", "parent": product, "about": q.Nodes,
+			"kind": "decision", "name": strings.ReplaceAll(q.Name, ".", "-") + "-" + q.ID[max(len(q.ID)-8, 0):] + "-answer", "parent": product, "about": q.Nodes,
 			"cites": []map[string]string{{"ref": q.ID}}}})
 		said = append(said, statement{Node: label, Part: "node", First: i + 1, Last: i + 1, Words: answer})
 	}
@@ -120,7 +153,11 @@ func (a Answers) summary(x AnswerDraft, rows []string) string {
 	var s strings.Builder
 	fmt.Fprintf(&s, "Change the design of %s to follow what was decided.\n", a.Label)
 	for _, q := range a.Questions {
-		fmt.Fprintf(&s, "\n%s\n  Decided: %s\n  About: %s\n", first(q.Text), oneLine(q.Answer), strings.Join(q.About, ", "))
+		s.WriteString(shown(q))
+	}
+	if a.More > 0 {
+		fmt.Fprintf(&s, "\n%s not in this change: the next draft follows what is left, before the build is planned.\n",
+			plural(a.More, "more answered question is", "more answered questions are"))
 	}
 	s.WriteString("\nEach answer becomes a decision, which the specs of those units hold.\n")
 	if len(rows) == 0 {
@@ -136,6 +173,13 @@ func (a Answers) summary(x AnswerDraft, rows []string) string {
 		"The units it touches are then built again.\n", a.Project.Folder)
 	s.WriteString("\nApproving does this. Rejecting changes nothing and builds nothing; a reason asks for another draft.")
 	return s.String()
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }
 
 // Blocked fails when no draft for the answers could be made a change of the
@@ -167,6 +211,16 @@ func (t Tools) checkAnswers(ctx context.Context, x AnswerDraft) (a Answers, chan
 	a, err := t.Answers(ctx, x.Project, x.Units)
 	if err != nil {
 		return a, change, Checked{}, err
+	}
+	if a.Digest != x.Digest {
+		// A build that was open before lgs drafted what others asked read those
+		// of lgs alone, and did not count what was left.
+		old, err := t.answers(ctx, x.Project, x.Units, t.Asked)
+		if old.More, old.Digest = 0, ""; err == nil && len(old.Questions) > 0 {
+			if old.Digest = digest(old); old.Digest == x.Digest {
+				a = old
+			}
+		}
 	}
 	if len(a.Questions) == 0 || a.Digest != x.Digest {
 		return a, change, Checked{Refused: changed, Stale: true}, nil

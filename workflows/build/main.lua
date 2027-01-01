@@ -147,10 +147,49 @@ end
 -- Whether a drafted change of the design was made and committed.
 local changed = false
 
+-- The answers whose change is made, by name, and those that wait, as last read:
+-- each with how a person settles it without a draft.
+local made_of, waiting = {}, {}
+-- Whether the step that makes a change was lost: it may have been made.
+local cut = false
+
+-- Why nothing is planned, with what of the answers is made and what is not.
+local function answers_end(why)
+  local names, hands = {}, {}
+  for _, each in ipairs(waiting) do
+    -- Of a change that was cut short, its own answers alone are spoken of, and
+    -- nothing is to be done by hand: it may be made.
+    if not cut or each.draft then
+      names[#names + 1] = each.name
+    end
+    if not cut then
+      hands[#hands + 1] = each.hand
+    end
+  end
+  local made = "the change of the design that follows from your answers to " .. table.concat(made_of, ", ") ..
+    " is made and committed"
+  local said
+  if cut then
+    said = (#made_of > 0 and made .. ". " or "") .. "It is not known whether the change of the design that follows from your answers to " ..
+      table.concat(names, ", ") .. " was made: " .. why .. "."
+  elseif #made_of == 0 then
+    said = "the change of the design that follows from what you decided is not made: " .. why ..
+      ". The next lgs build drafts it again."
+  elseif #names == 0 then
+    said = made .. ", but nothing was planned: " .. why .. ". To go on, run lgs build again."
+  else
+    said = made .. ". That for " .. table.concat(names, ", ") .. " is not: " .. why ..
+      ". Run lgs build again, which drafts what is left."
+  end
+  said = "Nothing was built: " .. said .. called(cost)
+  if #hands > 0 then
+    said = said .. "\nTo settle it by hand instead:\n" .. table.concat(hands, "\n")
+  end
+  return said
+end
+
 -- The changes of the design that follow from answered questions. Answers why
--- there is nothing to plan, or nil when every answer is followed. by_hand says
--- how a person settles the answers of the last draft without one.
-local by_hand = ""
+-- there is nothing to plan, or nil when every answer is followed.
 local function follow_answers()
   local feedback, digest, outcome = {}, nil, nil
   for number = 1, DRAFTS + 1 do
@@ -159,10 +198,11 @@ local function follow_answers()
       return read.why
     elseif read.questions == 0 then
       return nil
-    elseif number > DRAFTS then
+    end
+    waiting = read.waiting
+    if number > DRAFTS then
       return outcome or "there are more answers than one build drafts changes for"
     end
-    by_hand = "\n" .. read.by_hand
     if read.digest ~= digest then
       feedback, digest = {}, read.digest
     end
@@ -203,11 +243,21 @@ local function follow_answers()
       if approved then
         local applied = step("follow", { node = input.node, draft = draft }, 900000, true)
         if applied.applied == nil then
+          cut = true
           return "the change was cut short (" .. applied.why .. "): run lgs build again, which puts back what is half made"
         elseif not applied.applied then
           return applied.why
         end
         outcome, changed = nil, true
+        local left = {}
+        for _, each in ipairs(waiting) do
+          if each.draft then
+            made_of[#made_of + 1] = each.name
+          else
+            left[#left + 1] = each
+          end
+        end
+        waiting = left
       else
         outcome = "you did not accept the change"
         if answer.reason == nil or answer.reason == "" then
@@ -225,8 +275,7 @@ if input.drafts then
   if why ~= nil then
     return wf.finish({
       project = input.project, state = "not_started", cost_usd = cost,
-      summary = "Nothing was built: the change of the design that follows from what you decided is not made: " .. why ..
-        ". The next lgs build drafts it again." .. called(cost) .. by_hand,
+      summary = answers_end(why),
     })
   end
 end
