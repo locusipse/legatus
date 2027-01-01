@@ -311,12 +311,18 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	// A moved store is joined first: only then does a backup say which
 	// Centurion used the database.
 	var joined []string
-	// Also over data that an uninstall kept, where no release is recorded.
-	if !in.DatabaseByCaller && in.Import == nil && in.toolsChange(old, m) && !in.goingBack(old, m) {
-		joined = in.joinBeforeBackup(ctx, filepath.Join(root, "centurion", "bin", "centurion"), old)
+	// Also over data that an uninstall kept, where no release is recorded, and
+	// when the same release is installed again after a run that was cut off.
+	if !in.DatabaseByCaller && in.Import == nil && !in.goingBack(old, m) {
+		joined = in.joinBeforeBackup(ctx, filepath.Join(root, "centurion", "bin", "centurion"), old, m)
 	}
 	if !in.DatabaseByCaller {
 		n, err = in.needs(ctx, m.Release, centurionOf(m, in.Platform), installedCenturionOf(old), in.goingBack(old, m), root)
+	}
+	// The same release leaves the database as it is, so trying again at a join
+	// that is refused backs it up no further.
+	if err == nil && n.backup && in.refusedJoin && old.Release == m.Release {
+		n.backup = unapplied(in.installedCenturion(ctx, n.databases, "--json", "db", "status"))
 	}
 	unquiet := func() {}
 	backup := ""
@@ -421,7 +427,7 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	if backup = cmp.Or(backup, n.unopened); backup != "" && !older(m.Release, old.Release) {
 		closing = append(closing, in.openDatabase(ctx, old, m, n.databases, backup)...)
 	}
-	if in.refusedJoin && backup != "" && old.Release != "" {
+	if in.refusedJoin && backup != "" && old.Release != "" && old.Release != m.Release {
 		closing = append(closing, in.backByHand(n.databases, old.Release, m.Release, backup))
 	}
 	if in.stopped {

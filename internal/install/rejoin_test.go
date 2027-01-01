@@ -187,7 +187,8 @@ func TestTheWayOutNamesTheOldHomesOwnProgram(t *testing.T) {
 	write(t, db, "a database")
 	write(t, db+".remembered", remembered+"\n")
 	write(t, db+".refuse", "shared_runs\n")
-	write(t, db+".shared", `[{"id":"run-a","workflow":"build","version":2,"principal":"alice","here":"waiting_user","there":"pending"}]`)
+	write(t, db+".shared", `[{"id":"run-a","workflow":"build","version":2,"principal":"alice","here":"waiting_user","there":"pending"},`+
+		`{"id":"run-b","workflow":"build","version":2,"principal":"local","here":"pending","there":"waiting_user"}]`)
 	said := func() string {
 		t.Helper()
 		in := f.installer(releaseDir(t, "1", full("1")))
@@ -213,7 +214,8 @@ func TestTheWayOutNamesTheOldHomesOwnProgram(t *testing.T) {
 	}
 	got = said()
 	for _, want := range []string{here, "env CENTURION_HOME=" + old + " " + old + "/bin/centurion --database " + remembered,
-		"Do not use the new centurion on " + old} {
+		"Do not use the new centurion on " + old,
+		remembered + " --principal alice run list\n", remembered + " --principal local gate list run-b\n"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no %q in:\n%s", want, got)
 		}
@@ -282,5 +284,37 @@ func TestARefusedJoinSaysHowToGoBackByHand(t *testing.T) {
 		if !strings.Contains(said, want) {
 			t.Errorf("no %q in:\n%s", want, said)
 		}
+	}
+}
+
+// A run that was cut off installs the same release again: the store is still
+// joined before the backup.
+func TestTheSameReleaseAgainJoinsTheStoreBeforeItBacksUp(t *testing.T) {
+	t.Setenv("FAKE_REJOIN", "2")
+	f := newFixture(t)
+	f.install(t, "2", full("2"))
+	db := f.path("centurion/data/centurion.db")
+	write(t, db, "a database")
+	write(t, db+".remembered", "/old/data/centurion.db\n")
+	if err := os.Remove(f.path("centurion/order")); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	f.install(t, "2", full("2"))
+	if order := read(t, f.path("centurion/order")); !strings.HasPrefix(order, "rejoin "+db+"\nbackup\n") {
+		t.Fatalf("%q", order)
+	}
+
+	// Refused, trying again backs the unchanged database up no further.
+	write(t, db+".remembered", "/old/data/centurion.db\n")
+	write(t, db+".refuse", "shared_runs\n")
+	write(t, db+".used", "unknown\n")
+	if err := os.Remove(f.path("centurion/order")); err != nil {
+		t.Fatal(err)
+	}
+	*f.said = nil
+	f.install(t, "2", full("2"))
+	order, _ := os.ReadFile(f.path("centurion/order"))
+	if said := strings.Join(*f.said, "\n"); strings.Contains(string(order), "backup") || strings.Contains(said, "will not go back") {
+		t.Fatalf("%q\n%s", order, said)
 	}
 }

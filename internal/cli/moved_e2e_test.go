@@ -282,7 +282,12 @@ func TestARealMoveWithoutTheOldCenturion(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(w.old, "bin")); err != nil {
 		t.Fatal(err)
 	}
-	w.move(w.release("1", w.next, ""))
+	said := w.move(w.release("1", w.next, ""))
+	// The second database is joined and no more: what is printed brings it up
+	// to date, and then its runs are listed.
+	w.follow(said, `To do that: (.+)`)
+	w.must(exec.Command(filepath.Join(w.home, "bin", "centurion"), "--database",
+		filepath.Join(w.home, "centurion", "data", "second.db"), "--daemon", "never", "run", "list"))
 	w.runs("")
 	w.runs("second.db")
 }
@@ -330,6 +335,9 @@ func TestARealUpdateMendsASetupMovedBefore(t *testing.T) {
 					warned > strings.Index(said, "backed up") {
 					t.Fatal(said)
 				}
+				// What is printed for the old home runs there.
+				w.follow(said, `(?m)^ +(env CENTURION_HOME=.+ (?:run list|gate list \S+))$`)
+				w.must(w.inOld("", serveStop(w.old, "")...))
 				w.follow(said, `(?m)^ +(\S+/bin/centurion --database .+ --daemon never run cancel \S+)$`)
 				if said, err = w.lgs(nil, "install", "--from-dir", after); err != nil {
 					t.Fatal(err, said)
@@ -361,7 +369,7 @@ func TestARealUpdateMendsASetupMovedBefore(t *testing.T) {
 // by the next try.
 func TestARealMoveCutBeforeTheStoresAreJoined(t *testing.T) {
 	w := newMoved(t)
-	release := w.release("1", w.next, `case "$*" in *--check*) ;; *"db rejoin") [ -z "${CUT:-}" ] || { kill -KILL $PPID; exit 1; } ;; esac`+"\n")
+	release := w.release("0.5.0", w.next, `case "$*" in *--check*) ;; *"db rejoin") [ -z "${CUT:-}" ] || { kill -KILL $PPID; exit 1; } ;; esac`+"\n")
 	said, err := w.lgs([]string{"CUT=1"}, "install", "--from-dir", release, "--copy-from-centurion")
 	var status syscall.WaitStatus
 	if exit, ok := err.(*exec.ExitError); ok {
@@ -375,6 +383,11 @@ func TestARealMoveCutBeforeTheStoresAreJoined(t *testing.T) {
 	}
 	w.runs("")
 	w.runs("second.db")
+	// The backup was made with the store joined, so going back works.
+	if said, err = w.lgs(nil, "install", "--from-dir", w.release("0.4.0", w.was, "")); err != nil {
+		t.Fatal(err, said)
+	}
+	w.runs("")
 }
 
 // A store the environment names is not in the folder that is copied.

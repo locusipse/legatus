@@ -68,6 +68,8 @@
 - Joins the copied store to the database at its new place (`db rejoin`), before
   the backup. Where nothing is at the path the store names, it says that
   unfinished runs could not be compared.
+- Joins every other copied database too, but neither backs it up nor brings it
+  up to date: the commands that do are printed.
 - Backs up the copied database and brings it up to date with Centurion's own
   commands (`db backup`, `db migrate`), so that its runs can be listed. A
   database outside the old install is left as it is.

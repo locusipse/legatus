@@ -318,7 +318,9 @@ the installed Centurion has `db rejoin`, every install and update joins the
 store to the database beside it; when Centurion refuses, the install still ends
 well and says why. An update to another Centurion joins it before the backup,
 so that the backup says which Centurion used the database and going back can
-use it. Where that is refused, it says before the backup that `lgs` will not go
+use it; so does an install of the same release. Only the configured database is
+backed up: a second one is joined, and the commands that back it up and bring it
+up to date are printed. Where that is refused, it says before the backup that `lgs` will not go
 back to the earlier release, and after the update it prints the commands that do
 so by hand: they set the database aside, go back and restore the backup with the
 newer Centurion. The runs are then listed, and the daemon cannot start, as

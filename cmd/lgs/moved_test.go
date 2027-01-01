@@ -77,3 +77,51 @@ func TestTheNextUpdateJoinsEveryCopiedDatabase(t *testing.T) {
 		}
 	}
 }
+
+// A second database of the old install is joined and no more, and the move
+// says so, with what to run.
+func TestAMoveSaysThatASecondDatabaseIsOnlyJoined(t *testing.T) {
+	m := shortMachine(t)
+	m.env = append(m.env, "FAKE_REJOIN=1")
+	old := m.oldInstall()
+	for _, name := range []string{"centurion.db", "second.db"} {
+		path := filepath.Join(old, "data", name)
+		m.database(path)
+		m.write(path+".remembered", path+"\n")
+	}
+	m.publish("1", fake.Standard("1"))
+	second := filepath.Join(m.legatus, "centurion", "data", "second.db")
+	cli := "'" + filepath.Join(m.legatus, "bin", "centurion") + "' --database '" + second + "' --daemon never db "
+	r := m.bootstrap("--from-dir", m.release, "--copy-from-centurion")
+	expect(t, r, 0, second+" is not backed up or brought up to date", cli+"backup && "+cli+"migrate")
+	if strings.Contains(r.err, filepath.Join(m.legatus, "centurion", "data", "centurion.db")+" is not backed up") {
+		t.Error(r.err)
+	}
+}
+
+// With a Centurion that cannot join a copied store, the move itself says that
+// its background service cannot start.
+func TestAMoveWithACenturionThatCannotJoinSaysSo(t *testing.T) {
+	m := shortMachine(t)
+	old := m.oldInstall()
+	m.database(filepath.Join(old, "data", "centurion.db"))
+	m.database(filepath.Join(old, "data", "centurion-store.db"))
+	m.publish("1", fake.Standard("1"))
+	expect(t, m.bootstrap("--from-dir", m.release, "--copy-from-centurion"), 0,
+		"background service cannot start", "cannot join")
+}
+
+// database writes a SQLite file at path.
+func (m *machine) database(path string) {
+	m.t.Helper()
+	db, err := sql.Open("sqlite3", "file:"+path)
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	if _, err := db.Exec("CREATE TABLE IF NOT EXISTS t(v TEXT)"); err != nil {
+		m.t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		m.t.Fatal(err)
+	}
+}

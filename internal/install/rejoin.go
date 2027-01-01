@@ -10,6 +10,7 @@ import (
 
 	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/rejoin"
+	"github.com/locusipse/legatus/internal/release"
 	"github.com/locusipse/legatus/internal/service"
 	"github.com/locusipse/legatus/internal/textual"
 	"github.com/locusipse/legatus/internal/tool"
@@ -28,8 +29,16 @@ func (in *Installer) joinStores(ctx context.Context, further []string) (closing 
 		return nil
 	}
 	program := in.path("current", "centurion", "bin", "centurion")
+	// A move that copied: a second database is joined and no more.
+	moving := in.Import != nil && len(in.Import.Joins()) > 0
 	if !rejoin.Offered(ctx, program, home) {
 		d := databases{Name: configured}
+		// A copied store names the database of the old folder. Before the copy
+		// is brought up to date, asking Centurion does not show that.
+		if moving && isFile(d.files()[1]) {
+			return append(closing, noDaemon+": the copied store belongs to the database of the old install. "+
+				"This release's Centurion cannot join them; runs can still be listed once it is brought up to date")
+		}
 		if d.present() {
 			if line := in.storeElsewhere(ctx, d); line != "" {
 				closing = append(closing, noDaemon+": "+line+". This release's Centurion cannot join them; runs can still be listed")
@@ -49,8 +58,13 @@ func (in *Installer) joinStores(ctx context.Context, further []string) (closing 
 			if r, err = rejoin.Join(ctx, program, home, database); err == nil && r.Refusal == nil {
 				in.say("joined Centurion's store to %s", database)
 				closing = append(closing, uncompared(r, database)...)
+				if database != configured {
+					closing = append(closing, in.onlyJoined(database))
+				}
 				continue
 			}
+		} else if err == nil && moving && database != configured && r.Refusal == nil {
+			closing = append(closing, in.onlyJoined(database))
 		}
 		if err == nil {
 			closing = append(closing, uncompared(r, database)...)
@@ -69,7 +83,7 @@ func (in *Installer) joinStores(ctx context.Context, further []string) (closing 
 // joinBeforeBackup has the centurion of the release being installed join the
 // configured database's store, while the database is still as the installed one
 // left it. What is refused is said here, and in full once the release is in.
-func (in *Installer) joinBeforeBackup(ctx context.Context, program string, old manifest.Manifest) (closing []string) {
+func (in *Installer) joinBeforeBackup(ctx context.Context, program string, old manifest.Manifest, m release.Manifest) (closing []string) {
 	database, r, ok := in.checkJoin(ctx, program)
 	if !ok {
 		return nil
@@ -85,7 +99,7 @@ func (in *Installer) joinBeforeBackup(ctx context.Context, program string, old m
 	}
 	in.refusedJoin = true
 	// With no release recorded there is none to go back to.
-	if !in.warnedBack && old.Release != "" {
+	if !in.warnedBack && old.Release != "" && in.toolsChange(old, m) {
 		in.say("%s", noGoingBack(old, database, r))
 	}
 	return nil
@@ -144,7 +158,19 @@ func (in *Installer) why(r rejoin.Report, database string) string {
 	}
 	b.WriteString("\n  Such a run cannot go on here after a move: start it anew here")
 	if was != "" {
-		b.WriteString(", or finish it in the old home with that home's own program:\n    " + was + "\n ")
+		b.WriteString(", or finish it in the old home with that home's own program:")
+		for _, s := range r.Shared {
+			// A run that waits for a person is answered at its gate.
+			show := "run list"
+			if s.There == "waiting_user" {
+				show = "gate list " + textual.ShellWord(textual.Line(s.ID, 80))
+			}
+			line := "\n    " + was + " --principal " + textual.ShellWord(textual.Line(s.Principal, 80)) + " " + show
+			if !strings.Contains(b.String(), line+"\n") {
+				b.WriteString(line)
+			}
+		}
+		b.WriteString("\n ")
 	} else {
 		b.WriteString(".")
 	}
@@ -181,6 +207,14 @@ func within(path, dir string) bool {
 	}
 	rel, err := filepath.Rel(resolved(dir), resolved(path))
 	return err == nil && filepath.IsLocal(rel)
+}
+
+// onlyJoined says of a second database that nothing more was done to it, and
+// what brings it up to date.
+func (in *Installer) onlyJoined(database string) string {
+	command := quoted(in.path("bin", "centurion")) + " --database " + quoted(database) + " --daemon never db "
+	return database + " is not backed up or brought up to date, so its runs may not be listed yet. To do that: " +
+		command + "backup && " + command + "migrate"
 }
 
 // uncompared warns of open runs that Centurion could compare with no other
