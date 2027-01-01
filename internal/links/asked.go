@@ -41,6 +41,16 @@ var (
 // Asked lists what lgs asked of a project, in the order of Forma's IDs, which
 // is that of time. Changed is not filled in.
 func (t Tools) Asked(ctx context.Context, p Project) ([]Asked, error) {
+	return t.asked(ctx, p, false)
+}
+
+// Answered lists every answered question of a project, in that order: what lgs
+// asked, and what else did, such as forma intake.
+func (t Tools) Answered(ctx context.Context, p Project) ([]Asked, error) {
+	return t.asked(ctx, p, true)
+}
+
+func (t Tools) asked(ctx context.Context, p Project, every bool) ([]Asked, error) {
 	var all struct {
 		Nodes []struct {
 			ID   string `json:"id"`
@@ -53,7 +63,7 @@ func (t Tools) Asked(ctx context.Context, p Project) ([]Asked, error) {
 	}
 	out := []Asked{}
 	for _, n := range all.Nodes {
-		if n.Kind != Question && n.Kind != Proposed || !askedName.MatchString(n.Name) {
+		if n.Kind != Question && (every || n.Kind != Proposed) || !every && !askedName.MatchString(n.Name) {
 			continue
 		}
 		var r struct {
@@ -72,7 +82,7 @@ func (t Tools) Asked(ctx context.Context, p Project) ([]Asked, error) {
 			return nil, fmt.Errorf("unrecognized answer of forma query record for %s", n.ID)
 		}
 		a := r.Records[0].Asked
-		if a.Kind == Question && !slices.Contains(a.Options, LeaveDesign) {
+		if every && a.Status != "answered" || !every && a.Kind == Question && !slices.Contains(a.Options, LeaveDesign) {
 			continue
 		}
 		a.About, a.Nodes = []string{}, []string{}

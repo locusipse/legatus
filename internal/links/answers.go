@@ -1,6 +1,6 @@
 package links
 
-// The change of the design that follows from an answered question of lgs: a
+// The change of the design that follows from an answered question: a
 // model drafts it, forma tries it, a person accepts it. A decision
 // that cites the question is part of it, and is how the design says that the
 // answer was followed.
@@ -39,6 +39,7 @@ type Answers struct {
 	Questions []Asked  `json:"questions"`
 	Nodes     []UsedBy `json:"nodes"`
 	LeftOut   []string `json:"left_out"` // the nodes that are too large for the draft
+	More      int      `json:"more"`     // the answers that the next draft follows
 	Digest    string   `json:"digest"`
 }
 
@@ -61,7 +62,7 @@ func (t Tools) Answers(ctx context.Context, ref string, units []string) (Answers
 		return out, err
 	}
 	out.Project, out.Label = p, quoted(p.Name)
-	all, err := t.Asked(ctx, p)
+	all, err := t.Answered(ctx, p)
 	if err != nil {
 		return out, err
 	}
@@ -70,6 +71,7 @@ func (t Tools) Answers(ctx context.Context, ref string, units []string) (Answers
 		return out, nil
 	}
 	out.Questions = all[:min(len(all), maxAnswers)]
+	out.More = len(all) - len(out.Questions)
 	if err := clean(ctx, p); err != nil {
 		return out, err
 	}
@@ -109,7 +111,7 @@ func (a Answers) decisions(product string) (text string, edits []Edit, said []st
 		lines = append(lines, "The answer to "+q.Name+": "+answer)
 		words := first(q.Text) + "\n\nDecided: " + answer + "\n"
 		edits = append(edits, Edit{Op: "add", Node: label, Text: &words, Manifest: map[string]any{
-			"kind": "decision", "name": q.Name + "-answer", "parent": product, "about": q.Nodes,
+			"kind": "decision", "name": strings.ReplaceAll(q.Name, ".", "-") + "-answer", "parent": product, "about": q.Nodes,
 			"cites": []map[string]string{{"ref": q.ID}}}})
 		said = append(said, statement{Node: label, Part: "node", First: i + 1, Last: i + 1, Words: answer})
 	}
@@ -121,6 +123,10 @@ func (a Answers) summary(x AnswerDraft, rows []string) string {
 	fmt.Fprintf(&s, "Change the design of %s to follow what was decided.\n", a.Label)
 	for _, q := range a.Questions {
 		fmt.Fprintf(&s, "\n%s\n  Decided: %s\n  About: %s\n", first(q.Text), oneLine(q.Answer), strings.Join(q.About, ", "))
+	}
+	if a.More > 0 {
+		fmt.Fprintf(&s, "\n%s not in this change: the next draft follows what is left, before the build is planned.\n",
+			plural(a.More, "more answered question is", "more answered questions are"))
 	}
 	s.WriteString("\nEach answer becomes a decision, which the specs of those units hold.\n")
 	if len(rows) == 0 {
@@ -136,6 +142,13 @@ func (a Answers) summary(x AnswerDraft, rows []string) string {
 		"The units it touches are then built again.\n", a.Project.Folder)
 	s.WriteString("\nApproving does this. Rejecting changes nothing and builds nothing; a reason asks for another draft.")
 	return s.String()
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }
 
 // Blocked fails when no draft for the answers could be made a change of the

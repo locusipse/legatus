@@ -741,7 +741,12 @@ Then run `lgs build` again:
 - **A change accepted**: its units are stale. They are built again and the whole
   branch is reviewed.
 - **Any other answer**: before anything is planned, a model with no tool drafts
-  the change of the design that follows. Forma tries it, and you see it and
+  the change of the design that follows. This holds for every answered question
+  of the units being built, also one that `lgs` did not ask, such as one of
+  Forma's intake; one that a decision already cites is left alone. A draft
+  follows five answers, the oldest first, and says how many wait; with more than
+  fifteen, run `lgs build` again for the rest. The draft writes no missing check:
+  a design with a gap is refused before anything is drafted. Forma tries it, and you see it and
   accept it. Forma then makes it in one commit, with a decision that cites the
   question and with the specs. A spec it would write that is not committed, and
   holds something else than it would write, stops it: commit or restore it. What

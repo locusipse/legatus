@@ -239,12 +239,16 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		return err
 	}
 	// An answer whose change is not made comes first: what is built follows it.
-	drafts := answer.Unfollowed(node, asked)
-	for _, line := range build.Undecided(asked, p.Folder) {
+	questions, err := t.Answered(ctx, answer)
+	if err != nil {
+		return err
+	}
+	drafts := answer.Unfollowed(node, questions)
+	for _, line := range build.Undecided(questions, p.Folder) {
 		a.say("%s", line)
 	}
 	if node != "" {
-		if line := answer.Elsewhere(asked); line != "" {
+		if line := answer.Elsewhere(questions); line != "" {
 			a.say("%s", line)
 		}
 	}

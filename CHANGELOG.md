@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Every answered question reaches the design.** `lgs build` drafts the change
+  that follows from it, whoever asked, such as Forma's intake, five answers a
+  draft, and asks you to accept it before it plans.
 - **From an idea to a build by what the screens say.** `lgs new` ends with the
   next step and makes the first commit of a repository it made; a design that is
   not green says of each thing what is missing and which command helps.
