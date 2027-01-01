@@ -5,6 +5,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,15 +33,17 @@ func TestNewEndsWithWhatIsOpen(t *testing.T) {
 	}
 }
 
-// A queue that is run through lgs ends with the next step.
-func TestTheQueueEndsWithTheNextStep(t *testing.T) {
+// `lgs forma queue` is Forma's command: `lgs` adds no line of its own to it.
+func TestTheQueueIsHandedOverAsItIs(t *testing.T) {
 	w := newInstall(t, fakehost.Replies{})
 	_, repo := w.shelf(part{name: "model"})
 	out, err := w.lgsIn(repo, "forma", "queue", "--project", "desk").CombinedOutput()
 	if err != nil {
 		t.Fatal(err, string(out))
 	}
-	holds(t, string(out), "lgs: next: 'lgs build --project desk'")
+	if strings.Contains(string(out), "lgs: ") {
+		t.Errorf("lgs added to what forma said:\n%s", out)
+	}
 }
 
 // A person who stops Centurion under an open build stops it: the screen starts

@@ -419,7 +419,7 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 // run the programs and what allowing them means.
 func allowing(project string, programs []string) string {
 	return fmt.Sprintf("the evals of %s run commands on this machine. If Centurion now asks to allow one of these, that is why: %s. "+
-		"What you allow holds for lgs's build on this whole machine: another project that names the same program is not asked again. "+
+		"What you allow holds for lgs's build on this machine: a program such as make for every project, a script of a repository for this project only. "+
 		"To take one back: 'lgs centurion grant list', then 'lgs centurion grant remove <label>'.",
 		tool.Quoted(project), tool.Line(strings.Join(programs, ", "), 400))
 }

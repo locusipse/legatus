@@ -1,7 +1,6 @@
 package cli
 
-// What comes after a command of forma that made or worked a design: `lgs
-// build`, or what is open before it.
+// What comes after `lgs new`: `lgs build`, or what is open before it.
 
 import (
 	"context"
@@ -18,21 +17,18 @@ type exited int
 
 func (e exited) Error() string { return "forma failed" }
 
-// next says what follows for the project ref names, or for that of this folder.
-// What cannot be read is not said: forma has said its own.
-func (a *app) next(ctx context.Context, ref string) {
+// next says what follows for the project of this folder. What cannot be read is
+// not said: forma has said its own.
+func (a *app) next(ctx context.Context) {
 	t, err := buildTools()
 	if err != nil {
 		return
 	}
-	p, err := t.Find(ctx, ref)
+	p, err := t.Find(ctx, "")
 	if err != nil {
 		return
 	}
-	command := "'lgs build'"
-	if ref != "" {
-		command = "'lgs build --project " + build.Word(ref) + "'"
-	}
+	const command = "'lgs build'"
 	g, err := t.Green(ctx, p.Folder, "")
 	switch {
 	case err != nil:
@@ -58,47 +54,29 @@ func (a *app) next(ctx context.Context, ref string) {
 	}
 }
 
-// helps reports whether args ask a command for its usage, or for something that
-// is no work on the design.
-func helps(args []string, more ...string) bool {
+// helps reports whether args ask a command for its usage.
+func helps(args []string) bool {
 	return slices.ContainsFunc(args, func(x string) bool {
 		name, _, _ := strings.Cut(strings.TrimLeft(x, "-"), "=")
-		return strings.HasPrefix(x, "-") && (name == "h" || name == "help" || slices.Contains(more, name))
+		return strings.HasPrefix(x, "-") && (name == "h" || name == "help")
 	})
 }
 
 // formaThen runs forma in this terminal and, when it ended well, says what
 // follows. It returns forma's failure as its exit code.
-func (a *app) formaThen(ctx context.Context, forma string, argv []string, ref string, after func()) error {
+func (a *app) formaThen(ctx context.Context, forma string, argv []string, after func()) error {
 	run, release := a.interrupts(forma)
 	defer release()
 	code, err := run(argv)
 	if err != nil {
 		return err
 	}
-	if after != nil {
-		after()
-	}
+	after()
 	if code != 0 {
 		return exited(code)
 	}
-	a.next(ctx, ref)
+	a.next(ctx)
 	return nil
-}
-
-// projectOf is the project that args of `forma queue` name, or "".
-func projectOf(args []string) string {
-	for i, x := range args {
-		name, value, given := strings.Cut(strings.TrimLeft(x, "-"), "=")
-		switch {
-		case !strings.HasPrefix(x, "-") || name != "project":
-		case given:
-			return value
-		case i+1 < len(args):
-			return args[i+1]
-		}
-	}
-	return ""
 }
 
 // firstCommit commits once, with nothing in it, in a repository that `lgs new`

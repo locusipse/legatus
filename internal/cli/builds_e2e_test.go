@@ -192,6 +192,8 @@ func TestTheProgressOfABuildNamesItsUnits(t *testing.T) {
 			continue
 		}
 		said++
+		// The commands that run beside the models follow on the same line.
+		models, _, _ = strings.Cut(models, "; running: ")
 		for _, model := range strings.Split(models, ", ") {
 			if model == "the review (claude sonnet)" {
 				reviewing = true

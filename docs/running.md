@@ -71,8 +71,9 @@ carries what you approved for Legatus's and Forma's workflows to the new
 release.
 
 Before a build starts, `lgs` says which programs and scripts the project's evals
-run, that what you allow holds for the build on this whole machine, and how to
-take an allowance back: `lgs centurion grant list`, then `lgs centurion grant
+run, that what you allow holds for the build on this machine, a program such as
+`make` for every project and a script of a repository for its project only, and
+how to take an allowance back: `lgs centurion grant list`, then `lgs centurion grant
 remove <label>`.
 
 ## What a step is given
@@ -165,8 +166,8 @@ input. Give a prompt that starts with a dash, or holds a word that does, in
 quotes after `--`, with `--file`, or on standard input: without quotes, such a
 word further on is read as an option.
 
-`lgs new`, and `lgs forma queue`, end with what comes next when Forma ended
-well: `lgs build`, or what is open first, each with the command that helps. A
+`lgs new` ends with what comes next when Forma ended well: `lgs build`, or what
+is open first, each with the command that helps. A
 repository that `lgs new` itself made has no commit, and a build starts from one:
 `lgs` makes it, with nothing in it and your git identity. A repository that was
 there before is left as it is.

@@ -261,7 +261,7 @@ func (a *app) newProject(ctx context.Context, args []string) error {
 	}
 	// Only a repository that this run makes is committed in.
 	_, none := tool.GitRead(ctx, folder, nil, "rev-parse", "--git-dir")
-	return a.formaThen(ctx, forma, argv, "", func() {
+	return a.formaThen(ctx, forma, argv, func() {
 		if none != nil {
 			a.firstCommit(ctx, folder)
 		}

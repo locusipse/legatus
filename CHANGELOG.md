@@ -2,10 +2,9 @@
 
 ## Unreleased
 
-- **From an idea to a build by what the screens say.** `lgs new` and `lgs forma
-  queue` end with the next step; a design that is not green says of each thing
-  what is missing and which command helps; `lgs new` makes the first commit of a
-  repository it made.
+- **From an idea to a build by what the screens say.** `lgs new` ends with the
+  next step and makes the first commit of a repository it made; a design that is
+  not green says of each thing what is missing and which command helps.
 - **A build says more of what it does.** Before it starts: why a program may have
   to be allowed and for what that holds, and about how often each command runs.
   While it runs: the commands and for how long. At its end: how to look at the
