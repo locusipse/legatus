@@ -27,6 +27,7 @@ import (
 	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/release"
 	"github.com/locusipse/legatus/internal/service"
+	"github.com/locusipse/legatus/internal/textual"
 	"github.com/locusipse/legatus/internal/tool"
 )
 
@@ -468,12 +469,19 @@ func (in *Installer) sayAside(d databases, aside string) {
 // byHand is what a person runs to go back with an empty database. lgs moves
 // nothing itself.
 func (in *Installer) byHand(d databases) string {
-	quoted := func(p string) string { return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'" }
+	aside, steps := in.setAside(d)
+	return "To go on with an empty database, paste this, then run the same lgs command again. The first line stops the daemon, also one at work: a model turn under way is lost and still paid, so waiting for the run to end is the safe way. Your runs stay in " + aside +
+		" (to have them again: update, stop the daemon, and move the files back):\n\n    " + strings.Join(steps, " && \\\n    ") + "\n"
+}
+
+// setAside are the commands that stop the daemon and move the database and the
+// store into aside.
+func (in *Installer) setAside(d databases) (aside string, steps []string) {
 	at := time.Now
 	if in.Now != nil {
 		at = in.Now
 	}
-	aside := filepath.Join(filepath.Dir(d.Name), "set-aside-by-hand-"+at().UTC().Format("2006-01-02T150405"))
+	aside = filepath.Join(filepath.Dir(d.Name), "set-aside-by-hand-"+at().UTC().Format("2006-01-02T150405"))
 	move := func(into string, files ...string) string {
 		var names []string
 		for _, f := range files {
@@ -485,21 +493,45 @@ func (in *Installer) byHand(d databases) string {
 	}
 	files := d.files()
 	// Two folders: the two files may have one name in different places.
-	steps := []string{
+	steps = []string{
 		quoted(in.path("bin", "centurion")) + " --daemon join serve stop",
 		"mkdir " + quoted(aside) + " " + quoted(filepath.Join(aside, "store")),
 		"(" + move(aside, files[0]) + ")",
 		"(" + move(filepath.Join(aside, "store"), files[1]) + ")",
 		"(" + move(aside, d.Name+".restore.json") + ")",
 	}
-	return "To go on with an empty database, paste this, then run the same lgs command again. The first line stops the daemon, also one at work: a model turn under way is lost and still paid, so waiting for the run to end is the safe way. Your runs stay in " + aside +
-		" (to have them again: update, stop the daemon, and move the files back):\n\n    " + strings.Join(steps, " && \\\n    ") + "\n"
+	return aside, steps
 }
+
+// backByHand is how a person goes back to release old after an update to rel
+// whose backup lgs cannot use, as the store was not joined when it was made.
+// The older Centurion may have no restore, so that of rel puts it back.
+func (in *Installer) backByHand(d databases, old, rel, backup string) string {
+	aside, steps := in.setAside(d)
+	steps = append(steps,
+		quoted(in.path("bin", "lgs"))+" update --release "+textual.ShellWord(old),
+		quoted(in.path("versions", rel, "centurion", "bin", "centurion"))+" --database "+quoted(d.Name)+
+			" --daemon never db restore --from "+quoted(backup)+" --yes")
+	return "To go back to release " + old + " all the same, by hand, paste this. It puts back what was backed up before this update: " +
+		"the runs are listed again, and Centurion's daemon cannot start there, as it could not before. What stands now, with what " +
+		"was done since, stays in " + aside + ". The first line stops the daemon, also one at work:\n\n    " +
+		strings.Join(steps, " && \\\n    ") + "\n"
+}
+
+// quoted is p as a shell reads it, always in quotes.
+func quoted(p string) string { return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'" }
 
 // untouched says of a refusal what did change before it.
 func (in *Installer) untouched() string {
+	var did []string
 	if in.ended != "" {
-		return in.ended + "; nothing else was changed" + in.butItself()
+		did = append(did, in.ended)
+	}
+	if in.joinedStore != "" {
+		did = append(did, "Centurion's store was joined to "+in.joinedStore+", which does no harm and is not undone")
+	}
+	if did != nil {
+		return strings.Join(did, "; ") + "; nothing else was changed" + in.butItself()
 	}
 	return "nothing was changed" + in.butItself()
 }

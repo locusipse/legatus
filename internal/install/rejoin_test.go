@@ -169,7 +169,7 @@ func TestAnUpdateSaysThatARefusedJoinRulesOutGoingBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	said := strings.Join(*f.said, "\n")
-	warned := strings.Index(said, "going back to release 1 will not be possible")
+	warned := strings.Index(said, "lgs will not go back to release 1")
 	if backed := strings.Index(said, "backed up"); warned < 0 || backed < warned {
 		t.Fatal(said)
 	}
@@ -223,5 +223,64 @@ func TestTheWayOutNamesTheOldHomesOwnProgram(t *testing.T) {
 	got = said()
 	if !strings.Contains(got, old+"/bin/centurion --database "+remembered+" serve stop") || strings.Contains(got, "the fake refuses") {
 		t.Fatal(got)
+	}
+}
+
+// An install over data that an uninstall kept backs it up too, so a moved
+// store is joined first there as well.
+func TestAnInstallOverKeptDataJoinsTheStoreBeforeItBacksUp(t *testing.T) {
+	t.Setenv("FAKE_REJOIN", "2")
+	f := newFixture(t)
+	f.install(t, "1", full("1"))
+	db := f.path("centurion/data/centurion.db")
+	write(t, db, "a database")
+	write(t, db+".remembered", "/old/data/centurion.db\n")
+	if err := f.installer("").Uninstall(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.install(t, "2", full("2"))
+	if order := read(t, f.path("centurion/order")); !strings.HasPrefix(order, "rejoin "+db+"\nbackup\n") {
+		t.Fatalf("%q", order)
+	}
+}
+
+// A backup that fails after the join leaves the store joined, and that is
+// said.
+func TestABackupThatFailsAfterTheJoinSaysTheStoreWasJoined(t *testing.T) {
+	t.Setenv("FAKE_REJOIN", "2")
+	f := newFixture(t)
+	f.install(t, "1", full("1"))
+	db := f.path("centurion/data/centurion.db")
+	write(t, db, "a database")
+	write(t, db+".remembered", "/old/data/centurion.db\n")
+	t.Setenv("FAKE_DB_FAIL", "backup")
+	err := f.to(t, "2", full("2"))
+	if err == nil || !strings.Contains(err.Error(), "store was joined to "+db) ||
+		!strings.Contains(err.Error(), "nothing else was changed") {
+		t.Fatal(err)
+	}
+}
+
+// A backup made while the store could not be joined is put back by hand, with
+// the commands that are printed.
+func TestARefusedJoinSaysHowToGoBackByHand(t *testing.T) {
+	t.Setenv("FAKE_REJOIN", "2")
+	f := newFixture(t)
+	f.install(t, "1", full("1"))
+	db := f.path("centurion/data/centurion.db")
+	write(t, db, "a database")
+	write(t, db+".remembered", "/old/data/centurion.db\n")
+	write(t, db+".refuse", "shared_runs\n")
+	res, err := f.installer(releaseDir(t, "2", full("2"))).Install(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := strings.Join(res.Closing, "\n")
+	for _, want := range []string{"mkdir ", "lgs' update --release 1",
+		f.path("versions/2/centurion/bin/centurion") + "' --database '" + db + "' --daemon never db restore --from '" +
+			f.path("centurion/data/backups/1") + "' --yes"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("no %q in:\n%s", want, said)
+		}
 	}
 }

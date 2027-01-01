@@ -78,11 +78,14 @@ func (in *Installer) joinBeforeBackup(ctx context.Context, program string, old m
 		joined, err := rejoin.Join(ctx, program, in.path("centurion"), database)
 		if err == nil && joined.Refusal == nil {
 			in.say("joined Centurion's store to %s", database)
+			in.joinedStore = database
 			return uncompared(joined, database)
 		}
 		return nil
 	}
-	if !in.warnedBack {
+	in.refusedJoin = true
+	// With no release recorded there is none to go back to.
+	if !in.warnedBack && old.Release != "" {
 		in.say("%s", noGoingBack(old, database, r))
 	}
 	return nil
@@ -103,7 +106,8 @@ func (in *Installer) checkJoin(ctx context.Context, program string) (database st
 // noGoingBack is what a refused join means for the release installed now.
 func noGoingBack(old manifest.Manifest, database string, r rejoin.Report) string {
 	return fmt.Sprintf("Centurion's store belongs to another database than %s, and cannot be joined to it now (%s): going on, "+
-		"going back to release %s will not be possible", database, textual.Line(r.Refusal.Code, 60), old.Release)
+		"lgs will not go back to release %s; how to do that by hand is said once the update is done",
+		database, textual.Line(r.Refusal.Code, 60), old.Release)
 }
 
 // why is a refusal as a person reads it. Where it names the old home, lgs words

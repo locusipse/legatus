@@ -86,6 +86,10 @@ type Installer struct {
 	// warnedBack says that the person has been told that a store which cannot
 	// be joined rules out going back.
 	warnedBack bool
+	// joinedStore is the database whose store this run joined before a backup,
+	// and refusedJoin that Centurion would not join it.
+	joinedStore string
+	refusedJoin bool
 	// GoOn says to install also when the installed workflows do not pass the
 	// check of the release's Centurion. Ask, when set, asks a person that, told
 	// what going on does, and reports a yes.
@@ -307,7 +311,8 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	// A moved store is joined first: only then does a backup say which
 	// Centurion used the database.
 	var joined []string
-	if !in.DatabaseByCaller && in.Import == nil && old.Release != "" && in.toolsChange(old, m) && !in.goingBack(old, m) {
+	// Also over data that an uninstall kept, where no release is recorded.
+	if !in.DatabaseByCaller && in.Import == nil && in.toolsChange(old, m) && !in.goingBack(old, m) {
 		joined = in.joinBeforeBackup(ctx, filepath.Join(root, "centurion", "bin", "centurion"), old)
 	}
 	if !in.DatabaseByCaller {
@@ -415,6 +420,9 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	in.reportComponents(old, m, assets)
 	if backup = cmp.Or(backup, n.unopened); backup != "" && !older(m.Release, old.Release) {
 		closing = append(closing, in.openDatabase(ctx, old, m, n.databases, backup)...)
+	}
+	if in.refusedJoin && backup != "" && old.Release != "" {
+		closing = append(closing, in.backByHand(n.databases, old.Release, m.Release, backup))
 	}
 	if in.stopped {
 		closing = append(closing, "Centurion's daemon was running before and is stopped: lgs does not start it again")

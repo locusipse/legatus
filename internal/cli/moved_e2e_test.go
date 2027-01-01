@@ -180,6 +180,43 @@ func (w *movedWorld) runs(db string) {
 	}
 }
 
+// backByHand pastes what was printed to go back by hand. The release source of
+// the test holds one release, so going back is done with that of before.
+func (w *movedWorld) backByHand(said, before string) {
+	w.t.Helper()
+	_, pasted, found := strings.Cut(said, "To go back to release 0.4.0 all the same")
+	if !found {
+		w.t.Fatal("no way by hand in:\n", said)
+	}
+	_, pasted, _ = strings.Cut(pasted, "\n\n    ")
+	pasted, _, _ = strings.Cut(pasted, "\n\n")
+	lines := strings.Split(pasted, " && \\\n    ")
+	var aside, restore []string
+	for _, l := range lines {
+		l, _, _ = strings.Cut(strings.TrimSpace(l), "\nlgs:")
+		switch {
+		case strings.Contains(l, " update --release "):
+		case strings.Contains(l, " db restore "):
+			restore = append(restore, l)
+		default:
+			aside = append(aside, l)
+		}
+	}
+	shell := func(lines []string) {
+		w.must(exec.Command("/bin/sh", "-c", strings.Join(lines, " && ")))
+	}
+	shell(aside)
+	if said, err := w.lgs(nil, "install", "--from-dir", before); err != nil {
+		w.t.Fatal(err, said)
+	}
+	shell(restore)
+	// The runs of the backup are listed again by the older Centurion.
+	out := w.must(exec.Command(filepath.Join(w.home, "bin", "centurion"), "--daemon", "never", "run", "list"))
+	if !strings.Contains(out, "pending") && !strings.Contains(out, "waiting") {
+		w.t.Fatal(out)
+	}
+}
+
 // follow runs the commands said, as a person who pastes them would.
 func (w *movedWorld) follow(said, pattern string) {
 	w.t.Helper()
@@ -285,10 +322,11 @@ func TestARealUpdateMendsASetupMovedBefore(t *testing.T) {
 			if err != nil {
 				t.Fatal(err, said)
 			}
+			byHand := said
 			if open {
 				// Said before the database is backed up, and one step in the
 				// new home settles it.
-				if warned := strings.Index(said, "going back to release 0.4.0 will not be possible"); warned < 0 ||
+				if warned := strings.Index(said, "lgs will not go back to release 0.4.0"); warned < 0 ||
 					warned > strings.Index(said, "backed up") {
 					t.Fatal(said)
 				}
@@ -308,6 +346,7 @@ func TestARealUpdateMendsASetupMovedBefore(t *testing.T) {
 				if err == nil || !strings.Contains(said, "no backup that it can use") {
 					t.Fatal(err, said)
 				}
+				w.backByHand(byHand, before)
 				return
 			}
 			if err != nil {

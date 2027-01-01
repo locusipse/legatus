@@ -254,7 +254,9 @@ keeps no copy or note of its own.
 - The daemon is stopped only when it is not at work. Runs that wait, such as at
   an approval, are in the database and stay. While Centurion is at work, or
   when the backup cannot be made, such as for want of disk space, the update
-  stops and the databases and the installed release stay as they were.
+  stops and the databases and the installed release stay as they were, but for
+  [a moved store that was joined](#check) just before: that does no harm, is not
+  undone and is said.
 - **Going back** (`lgs update --release <name>`) to a release with the same
   Centurion keeps the database as it is. To one with an older Centurion, `lgs`
   asks `db restore --check` for a backup of that version, says when it was made
@@ -316,8 +318,11 @@ the installed Centurion has `db rejoin`, every install and update joins the
 store to the database beside it; when Centurion refuses, the install still ends
 well and says why. An update to another Centurion joins it before the backup,
 so that the backup says which Centurion used the database and going back can
-use it. Where that is refused, it says before the backup that going back will
-not be possible. For runs that are open in the old home too, and for a program
+use it. Where that is refused, it says before the backup that `lgs` will not go
+back to the earlier release, and after the update it prints the commands that do
+so by hand: they set the database aside, go back and restore the backup with the
+newer Centurion. The runs are then listed, and the daemon cannot start, as
+before the update. For runs that are open in the old home too, and for a program
 that holds the old database, `lgs` words the way out itself: the old home is
 reached with its own program alone, as the new one would bring its database up
 to date. A run that is open in both is cancelled in the new home; it can still
