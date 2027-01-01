@@ -175,9 +175,12 @@ func (x *step) outdated(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-// RunsLgs reports whether a command's first word comes to lgs that a run starts
-// without asking: by that name, or as one of own by a path or through PATH. A
-// script of a repository does not: it is asked about.
+// RunsLgs reports whether a command's first word may not be granted to a run,
+// because it comes to lgs. That is the run's own, one of own, which it starts
+// without being asked: by the word lgs, a path or a link. And it is any program
+// called lgs: Centurion takes a bare word for the granted program of that file
+// name, and a second would leave the word the steps are started by naming two.
+// A script of a repository is named by its whole entry, so it is neither.
 func RunsLgs(word, path string, own ...string) bool {
 	if word == "lgs" {
 		return true
@@ -188,6 +191,9 @@ func RunsLgs(word, path string, own ...string) bool {
 	if !filepath.IsAbs(word) {
 		return false
 	}
+	if filepath.Base(word) == "lgs" {
+		return true
+	}
 	found, err := os.Stat(word)
 	return err == nil && slices.ContainsFunc(own, func(own string) bool {
 		st, err := os.Stat(own)
@@ -197,9 +203,10 @@ func RunsLgs(word, path string, own ...string) bool {
 
 // OwnLgs says why such a command is refused, and what to name instead.
 func OwnLgs(word string) string {
-	return fmt.Sprintf("a command of an eval may not run lgs, as %s does: every run may start it without asking, and it can run "+
-		"any command. Name the program that is to run; a build of lgs the project makes, name by its path in the repository, "+
-		"as ./build/lgs, which you are then asked to allow", tool.Line(word, maxText))
+	return fmt.Sprintf("a command of an eval may not run a program called lgs, as %s does: every run has its own lgs, which it "+
+		"may start without asking and which can run any command, and another of that name cannot be told from it. Name the "+
+		"program that is to run; a build of lgs the project makes, name by its path in the repository, as ./build/lgs, which "+
+		"you are then asked to allow", tool.Line(word, maxText))
 }
 
 // unapproved says which programs the commands name that the run was not

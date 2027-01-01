@@ -393,11 +393,17 @@ func TestACommandOfAProjectMayNotRunTheRunsLgs(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.tools.Self = own
-	for i, word := range []string{"lgs", own, "wrap", filepath.Join(home, "wrap")} {
+	// Another program of that name, by its path: granted, the run would have two
+	// for the bare word its steps are started by.
+	other := filepath.Join(realDir(t), "lgs")
+	if err := os.WriteFile(other, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i, word := range []string{"lgs", own, "wrap", filepath.Join(home, "wrap"), other} {
 		b.unit("search").Evals = []fakeforma.Eval{command(fmt.Sprintf("LIB-search:invariant:%d", i+1), word+" update")}
 		b.save()
 		refused, err := b.call("plan", map[string]any{"project": "PRJ-app", "max_cost_usd": 10, "path": home,
-			"programs": []any{own, filepath.Join(home, "wrap"), "/usr/bin/test"}})
+			"programs": []any{own, filepath.Join(home, "wrap"), other, "/usr/bin/test"}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -413,5 +419,33 @@ func TestACommandOfAProjectMayNotRunTheRunsLgs(t *testing.T) {
 		if RunsLgs(word, "/usr/bin", own) {
 			t.Error("refused:", word)
 		}
+	}
+}
+
+// One build's folder that stays keeps no other from being removed.
+func TestTidyGoesOnPastAFolderThatStays(t *testing.T) {
+	b := newBench(t)
+	b.plan("")
+	dir := b.copied()
+	held, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	if err := syscall.Flock(int(held.Fd()), syscall.LOCK_SH); err != nil {
+		t.Fatal(err)
+	}
+	was := copyWait
+	copyWait = 100 * time.Millisecond
+	defer func() { copyWait = was }()
+	next := filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(dir))), "forma-build-2")
+	if err := os.MkdirAll(filepath.Join(next, "unit-x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.tools.Tidy(context.Background(), "PRJ-app"); err == nil || !strings.Contains(err.Error(), dir) {
+		t.Fatal("not named:", err)
+	}
+	if _, err := os.Stat(next); !os.IsNotExist(err) {
+		t.Fatal("still there", err)
 	}
 }

@@ -407,6 +407,7 @@ func (t Tools) Tidy(ctx context.Context, project string) error {
 		loadErr = errors.New(refused.Why)
 	}
 	var unrecorded error
+	stayed := []string{}
 	for _, e := range entries {
 		// The folder of a branch is its name with a dash for the slash.
 		number, ok := strings.CutPrefix(e.Name(), strings.ReplaceAll(BranchPrefix, "/", "-"))
@@ -428,12 +429,15 @@ func (t Tools) Tidy(ctx context.Context, project string) error {
 				unrecorded = fmt.Errorf("the results of %s were not recorded: %w", x.in.Branch, err)
 			}
 		}
-		switch _, kept, err := x.cleaned(); {
-		case err != nil:
+		// What one build's folder keeps is no reason to leave the others.
+		_, kept, err := x.cleaned()
+		if err != nil {
 			return left(err)
-		case len(kept) > 0:
-			return left(fmt.Errorf("a command may still be working in %s, or it cannot be removed", strings.Join(kept, ", ")))
 		}
+		stayed = append(stayed, kept...)
+	}
+	if len(stayed) > 0 {
+		return left(fmt.Errorf("a command may still be working in %s, or it cannot be removed", strings.Join(stayed, ", ")))
 	}
 	return unrecorded
 }

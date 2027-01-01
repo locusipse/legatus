@@ -285,9 +285,10 @@ A script of a repository, such as `./scripts/check`, is allowed by its path, for
 that project and repository: it can change with each build, and runs as the
 build left it. `claude` and `codex` cannot be a command.
 
-A command may not run `lgs`, by that name, a path or a link: every run may
-start its own `lgs` without being asked, and it can run any command. Such a
-command starts no build. A build of `lgs` that the project itself makes is named
+A command may not run a program called `lgs`, by its name or a path, nor the
+run's own `lgs` by a link: every run may start its own `lgs` without being
+asked, it can run any command, and another of that name cannot be told from it.
+Such a command starts no build. A build of `lgs` that the project itself makes is named
 by its path in the repository, such as `./build/lgs`, and is asked about like any
 script. What an allowed program or script itself starts is not looked at.
 

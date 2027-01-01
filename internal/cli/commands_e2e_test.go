@@ -396,3 +396,24 @@ func TestWhatWasWrittenIsNamedWhenNoCopyCanBeMade(t *testing.T) {
 		t.Error(n, "turns of the builder")
 	}
 }
+
+// A script of the repository is named to the run by its whole entry, so one
+// called lgs stands beside the run's own, which the steps start by that word.
+func TestAScriptCalledLgsBuilds(t *testing.T) {
+	w := newInstall(t, fakehost.Replies{})
+	_, repo := w.shelf(part{name: "model", command: "./build/lgs"})
+	if err := os.MkdirAll(filepath.Join(repo, "build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "build", "lgs"), []byte("#!/bin/sh\ntest -f shelf.model.txt\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w.run(repo, "git", "add", "build/lgs")
+	w.run(repo, "git", "commit", "-qm", "the script")
+	w.wrapHost()
+	term := w.begin(repo)
+	approve(term) // to allow the script
+	term.Wait("Approve to start")
+	approve(term)
+	allowedThen(t, term, "Built: shelf.model")
+}

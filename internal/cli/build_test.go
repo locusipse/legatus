@@ -418,7 +418,8 @@ func TestACommandThatRunsTheRunsLgsStartsNoBuild(t *testing.T) {
 	if err := os.Symlink(self, link); err != nil {
 		t.Fatal(err)
 	}
-	for _, word := range []string{"lgs", self, link} {
+	b.write("other/lgs", "#!/bin/sh\n", 0o755)
+	for _, word := range []string{"lgs", self, link, filepath.Join(b.linked.root, "other/lgs")} {
 		b.d.Units[1].Evals[0].Commands = [][]string{{word, "update"}}
 		b.d.Save(t, b.design)
 		code, out := b.run(b.code, "build", "app")
