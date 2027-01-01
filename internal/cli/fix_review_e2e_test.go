@@ -135,6 +135,10 @@ func TestTheHoldFromARecordedReview(t *testing.T) {
 	term := w.begin(repo)
 	approve(term)
 	finished(t, term, "Built: shelf.a")
+	// A unit left out would be built by the next run, which is to patch only.
+	if strings.Contains(term.Text(), "Failed: ") {
+		t.Fatal(term.Text())
+	}
 	declined := len(w.given("patch"))
 	w.replies(fakehost.Replies{BuildUSD: 0.02, Patch: patched("shelf.a", "shelf.b", "shelf.c"), Reviews: reviews(found())})
 	// 0.14 is left for patches: two turns of 0.05 and not three.

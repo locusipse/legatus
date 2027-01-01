@@ -91,6 +91,20 @@ func TestTheNumberOfAStepOnlyGoesUp(t *testing.T) {
 
 // The two workflows that run a project's commands do it with the same text: a
 // bundle holds no file of another, so it is written twice.
+// The builder of a unit is paid by the time a copy is made, so one that could
+// not be made is asked for again, not taken as the unit's failure.
+func TestBothWorkflowsAskAgainForACopy(t *testing.T) {
+	for _, name := range []string{"build", "build-unit"} {
+		data, err := os.ReadFile(filepath.Join(root, name, "main.lua"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), `if copy.refused ~= "step" then`) {
+			t.Error(name)
+		}
+	}
+}
+
 func TestBothWorkflowsRunACommandTheSameWay(t *testing.T) {
 	var blocks []string
 	for _, name := range []string{"build", "build-unit"} {

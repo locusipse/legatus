@@ -529,7 +529,15 @@ end
 local function run_eval(asked, id, of)
   local why
   for _ = 1, LOST_TRIES do
-    local copy = asked("copy", { eval = id, commit = of.commit, base = of.base, tree = of.tree })
+    -- A copy that could not be made is asked for again: the builder is paid by
+    -- now, and one failure must not lose its work.
+    local copy
+    for _ = 1, LOST_TRIES do
+      copy = asked("copy", { eval = id, commit = of.commit, base = of.base, tree = of.tree })
+      if copy.refused ~= "step" then
+        break
+      end
+    end
     if copy.refused then
       return nil, copy
     end

@@ -296,7 +296,9 @@ has an equal share of it, its name and the end of its reason. A command that pas
 Explorer shows too: a secret that a test prints stays there.
 
 A command that cannot be started as the code has it, such as a script with no
-`#!` line, fails its eval, and the builder is told why. A command whose end was
+`#!` line, fails its eval, and the builder is told why. A working copy that cannot be made is asked for again, five times in all, with
+no turn of the builder; `lgs` makes and removes the copies of one repository one
+at a time. A command whose end was
 not seen, as when the daemon died, is run again in a new copy.
 
 A command that leaves a process running in its folder, such as a server, makes
