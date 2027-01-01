@@ -313,26 +313,34 @@ of its own that is missing or is not of the installed release, and, from `centur
 folder is printed and is not a broken install. `centuriond` and the two web pages are
 not run. A release source it cannot reach is reported and is not an error.
 
-`check` also says when Centurion's daemon cannot start because the store belongs
-to another engine database, which happens to a copied pair of databases. Where
-the installed Centurion has `db rejoin`, every install and update joins the
-store to the database beside it; when Centurion refuses, the install still ends
-well and says why. An update to another Centurion joins it before the backup,
-so that the backup says which Centurion used the database and going back can
-use it; so does an install of the same release. Only the configured database is
-backed up: a second one is joined, and the commands that back it up and bring it
-up to date are printed. Where that is refused, it says before the backup that `lgs` will not go back
-to the earlier release, and after the update where the backup lies; the way on
-is to settle the two homes as printed. For runs that are open in the old home
-too, and for a program that holds the old database, `lgs` words the way out
-itself: the old home is reached with its own program alone, as the new one
-would bring its database up to date. A run that is open in both is cancelled
-in the new home; it can still be finished in the old one. Where nothing is at
-the other database's path, unfinished runs cannot be compared with it: they
-are counted and the path is named, as no other copy of this home may go on
-with them. With an older Centurion nothing mends it. `check` does not try
-whether the daemon starts for any other reason: Centurion has no command that
-says so without starting one.
+`check` also says when Centurion's daemon cannot start because the store
+belongs to another engine database, which happens to a copied pair of
+databases. Where the installed Centurion has `db rejoin`, every install and
+update joins the store to the database beside it; when Centurion refuses, the
+install still ends well and says why. An update to another Centurion joins it
+before the backup, so that the backup says which Centurion used the database
+and going back can use it; so does an install of the same release. Only the
+configured database is backed up: a second one is joined, and the commands
+that back it up and bring it up to date are printed. Where that is refused, it
+says before the backup that `lgs` will not go back to the earlier release, and
+after the update where the backup lies; the way on is to settle the two homes
+as printed. For runs that are open in the old home too, and for a program that
+holds the old database, `lgs` words the way out itself: the old home is
+reached with its own program alone, as the new one would bring its database up
+to date. A run that is open in both is cancelled in the new home; it can still
+be finished in the old one. Where nothing is at the other database's path,
+unfinished runs cannot be compared with it, and one that was finished there
+would act again. So `lgs` asks before it joins: it names the runs with the
+commands that show and cancel them, which work while the store is not joined,
+and asks whether to keep them. Only a yes at the terminal joins, and only for
+the runs shown; `--go-on` does not answer it. With no terminal, no answer or a
+no, nothing is joined, no daemon starts, the update goes on as after a refused
+join, and `check` does not call the setup sound. Cancel the runs that must not
+go on and run `lgs update` again, or run it again and answer yes. A store that
+names no database has no join to hold: its runs are only counted and warned
+of. With an older Centurion nothing mends it. `check` does not try whether the
+daemon starts for any other reason: Centurion has no command that says so
+without starting one.
 
 After an update or a going back that replaced only `lgs`, `check` verifies the
 release's files, `share/`, `bin/lgs` and the homes, but not the launchers'

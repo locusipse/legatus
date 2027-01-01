@@ -18,6 +18,9 @@ import (
 
 const noDaemon = "Centurion's background service cannot start"
 
+// listedRuns is how many unfinished runs are named before a question.
+const listedRuns = 20
+
 // joinStores has the installed Centurion join each store that names a database
 // elsewhere, as after a move, to the database beside it. further are databases
 // besides the configured one. What could not be joined is said at the end; the
@@ -57,6 +60,14 @@ func (in *Installer) joinStores(ctx context.Context, further []string) (closing 
 			continue
 		}
 		if err == nil && r.State == rejoin.Elsewhere && r.Refusal == nil {
+			var agreed bool
+			if r, agreed = in.mayJoin(ctx, program, database, r); !agreed {
+				in.unjoined = in.unjoined || database == configured
+				closing = append(closing, database+" is not joined, as its unfinished runs were not kept: "+noDaemon+
+					". Cancel those that must not go on, with the commands above, then run 'lgs update'; or run 'lgs update' "+
+					"at a terminal and answer yes to keep them")
+				continue
+			}
 			if r, err = rejoin.Join(ctx, program, home, database); err == nil && r.Refusal == nil {
 				in.say("joined Centurion's store to %s", database)
 				closing = append(closing, uncompared(r, database)...)
@@ -92,6 +103,14 @@ func (in *Installer) joinBeforeBackup(ctx context.Context, program string, old m
 		return nil
 	}
 	if r.Refusal == nil {
+		var agreed bool
+		if r, agreed = in.mayJoin(ctx, program, database, r); !agreed {
+			in.refusedJoin, in.heldJoin = true, true
+			if !in.warnedBack && old.Release != "" && in.toolsChange(old, m) {
+				in.say("Centurion's store is not joined to %s: going on, lgs will not go back to release %s", database, old.Release)
+			}
+			return nil
+		}
 		joined, err := rejoin.Join(ctx, program, in.path("centurion"), database)
 		if err == nil && joined.Refusal == nil {
 			in.say("joined Centurion's store to %s", database)
@@ -118,6 +137,79 @@ func (in *Installer) checkJoin(ctx context.Context, program string) (database st
 	}
 	r, err = rejoin.Check(ctx, program, home, database)
 	return database, r, err == nil && r.State == rejoin.Elsewhere
+}
+
+// mayJoin says whether the store of database may be joined to it, and with
+// which report. Unfinished runs that can be compared with no other database
+// may have ended elsewhere and would act again, so a person keeps them: those
+// that were shown, and it is asked again when they are others by then.
+func (in *Installer) mayJoin(ctx context.Context, program, database string, r rejoin.Report) (rejoin.Report, bool) {
+	for r.Uncompared > 0 {
+		shown := database + runsOf(r)
+		yes, asked := in.kept[shown]
+		if !asked {
+			in.say("%s", in.unproven(database, r))
+			yes = in.KeepRuns != nil && in.KeepRuns(ctx)
+			if in.kept == nil {
+				in.kept = map[string]bool{}
+			}
+			in.kept[shown] = yes
+		}
+		if !yes {
+			return r, false
+		}
+		now, err := rejoin.Check(ctx, program, in.path("centurion"), database)
+		if err != nil || now.State != rejoin.Elsewhere || now.Refusal != nil {
+			return now, false
+		}
+		if database+runsOf(now) == shown {
+			return now, true
+		}
+		r = now
+	}
+	return r, true
+}
+
+// runsOf is which runs the report holds as unfinished.
+func runsOf(r rejoin.Report) string {
+	var ids []string
+	for _, run := range r.Unfinished {
+		ids = append(ids, run.ID)
+	}
+	slices.Sort(ids)
+	return "\x00" + strings.Join(ids, "\x00")
+}
+
+// unproven names the unfinished runs that can be compared with nothing, and the
+// commands that show and cancel them, which need no joined store.
+func (in *Installer) unproven(database string, r rejoin.Report) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d unfinished run(s) of %s could be compared with no other database: there is no Centurion database at %s. A run that was "+
+		"finished there would act again here. Until you keep them nothing is joined, and %s:",
+		r.Uncompared, database, tool.Line(r.Remembered, saidBytes), noDaemon)
+	command := quoted(in.path("bin", "centurion")) + " --database " + quoted(database)
+	for i, run := range r.Unfinished {
+		principal := ""
+		if run.Principal != "" && run.Principal != "local" {
+			principal = " --principal " + textual.ShellWord(textual.Line(run.Principal, 80))
+		}
+		line := "\n    " + command + principal + " --daemon never "
+		if i == listedRuns {
+			fmt.Fprintf(&b, "\n  and %d more, which %srun list shows", len(r.Unfinished)-i, strings.TrimPrefix(line, "\n    "))
+			break
+		}
+		name := textual.Line(run.ID, 80)
+		id := textual.ShellWord(name)
+		fmt.Fprintf(&b, "\n  %s (%s)%srun show %s", name, textual.Line(run.State, 40), line, id)
+		if run.State == "waiting_user" {
+			fmt.Fprintf(&b, "%sgate list %s", line, id)
+		}
+		fmt.Fprintf(&b, "%srun cancel %s", line, id)
+	}
+	if !isExecutable(in.path("bin", "centurion")) {
+		b.WriteString("\n  These commands work once this install is done.")
+	}
+	return b.String()
 }
 
 // noGoingBack is what a refused join means for the release installed now.
@@ -247,6 +339,10 @@ func (in *Installer) joinProblem(r rejoin.Report, database string) (problems []s
 	}
 	said := "Centurion's daemon cannot start: the store belongs to the database " + r.Remembered + ", not " + database +
 		". Runs can still be listed. "
+	if r.Refusal == nil && r.Uncompared > 0 {
+		return []string{said + fmt.Sprintf("%d unfinished run(s) could be compared with no other database: 'lgs update' at a "+
+			"terminal shows them and asks whether to keep them before it joins", r.Uncompared)}, 1
+	}
 	if r.Refusal == nil {
 		return []string{said + "Run 'lgs update' to join them"}, 0
 	}

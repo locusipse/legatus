@@ -71,8 +71,9 @@
   under another spelling of it, and then does not say that the folder may be
   deleted.
 - Joins the copied store to the database at its new place (`db rejoin`), before
-  the backup. Where nothing is at the path the store names, it says that
-  unfinished runs could not be compared.
+  the backup. Later, an update of a moved home whose old folder is gone asks
+  before it joins a store with unfinished runs, as they cannot be compared with
+  the old ones ([check](install.md#check)).
 - Joins every other copied database too, but neither backs it up nor brings it
   up to date: the commands that do are printed.
 - Backs up the copied database and brings it up to date with Centurion's own

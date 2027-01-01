@@ -17,6 +17,7 @@ import (
 	"time"
 
 	fake "github.com/locusipse/legatus/internal/fakerelease"
+	"github.com/locusipse/legatus/internal/faketerm"
 )
 
 type movedWorld struct {
@@ -243,7 +244,8 @@ func TestARealMoveIsRefusedUntilEveryRunHasEnded(t *testing.T) {
 // A waiting run of another principal: what is printed for it works as printed.
 func TestARealMoveWithAnotherPrincipalsRun(t *testing.T) {
 	w := newMoved(t)
-	w.must(w.inOld("", "--principal", "alice", "run", "start", "wait", "--local"))
+	// The old daemon takes the run up to its gate.
+	w.must(w.inOld("", "--principal", "alice", "run", "start", "wait"))
 	time.Sleep(time.Second)
 	w.must(w.inOld("", serveStop(w.old, "")...))
 	release := w.release("1", w.next, "")
@@ -406,4 +408,92 @@ func TestARealMoveWithAStoreElsewhere(t *testing.T) {
 	}
 	w.move(release)
 	w.runs("")
+}
+
+// A home moved by the published lgs, whose waiting run was then finished in
+// the old home, which is gone: the run does not act again without a yes.
+func TestARealUpdateAsksBeforeItKeepsRunsItCannotCompare(t *testing.T) {
+	published := os.Getenv("LGS_E2E_PUBLISHED")
+	if published == "" {
+		t.Skip("set LGS_E2E_PUBLISHED to the lgs of release 2027.1.1")
+	}
+	old, err := os.ReadFile(published)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, answer := range []string{"y", "n"} {
+		t.Run(answer, func(t *testing.T) {
+			w := newMoved(t)
+			w.must(w.inOld("", "run", "start", "wait"))
+			time.Sleep(time.Second)
+			w.must(w.inOld("", serveStop(w.old, "")...))
+			self := w.program
+			w.program = old
+			before := w.release("0.4.0", w.was, "")
+			w.program = self
+			move := exec.Command(published, "install", "--from-dir", before, "--copy-from-centurion")
+			move.Env = append(os.Environ(), "LGS_GO_ON=1")
+			w.must(move)
+			listed := w.must(w.inOld("", "--daemon", "never", "run", "list"))
+			var id string
+			for _, l := range strings.Split(listed, "\n") {
+				if strings.Contains(l, "waiting_user") {
+					id = regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}`).FindString(l)
+				}
+			}
+			if id == "" {
+				t.Fatal("no run waits in the old home:", listed)
+			}
+			// Finished there, and the folder removed.
+			w.must(w.inOld("", "gate", "approve", id))
+			time.Sleep(time.Second)
+			w.must(w.inOld("", serveStop(w.old, "")...))
+			if err := os.RemoveAll(w.old); err != nil {
+				t.Fatal(err)
+			}
+			after := w.release("0.5.0", w.next, "")
+			approve := func() (string, error) {
+				out, err := exec.Command(filepath.Join(w.home, "bin", "centurion"), "gate", "approve", id).CombinedOutput()
+				return string(out), err
+			}
+
+			// With no terminal nothing is joined.
+			said, err := w.lgs(nil, "install", "--from-dir", after)
+			if err != nil || !strings.Contains(said, "would act again") || strings.Contains(said, "joined Centurion's store") {
+				t.Fatal(err, said)
+			}
+			if out, err := approve(); err == nil {
+				t.Fatal("the run acted:", out)
+			}
+			w.follow(said, `(?m)^ +('.+/bin/centurion' --database .+ run show \S+)$`)
+			w.follow(said, `(?m)^ +('.+/bin/centurion' --database .+ gate list \S+)$`)
+			if out, err := w.lgs(nil, "check"); err == nil || !strings.Contains(out, "asks whether to keep them") {
+				t.Fatal(err, out)
+			}
+
+			cmd := exec.Command(w.self, "install", "--from-dir", after)
+			cmd.Env = append(os.Environ(), commandEnv+"=1", "LGS_GO_ON=1", noSelfUpdate+"=1", "TERM=xterm")
+			term := faketerm.Start(t, cmd)
+			term.Wait("[y/N]")
+			term.Send(answer + "\r")
+			if code := term.Exit(); code != 0 {
+				t.Fatal(code, term.Text())
+			}
+			if answer == "y" {
+				if out, err := approve(); err != nil {
+					t.Fatal(out, term.Text())
+				}
+				return
+			}
+			if out, err := approve(); err == nil {
+				t.Fatal("the run acted:", out)
+			}
+			// Cancelled, there is nothing left to ask about.
+			w.follow(said, `(?m)^ +('.+/bin/centurion' --database .+ run cancel \S+)$`)
+			if said, err = w.lgs(nil, "install", "--from-dir", after); err != nil || !strings.Contains(said, "joined Centurion's store") {
+				t.Fatal(err, said)
+			}
+			w.runs("")
+		})
+	}
 }

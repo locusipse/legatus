@@ -376,24 +376,36 @@ func (a *app) mayGoOn(in *install.Installer, goOn bool) {
 	if !onTerminal(a.stdout) {
 		return
 	}
+	// --go-on answers the check of the workflows and not this.
+	in.KeepRuns = func(ctx context.Context) bool {
+		return a.yes(ctx, "keep these runs, and join the store?")
+	}
 	in.Ask = func(ctx context.Context, does string) bool {
 		if does != "" {
 			does += " "
 		}
-		fmt.Fprintf(a.stderr, "lgs: go on all the same? %s[y/N] ", does)
-		answered := make(chan string, 1)
-		go func() {
-			var answer string
-			_, _ = fmt.Fscanln(os.Stdin, &answer)
-			answered <- answer
-		}()
-		select {
-		case answer := <-answered:
-			return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes")
-		case <-ctx.Done():
-			fmt.Fprintln(a.stderr)
-			return false
-		}
+		return a.yes(ctx, "go on all the same? "+does)
+	}
+}
+
+// yes asks a person at the terminal. Only an explicit yes is one.
+func (a *app) yes(ctx context.Context, question string) bool {
+	if !strings.HasSuffix(question, " ") {
+		question += " "
+	}
+	fmt.Fprintf(a.stderr, "lgs: %s[y/N] ", question)
+	answered := make(chan string, 1)
+	go func() {
+		var answer string
+		_, _ = fmt.Fscanln(os.Stdin, &answer)
+		answered <- answer
+	}()
+	select {
+	case answer := <-answered:
+		return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes")
+	case <-ctx.Done():
+		fmt.Fprintln(a.stderr)
+		return false
 	}
 }
 

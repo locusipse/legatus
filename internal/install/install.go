@@ -90,6 +90,10 @@ type Installer struct {
 	// and refusedJoin that Centurion would not join it.
 	joinedStore string
 	refusedJoin bool
+	// heldJoin says that a person did not keep the runs of the configured
+	// database, and kept what they answered about the runs that were shown.
+	heldJoin bool
+	kept     map[string]bool
 	// unjoined says that the daemon cannot start on the configured database.
 	unjoined bool
 	// GoOn says to install also when the installed workflows do not pass the
@@ -97,6 +101,9 @@ type Installer struct {
 	// what going on does, and reports a yes.
 	GoOn bool
 	Ask  func(ctx context.Context, does string) bool
+	// KeepRuns, when set, asks a person whether to keep the unfinished runs
+	// that were just shown, and reports a yes. Nothing else answers it.
+	KeepRuns func(ctx context.Context) bool
 	// Checked is the release for which that was decided already: Install sets
 	// it, and the lgs that is restarted is given it.
 	Checked string
@@ -431,8 +438,12 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	}
 	// With the same Centurion, going back keeps the database as it is.
 	if in.refusedJoin && backup != "" && old.Release != "" && in.toolsChange(old, m) {
+		way := "settle the two homes as printed above"
+		if in.heldJoin {
+			way = "cancel or keep the runs as said above"
+		}
 		closing = append(closing, fmt.Sprintf("lgs cannot go back to release %s after this: the backup from before the update, %s, "+
-			"was made while the store was not joined. The way on is to settle the two homes as printed above", old.Release, backup))
+			"was made while the store was not joined. The way on is to %s", old.Release, backup, way))
 	}
 	if in.stopped {
 		closing = append(closing, "Centurion's daemon was running before and is stopped: lgs does not start it again")
