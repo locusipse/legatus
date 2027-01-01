@@ -182,6 +182,16 @@ func (s Set) unfinished(ctx context.Context) ([]Run, error) {
 // turnLost is what stopping a daemon at work costs.
 const turnLost = "a model turn under way is lost and still paid, so waiting for the run to end is the safe way"
 
+// Unfinished is the refusal to stop a daemon while runs of it have not ended.
+type Unfinished struct {
+	Runs     []Run
+	Database string // the daemon's, or "" for the configured one
+}
+
+func (u *Unfinished) Error() string {
+	return fmt.Sprintf("%d unfinished run(s), including %s (%s)", len(u.Runs), u.Runs[0].ID, u.Runs[0].Status)
+}
+
 // advised is a refusal that says what to do about it.
 type advised string
 
@@ -198,10 +208,11 @@ func (s Set) stopDaemon(ctx context.Context) error {
 		return err
 	}
 	if len(runs) > 0 {
-		refusal := fmt.Sprintf("%d unfinished run(s), including %s (%s)", len(runs), runs[0].ID, runs[0].Status)
+		unfinished := &Unfinished{Runs: runs, Database: s.database}
 		if !s.Follow {
-			return errors.New(refusal)
+			return unfinished
 		}
+		refusal := unfinished.Error()
 		return advised(fmt.Sprintf("%s; answer it first with 'lgs follow %s', or stop it with 'lgs follow --stop %s'; "+
 			"to stop the daemon anyway, run 'lgs centurion serve stop': an unfinished run goes on under the next daemon, but "+turnLost,
 			refusal, runs[0].ID, runs[0].ID))

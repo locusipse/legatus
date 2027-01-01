@@ -89,6 +89,22 @@ func (a *app) oldInstall(in *install.Installer, copyOld, fresh bool) error {
 	return nil
 }
 
+// untold says the last words of a copy whose own run was cut off before it
+// said them.
+func (a *app) untold(home string) {
+	user, err := os.UserHomeDir()
+	if err != nil {
+		return
+	}
+	old, err := migrate.Find(user, home)
+	if err == nil && old != nil {
+		err = migrate.Tell(*old, home, a.say)
+	}
+	if err != nil {
+		a.say("%v", err)
+	}
+}
+
 // ask asks whether to copy the old install. Anything but yes ends the run.
 func (a *app) ask(path, home string) (bool, error) {
 	choose := fmt.Sprintf("run it again with %s to copy its data and settings, or %s to start empty", copyFlag, freshFlag)

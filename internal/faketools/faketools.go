@@ -13,6 +13,8 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -112,6 +114,33 @@ func Ended(cmd *exec.Cmd) bool {
 	return false
 }
 
+// markedRuns are the runs a test wrote into db, as "fake-run:<id>:<status>;".
+func markedRuns(db string) ([]map[string]string, error) {
+	var runs []map[string]string
+	for _, p := range []string{db, db + "-wal"} {
+		data, err := os.ReadFile(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range marked.FindAllStringSubmatch(string(data), -1) {
+			if !slices.ContainsFunc(runs, func(r map[string]string) bool { return r["id"] == m[1] }) {
+				runs = append(runs, map[string]string{"id": m[1], "status": m[2]})
+			}
+		}
+	}
+	f, err := os.OpenFile(db, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		return nil, err
+	}
+	_, err = f.WriteString("asked")
+	return runs, errors.Join(err, f.Close())
+}
+
+var marked = regexp.MustCompile(`fake-run:([a-z0-9-]+):([a-z_]+);`)
+
 func hold(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -183,7 +212,11 @@ func cli(args []string) error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	// asked is the database a command names; listing its runs writes to it,
+	// as centurion writes its tables into whatever it is asked about.
+	asked := ""
 	if i := slices.Index(args, "--database"); i >= 0 && i+1 < len(args) {
+		asked = args[i+1]
 		args = slices.Delete(args, i, i+2)
 	}
 	args = slices.DeleteFunc(args, func(a string) bool { return a == "--daemon" || a == "join" || a == "never" || a == "--json" })
@@ -218,8 +251,18 @@ func cli(args []string) error {
 			return fmt.Errorf("a daemon is serving %s; stop it (centurion serve stop --database %s), then run this again", db, db)
 		}
 		runs := []map[string]string{}
-		for _, id := range s.Runs {
-			runs = append(runs, map[string]string{"id": id, "status": "waiting"})
+		// State.Runs are those of the configured database.
+		if asked == "" || filepath.Base(asked) == "centurion.db" {
+			for _, id := range s.Runs {
+				runs = append(runs, map[string]string{"id": id, "status": "waiting_user"})
+			}
+		}
+		if asked != "" {
+			marked, err := markedRuns(asked)
+			if err != nil {
+				return err
+			}
+			runs = append(runs, marked...)
 		}
 		return out.Encode(runs)
 	case "serve stop":

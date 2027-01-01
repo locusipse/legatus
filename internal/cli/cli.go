@@ -347,6 +347,7 @@ func (a *app) install(ctx context.Context, args *installArgs) error {
 	}
 	a.daemonHint(ctx)
 	a.close(res)
+	a.untold(in.Home)
 	return nil
 }
 

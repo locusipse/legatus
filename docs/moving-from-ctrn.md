@@ -5,7 +5,7 @@
 ## Move
 
 1. Finish or cancel unfinished Centurion runs (`ctrn centurion run list`). The
-   copy is refused while any remains.
+   copy is refused while any remains, in any database of `~/.centurion`.
 2. Run `sh install.sh`. In a terminal it asks whether to copy
    `~/.centurion`. Elsewhere it changes nothing until you pass
    `--copy-from-centurion` or `--fresh`.
@@ -32,9 +32,13 @@
   unfinished runs is not stopped, and nothing is copied.
 - Is refused while the old install has unfinished runs, with or without a
   daemon: a run in both installs could be answered in both and act twice. The
-  old `centurion` reads the runs from the copy, and the commands that answer or
-  cancel each one are printed. When the runs cannot be read, nothing is copied
-  either.
+  old `centurion` is asked about every database that would be copied, and the
+  commands that answer or cancel each run are printed. When a database cannot be
+  asked about, nothing is copied either. A database outside the old install is
+  not asked about, and only the runs of the principal `local` are listed. With a
+  daemon running, its runs alone are named until it has stopped.
+- Is refused while `CENTURION_DATABASE` names a database of the old install;
+  unset it.
 - Holds the daemon locks while it copies, so none can start.
 - Checks there is room.
 - Copies data and settings into `~/.legatus/centurion`. In `config.toml`,

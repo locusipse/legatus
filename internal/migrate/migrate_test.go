@@ -333,6 +333,9 @@ func TestADaemonOfAnotherDatabaseInTheOldHome(t *testing.T) {
 	services.Start(t, "daemon", nil, other)
 	if err := f.install(f.migration()); err == nil || !strings.Contains(err.Error(), "still holds") {
 		t.Fatal(err)
+	} else if stop := "bin/centurion serve stop --database " + other; !strings.Contains(err.Error(), stop) {
+		// The commands that answer its runs leave such a daemon running.
+		t.Errorf("no %q in %v", stop, err)
 	}
 	f.nothingCopied()
 }
@@ -972,7 +975,7 @@ func TestTheMoveIsRefusedWhileRunsAreUnfinished(t *testing.T) {
 		t.Fatal("the move went on")
 	}
 	cli := "env CENTURION_HOME=" + f.legacy + " " + f.legacy + "/bin/centurion"
-	for _, want := range []string{"2 unfinished run(s)", "nothing was copied", "run-a (waiting)", "run-b (waiting)",
+	for _, want := range []string{"2 unfinished run(s)", "nothing was copied", "run-a (waiting_user)", "run-b (waiting_user)",
 		cli + " gate list run-a", cli + " gate approve run-a", cli + " run cancel run-b"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("no %q in:\n%s", want, err)
@@ -1004,5 +1007,128 @@ func TestTheMoveIsRefusedWhenTheRunsCannotBeRead(t *testing.T) {
 			}
 			f.nothingCopied()
 		})
+	}
+}
+
+// markRun puts into a database what the fake centurion lists as a run of it.
+func markRun(t *testing.T, path, id, status string) {
+	t.Helper()
+	if _, err := database(t, path).Exec("CREATE TABLE marked(v TEXT); INSERT INTO marked VALUES ('fake-run:" + id + ":" + status + ";')"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEveryCopiedDatabaseIsAsked(t *testing.T) {
+	f := newFixture(t)
+	second := filepath.Join(f.legacy, "data", "second.db")
+	markRun(t, second, "run-s", "waiting_signal")
+	err := f.install(f.migration())
+	if err == nil {
+		t.Fatal("the move went on")
+	}
+	old := "env CENTURION_HOME=" + f.legacy + " " + f.legacy + "/bin/centurion --database " + second
+	for _, want := range []string{"1 unfinished run(s)", "run-s (waiting_signal)", old + " run show run-s", old + " run cancel run-s"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("no %q in:\n%s", want, err)
+		}
+	}
+	// Only a run that waits for a person has a gate to answer.
+	if strings.Contains(err.Error(), "gate approve") {
+		t.Error(err)
+	}
+	f.nothingCopied()
+}
+
+// centurion writes its tables into any database it is asked about, so it is
+// asked about a copy that is then thrown away.
+func TestAskingForRunsLeavesTheCopiedDatabasesAsTheyWere(t *testing.T) {
+	f := newFixture(t)
+	other := filepath.Join(f.legacy, "data", "other.sqlite")
+	database(t, other)
+	if err := f.install(f.migration()); err != nil {
+		t.Fatal(err)
+	}
+	copied, err := os.ReadFile(filepath.Join(f.home, "centurion", "data", "other.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(copied), "asked") {
+		t.Fatal("the copy was written to")
+	}
+	left, _ := filepath.Glob(filepath.Join(f.home, "centurion", "ask*"))
+	if len(left) > 0 {
+		t.Fatal(left)
+	}
+}
+
+func TestADatabaseOutsideTheOldInstallIsNotAsked(t *testing.T) {
+	f := newFixture(t)
+	other := filepath.Join(f.user, "elsewhere", "engine.db")
+	markRun(t, other, "run-o", "waiting_user")
+	f.write("config.toml", "[daemon]\ndatabase = \""+other+"\"\n")
+	if err := f.install(f.migration()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTheRefusalWithARunningDaemonNamesTheRuns(t *testing.T) {
+	f := newFixture(t)
+	f.write("fake.json", `{"Runs":["run-a","run-b"]}`)
+	services.Start(t, "daemon", nil, filepath.Join(f.legacy, "data", "centurion.db"))
+	err := f.install(f.migration())
+	if err == nil {
+		t.Fatal("the move went on")
+	}
+	cli := "env CENTURION_HOME=" + f.legacy + " " + f.legacy + "/bin/centurion"
+	for _, want := range []string{"2 unfinished run(s)", "nothing was copied", cli + " run cancel run-a", cli + " run cancel run-b"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("no %q in:\n%s", want, err)
+		}
+	}
+	f.nothingCopied()
+}
+
+func TestAnExportedDatabaseOfTheOldInstallIsRefused(t *testing.T) {
+	f := newFixture(t)
+	t.Setenv("CENTURION_DATABASE", filepath.Join(f.legacy, "data", "centurion.db"))
+	err := f.install(f.migration())
+	if err == nil || !strings.Contains(err.Error(), "unset CENTURION_DATABASE") {
+		t.Fatal(err)
+	}
+	f.nothingCopied()
+}
+
+// A run cut off once the copy is in place never says its last words, so the
+// next one says them, once.
+func TestTheLastWordsOfACutCopyAreSaidLater(t *testing.T) {
+	f := newFixture(t)
+	f.write("forma-projects.json", `{"projects":{"app":"/src/app"}}`)
+	m := f.migration()
+	t.Cleanup(m.Close)
+	if err := os.MkdirAll(f.home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Stage(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	tell := func() string {
+		f.said = nil
+		say := f.migration().Say
+		if err := Tell(f.old, f.home, say); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(f.said, "\n")
+	}
+	said := tell()
+	for _, want := range []string{"lgs forma project new --name app /src/app", "you may delete it"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("no %q in:\n%s", want, said)
+		}
+	}
+	if again := tell(); again != "" {
+		t.Error(again)
 	}
 }

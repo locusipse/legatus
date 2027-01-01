@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -28,47 +29,119 @@ func (m *Import) oldCLI() string {
 	return cli
 }
 
-// finished refuses the move while a run of the old install has not ended: a
-// run that is in both installs could be answered in both and act twice. The
-// old centurion reads the runs from the copy, so that it writes nothing to the
-// old install.
-func (m *Import) finished(ctx context.Context, staging, rel, outside string) error {
-	db := outside
-	if db == "" {
-		db = filepath.Join(staging, rel)
+// oldRun is an unfinished run of the old install, and the database that holds
+// it where that is not the configured one.
+type oldRun struct {
+	service.Run
+	database string
+}
+
+// named refuses a CENTURION_DATABASE that names a database of the old install:
+// the copy holds that one while it runs, so it would seem to be at work.
+func (m *Import) named() error {
+	env := os.Getenv("CENTURION_DATABASE")
+	if env == "" || env == ":memory:" {
+		return nil
 	}
-	runs, err := unfinishedRuns(ctx, m.oldCLI(), staging, db)
+	db, err := filepath.Abs(env)
 	if err != nil {
-		return fmt.Errorf("cannot tell whether %s has unfinished runs, so nothing was copied: %w", m.Old.Path, err)
+		return err
 	}
+	if !inside(resolve(db), m.Old.Dir) {
+		return nil
+	}
+	return fmt.Errorf("CENTURION_DATABASE names %s, a database of the old install %s, which the copy holds while it runs; "+
+		"unset CENTURION_DATABASE and run this again. Nothing was copied", env, m.Old.Path)
+}
+
+// finished refuses the move while a run of the old install has not ended: a
+// run that is in both installs could be answered in both and act twice. Every
+// copied database is asked; one outside the old install is not copied.
+func (m *Import) finished(ctx context.Context, staging, configured string, databases []string) error {
+	// The configured database is asked whatever it looks like.
+	if configured != "" && !slices.Contains(databases, configured) {
+		databases = append(databases, configured)
+	}
+	var runs []oldRun
+	for _, rel := range databases {
+		found, err := m.ask(ctx, staging, rel)
+		if err != nil {
+			return fmt.Errorf("cannot tell whether %s holds unfinished runs, so nothing was copied: %w", filepath.Join(m.Old.Path, rel), err)
+		}
+		database := ""
+		if rel != configured {
+			database = filepath.Join(m.Old.Path, rel)
+		}
+		for _, r := range found {
+			runs = append(runs, oldRun{r, database})
+		}
+	}
+	return m.refusal(runs)
+}
+
+// daemonRuns is the refusal when a running daemon of the old install has
+// unfinished runs, so that it was not stopped.
+func (m *Import) daemonRuns(configured string, running *service.Unfinished) error {
+	database := running.Database
+	if configured != "" && database != "" && sameFolder(database, filepath.Join(m.Old.Dir, configured)) {
+		database = ""
+	}
+	var runs []oldRun
+	for _, r := range running.Runs {
+		runs = append(runs, oldRun{r, database})
+	}
+	return m.refusal(runs)
+}
+
+// command is the old centurion as a person runs it on the old install.
+func (m *Import) command() string {
+	return "env CENTURION_HOME=" + textual.ShellWord(m.Old.Path) + " " +
+		textual.ShellWord(filepath.Join(m.Old.Path, "bin", "centurion"))
+}
+
+// refusal names the runs and the commands of the old install that end them, or
+// is nil when there are none.
+func (m *Import) refusal(runs []oldRun) error {
 	if len(runs) == 0 {
 		return nil
 	}
-	old := "env CENTURION_HOME=" + textual.ShellWord(m.Old.Path) + " " +
-		textual.ShellWord(filepath.Join(m.Old.Path, "bin", "centurion"))
+	old := m.command()
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s has %d unfinished run(s), so nothing was copied: a run in both installs could be answered in both and "+
 		"act twice. Answer or cancel each with the old Centurion, then run this again.", m.Old.Path, len(runs))
 	for i, r := range runs {
+		command := old
+		if r.database != "" {
+			command += " --database " + textual.ShellWord(r.database)
+		}
 		if i == listedRuns {
-			fmt.Fprintf(&b, "\n  and %d more: %s run list", len(runs)-i, old)
+			fmt.Fprintf(&b, "\n  and %d more, which 'run list' shows, such as: %s run list", len(runs)-i, command)
 			break
 		}
 		// What the database says is not trusted with the terminal.
 		name := textual.Line(r.ID, 80)
 		id := textual.ShellWord(name)
 		fmt.Fprintf(&b, "\n  %s (%s)", name, textual.Line(r.Status, 40))
-		fmt.Fprintf(&b, "\n    see what it asks: %s gate list %s", old, id)
-		fmt.Fprintf(&b, "\n    answer it:        %s gate approve %s (or gate reject %s --reason TEXT)", old, id, id)
-		fmt.Fprintf(&b, "\n    or cancel it:     %s run cancel %s", old, id)
+		// Only a run that waits for a person asks something.
+		if r.Status == "waiting_user" {
+			fmt.Fprintf(&b, "\n    see what it asks: %s gate list %s", command, id)
+			fmt.Fprintf(&b, "\n    answer it:        %s gate approve %s (or gate reject %s --reason TEXT)", command, id, id)
+			fmt.Fprintf(&b, "\n    if it is no gate: %s interaction list", command)
+		} else {
+			fmt.Fprintf(&b, "\n    see it:           %s run show %s", command, id)
+		}
+		fmt.Fprintf(&b, "\n    or cancel it:     %s run cancel %s", command, id)
 	}
-	fmt.Fprintf(&b, "\nA question that is not a gate is listed by %s interaction list", old)
 	return errors.New(b.String())
 }
 
-// unfinishedRuns asks centurion, with no daemon, for the runs of db that have
-// not ended. A database that was never written has none.
-func unfinishedRuns(ctx context.Context, cli, home, db string) ([]service.Run, error) {
+// ask is where the unfinished runs of one copied database come from: the old
+// centurion, with no daemon, which lists those of the local principal. It
+// writes its tables into whatever database it is asked about, so it is asked
+// about a copy that is thrown away. A database that was never written has no
+// runs.
+func (m *Import) ask(ctx context.Context, staging, rel string) (runs []service.Run, err error) {
+	db := filepath.Join(staging, rel)
 	info, err := os.Stat(db)
 	if errors.Is(err, fs.ErrNotExist) || (err == nil && info.Size() == 0) {
 		return nil, nil
@@ -76,6 +149,21 @@ func unfinishedRuns(ctx context.Context, cli, home, db string) ([]service.Run, e
 	if err != nil {
 		return nil, err
 	}
+	scratch, err := os.MkdirTemp(staging, "ask-")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, os.RemoveAll(scratch)) }()
+	asked := filepath.Join(scratch, filepath.Base(db))
+	for _, suffix := range []string{"", "-wal", "-journal"} {
+		if err := copyFile(db+suffix, asked+suffix, 0o600); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+	}
+	return listRuns(ctx, m.oldCLI(), staging, asked)
+}
+
+func listRuns(ctx context.Context, cli, home, db string) ([]service.Run, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, cli, "--database", db, "--daemon", "never", "--json", "run", "list")
@@ -87,12 +175,6 @@ func unfinishedRuns(ctx context.Context, cli, home, db string) ([]service.Run, e
 	}
 	cmd.Env = append(cmd.Env, "CENTURION_HOME="+home)
 	out, err := cmd.Output()
-	// Reading may have made a shared-memory file beside the database.
-	if rel, rerr := filepath.Rel(home, db); rerr == nil && filepath.IsLocal(rel) {
-		if rerr := os.Remove(db + "-shm"); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
-			return nil, rerr
-		}
-	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		return nil, fmt.Errorf("%s run list: %w %s", cli, err, textual.Line(strings.TrimSpace(string(exit.Stderr)), 400))
