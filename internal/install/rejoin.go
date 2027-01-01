@@ -1,0 +1,257 @@
+package install
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/locusipse/legatus/internal/manifest"
+	"github.com/locusipse/legatus/internal/rejoin"
+	"github.com/locusipse/legatus/internal/release"
+	"github.com/locusipse/legatus/internal/service"
+	"github.com/locusipse/legatus/internal/textual"
+	"github.com/locusipse/legatus/internal/tool"
+)
+
+const noDaemon = "Centurion's background service cannot start"
+
+// joinStores has the installed Centurion join each store that names a database
+// elsewhere, as after a move, to the database beside it. further are databases
+// besides the configured one. What could not be joined is said at the end; the
+// install stands either way.
+func (in *Installer) joinStores(ctx context.Context, further []string) (closing []string) {
+	home := in.path("centurion")
+	configured, err := service.Database(home)
+	if err != nil {
+		return nil
+	}
+	program := in.path("current", "centurion", "bin", "centurion")
+	// A move that copied: a second database is joined and no more.
+	moving := in.Import != nil && len(in.Import.Joins()) > 0
+	if !rejoin.Offered(ctx, program, home) {
+		d := databases{Name: configured}
+		// A copied store names the database of the old folder. Before the copy
+		// is brought up to date, asking Centurion does not show that.
+		if moving && isFile(d.files()[1]) {
+			return append(closing, noDaemon+": the copied store belongs to the database of the old install. "+
+				"This release's Centurion cannot join them; runs can still be listed once it is brought up to date")
+		}
+		if d.present() {
+			if line := in.storeElsewhere(ctx, d); line != "" {
+				closing = append(closing, noDaemon+": "+line+". This release's Centurion cannot join them; runs can still be listed")
+			}
+		}
+		return closing
+	}
+	for _, database := range unique(append([]string{configured}, further...)) {
+		if !isFile(database) {
+			continue
+		}
+		r, err := rejoin.Check(ctx, program, home, database)
+		if errors.Is(err, rejoin.ErrNotEngine) {
+			continue
+		}
+		if err == nil && r.State == rejoin.Elsewhere && r.Refusal == nil {
+			if r, err = rejoin.Join(ctx, program, home, database); err == nil && r.Refusal == nil {
+				in.say("joined Centurion's store to %s", database)
+				closing = append(closing, uncompared(r, database)...)
+				if database != configured {
+					closing = append(closing, in.onlyJoined(database))
+				}
+				continue
+			}
+		} else if err == nil && moving && database != configured && r.Refusal == nil {
+			closing = append(closing, in.onlyJoined(database))
+		}
+		if err == nil {
+			closing = append(closing, uncompared(r, database)...)
+		}
+		switch {
+		case err != nil:
+			closing = append(closing, "could not ask whether Centurion's store belongs to "+filepath.Clean(database)+": "+err.Error())
+		case r.State == rejoin.Elsewhere:
+			closing = append(closing, noDaemon+" until its store is joined to "+database+", and Centurion refuses:\n  "+
+				in.why(r, database)+"\nThen run 'lgs update'")
+		}
+	}
+	return closing
+}
+
+// joinBeforeBackup has the centurion of the release being installed join the
+// configured database's store, while the database is still as the installed one
+// left it. What is refused is said here, and in full once the release is in.
+func (in *Installer) joinBeforeBackup(ctx context.Context, program string, old manifest.Manifest, m release.Manifest) (closing []string) {
+	database, r, ok := in.checkJoin(ctx, program)
+	if !ok {
+		return nil
+	}
+	if r.Refusal == nil {
+		joined, err := rejoin.Join(ctx, program, in.path("centurion"), database)
+		if err == nil && joined.Refusal == nil {
+			in.say("joined Centurion's store to %s", database)
+			in.joinedStore = database
+			return uncompared(joined, database)
+		}
+		return nil
+	}
+	in.refusedJoin = true
+	// With no release recorded there is none to go back to.
+	if !in.warnedBack && old.Release != "" && in.toolsChange(old, m) {
+		in.say("%s", noGoingBack(old, database, r))
+	}
+	return nil
+}
+
+// checkJoin is what the centurion at program says of the configured database,
+// where its store belongs to another.
+func (in *Installer) checkJoin(ctx context.Context, program string) (database string, r rejoin.Report, ok bool) {
+	home := in.path("centurion")
+	database, err := service.Database(home)
+	if err != nil || !isFile(database) || !rejoin.Offered(ctx, program, home) {
+		return "", r, false
+	}
+	r, err = rejoin.Check(ctx, program, home, database)
+	return database, r, err == nil && r.State == rejoin.Elsewhere
+}
+
+// noGoingBack is what a refused join means for the release installed now.
+func noGoingBack(old manifest.Manifest, database string, r rejoin.Report) string {
+	return fmt.Sprintf("Centurion's store belongs to another database than %s, and cannot be joined to it now (%s): going on, "+
+		"lgs will not go back to release %s",
+		database, textual.Line(r.Refusal.Code, 60), old.Release)
+}
+
+// why is a refusal as a person reads it. Where it names the old home, lgs words
+// it: that home is reached with its own program alone, as the new one would
+// bring its database up to date.
+func (in *Installer) why(r rejoin.Report, database string) string {
+	was := in.oldCommand(r.Remembered)
+	keep := ""
+	if was != "" {
+		keep = " Do not use the new centurion on " + tool.Line(in.MovedFrom, saidBytes) +
+			": it would bring the old database up to date, and the old one could not read it again."
+	}
+	switch {
+	case r.Refusal.Code == rejoin.HeldElsewhere:
+		said := "a daemon or a run holds " + tool.Line(r.Remembered, saidBytes) + "; wait for the run to end"
+		if was != "" {
+			said += ", or stop it with the old home's own program:\n    " + was + " serve stop\n "
+		}
+		return said + keep
+	case r.Refusal.Code != rejoin.SharedRuns || len(r.Shared) == 0:
+		return r.Refusal.Lines()
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "a run unfinished here is also in %s, so it could be worked on in both:", tool.Line(r.Remembered, saidBytes))
+	for _, s := range r.Shared {
+		fmt.Fprintf(&b, "\n    %s %s@%d (principal %s): %s here, %s there", textual.Line(s.ID, 80), textual.Line(s.Workflow, 80),
+			s.Version, textual.Line(s.Principal, 80), textual.Line(s.Here, 40), textual.Line(s.There, 40))
+	}
+	b.WriteString("\n  Cancel each here, which is the one step:")
+	for _, s := range r.Shared {
+		fmt.Fprintf(&b, "\n    %s --database %s --principal %s --daemon never run cancel %s",
+			textual.ShellWord(in.path("bin", "centurion")), textual.ShellWord(database),
+			textual.ShellWord(textual.Line(s.Principal, 80)), textual.ShellWord(textual.Line(s.ID, 80)))
+	}
+	b.WriteString("\n  Such a run cannot go on here after a move: start it anew here")
+	if was != "" {
+		b.WriteString(", or finish it in the old home with that home's own program:")
+		for _, s := range r.Shared {
+			// A run that waits for a person is answered at its gate.
+			show := "run list"
+			if s.There == "waiting_user" {
+				show = "gate list " + textual.ShellWord(textual.Line(s.ID, 80))
+			}
+			line := "\n    " + was + " --principal " + textual.ShellWord(textual.Line(s.Principal, 80)) + " " + show
+			if !strings.Contains(b.String()+"\n", line+"\n") {
+				b.WriteString(line)
+			}
+		}
+		b.WriteString("\n ")
+	} else {
+		b.WriteString(".")
+	}
+	return b.String() + keep
+}
+
+// oldCommand is the old home's own centurion on its database remembered, as a
+// person runs it, or "" where that home or a program in it is not known.
+func (in *Installer) oldCommand(remembered string) string {
+	if in.MovedFrom == "" || !within(remembered, in.MovedFrom) {
+		return ""
+	}
+	for _, rel := range []string{"bin/centurion", "current/centurion/bin/centurion"} {
+		if program := filepath.Join(in.MovedFrom, rel); isExecutable(program) {
+			return "env CENTURION_HOME=" + textual.ShellWord(in.MovedFrom) + " " + textual.ShellWord(program) +
+				" --database " + textual.ShellWord(remembered)
+		}
+	}
+	return ""
+}
+
+// within says whether path is under dir, also through links.
+func within(path, dir string) bool {
+	// The file itself, and folders above it, may be gone.
+	var resolved func(string) string
+	resolved = func(p string) string {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return r
+		}
+		if up := filepath.Dir(p); up != p {
+			return filepath.Join(resolved(up), filepath.Base(p))
+		}
+		return p
+	}
+	rel, err := filepath.Rel(resolved(dir), resolved(path))
+	return err == nil && filepath.IsLocal(rel)
+}
+
+// onlyJoined says of a second database that nothing more was done to it, and
+// what brings it up to date.
+func (in *Installer) onlyJoined(database string) string {
+	command := quoted(in.path("bin", "centurion")) + " --database " + quoted(database) + " --daemon never db "
+	return database + " is not backed up or brought up to date, so its runs may not be listed yet. To do that: " +
+		command + "backup && " + command + "migrate"
+}
+
+// uncompared warns of open runs that Centurion could compare with no other
+// database, so that a copy of this home elsewhere is not seen.
+func uncompared(r rejoin.Report, database string) []string {
+	if r.Uncompared == 0 {
+		return nil
+	}
+	with := "any other database"
+	if r.Remembered != "" {
+		with = "anything at " + tool.Line(r.Remembered, saidBytes)
+	}
+	return []string{fmt.Sprintf("%d unfinished run(s) of %s could not be compared with %s: no other copy of this home may go on with them",
+		r.Uncompared, database, with)}
+}
+
+// joinProblem is what check says of the configured database's store, and
+// whether another 'lgs install' leaves it so.
+func (in *Installer) joinProblem(r rejoin.Report, database string) (problems []string, kept int) {
+	if r.State != rejoin.Elsewhere {
+		return nil, 0
+	}
+	said := "Centurion's daemon cannot start: the store belongs to the database " + r.Remembered + ", not " + database +
+		". Runs can still be listed. "
+	if r.Refusal == nil {
+		return []string{said + "Run 'lgs update' to join them"}, 0
+	}
+	return []string{said + "'lgs install' does not mend this, as Centurion refuses to join them:\n  " + in.why(r, database)}, 1
+}
+
+// unique is paths without repeats, in their order.
+func unique(paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}

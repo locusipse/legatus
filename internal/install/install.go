@@ -78,6 +78,18 @@ type Installer struct {
 	// DatabaseByCaller says that the lgs that runs this one sees to the
 	// database.
 	DatabaseByCaller bool
+	// Moved are the databases an earlier run copied into this home, whose
+	// stores are joined to them if that run did not get so far.
+	Moved []string
+	// MovedFrom is the old home an earlier run copied, or "".
+	MovedFrom string
+	// warnedBack says that the person has been told that a store which cannot
+	// be joined rules out going back.
+	warnedBack bool
+	// joinedStore is the database whose store this run joined before a backup,
+	// and refusedJoin that Centurion would not join it.
+	joinedStore string
+	refusedJoin bool
 	// GoOn says to install also when the installed workflows do not pass the
 	// check of the release's Centurion. Ask, when set, asks a person that, told
 	// what going on does, and reports a yes.
@@ -97,7 +109,13 @@ type Installer struct {
 // every download is verified and before anything installed changes; Commit
 // runs with the switch and Undo puts it back; Close ends it either way.
 type Import interface {
-	Stage(ctx context.Context) error
+	// Stage is given the centurion of the release being installed.
+	Stage(ctx context.Context, centurion string) error
+	// Unlock lets go what Stage holds of the other install, once the copy is
+	// in place.
+	Unlock()
+	// Joins are the databases put in place whose stores still name the old ones.
+	Joins() []string
 	Commit() error
 	Undo() error
 	Close()
@@ -189,6 +207,8 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 			if in.Restarted {
 				if back := in.putProgramBack(old); back != nil {
 					changed += in.butItself() + " (" + back.Error() + ")"
+				} else {
+					changed += ": the old lgs is back in bin/"
 				}
 			}
 			return Result{}, fmt.Errorf("release %s was not installed: %w; %s", m.Release, err, changed)
@@ -279,7 +299,7 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 
 	if in.Import != nil {
 		defer in.Import.Close()
-		if err := in.Import.Stage(ctx); err != nil {
+		if err := in.Import.Stage(ctx, filepath.Join(root, "centurion", "bin", "centurion")); err != nil {
 			p.dropStagedShares()
 			return Result{}, err
 		}
@@ -288,8 +308,21 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	// The database: copied before the programs that would open it change, or,
 	// going back, put in place once they have. No daemon starts in between.
 	var n need
+	// A moved store is joined first: only then does a backup say which
+	// Centurion used the database.
+	var joined []string
+	// Also over data that an uninstall kept, where no release is recorded, and
+	// when the same release is installed again after a run that was cut off.
+	if !in.DatabaseByCaller && in.Import == nil && !in.goingBack(old, m) {
+		joined = in.joinBeforeBackup(ctx, filepath.Join(root, "centurion", "bin", "centurion"), old, m)
+	}
 	if !in.DatabaseByCaller {
 		n, err = in.needs(ctx, m.Release, centurionOf(m, in.Platform), installedCenturionOf(old), in.goingBack(old, m), root)
+	}
+	// The same release leaves the database as it is, so trying again at a join
+	// that is refused backs it up no further.
+	if err == nil && n.backup && in.refusedJoin && old.Release == m.Release {
+		n.backup = unapplied(in.installedCenturion(ctx, n.databases, "--json", "db", "status"))
 	}
 	unquiet := func() {}
 	backup := ""
@@ -365,6 +398,23 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 		}
 	}
 	unquiet()
+	closing := joined
+	// Before the backup: until a store belongs to its database, a backup does
+	// not say which Centurion used it.
+	if !in.DatabaseByCaller {
+		further := in.Moved
+		if in.Import != nil {
+			in.Import.Unlock()
+			further = append(further, in.Import.Joins()...)
+		}
+		closing = append(joined, in.joinStores(ctx, further)...)
+	}
+	if in.Import != nil && !in.DatabaseByCaller {
+		var err error
+		if backup, n.databases, err = in.backUpMoved(ctx, m); err != nil {
+			closing = append(closing, fmt.Sprintf("release %s is installed, but the copied database is not brought up to date, so its runs cannot be listed yet: %v. Run 'lgs update'", m.Release, err))
+		}
+	}
 	if approved {
 		in.carry(ctx, old, m.Release, formaBefore, filepath.Join(tmp, formaNow))
 	}
@@ -374,9 +424,13 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	}
 	in.prune(m.Release, previous)
 	in.reportComponents(old, m, assets)
-	var closing []string
 	if backup = cmp.Or(backup, n.unopened); backup != "" && !older(m.Release, old.Release) {
-		closing = in.openDatabase(ctx, m, n.databases, backup)
+		closing = append(closing, in.openDatabase(ctx, old, m, n.databases, backup)...)
+	}
+	// With the same Centurion, going back keeps the database as it is.
+	if in.refusedJoin && backup != "" && old.Release != "" && in.toolsChange(old, m) {
+		closing = append(closing, fmt.Sprintf("lgs cannot go back to release %s after this: the backup from before the update, %s, "+
+			"was made while the store was not joined. The way on is to settle the two homes as printed above", old.Release, backup))
 	}
 	if in.stopped {
 		closing = append(closing, "Centurion's daemon was running before and is stopped: lgs does not start it again")

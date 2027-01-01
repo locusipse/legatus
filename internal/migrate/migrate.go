@@ -12,8 +12,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -23,6 +25,7 @@ import (
 	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/service"
 	"github.com/locusipse/legatus/internal/sqlitecheck"
+	"github.com/locusipse/legatus/internal/textual"
 )
 
 const (
@@ -41,7 +44,7 @@ var programs = []string{"bin", "share", "current", "versions", "manifest.json", 
 // ctrnState is what ctrn kept beside the data, and why it is not copied.
 var ctrnState = map[string]string{
 	"ctrn.json":           "ctrn's own port and project settings; lgs has none",
-	"forma-projects.json": "ctrn's list of Forma projects; lgs keeps none",
+	"forma-projects.json": "ctrn's list of Forma projects; the commands to have them here follow",
 	"forma-projects.lock": "the lock of that list",
 }
 
@@ -59,13 +62,20 @@ var (
 )
 
 // steps are the names step is called with, in order.
-var steps = []string{"stop", "lock", "room", "copy", "config", "databases", "unchanged", "switch", "record", "place", "placed"}
+var steps = []string{"stop", "lock", "room", "copy", "config", "databases", "unchanged", "runs", "switch", "record", "place", "placed"}
 
 // Record is the content of RecordName.
 type Record struct {
 	From   string `json:"from"`
 	Copied bool   `json:"copied"`
 	At     string `json:"at"`
+	// Untold means the run that copied has not said its last words, and Needs
+	// are what of the new install led into the old one.
+	Untold bool     `json:"untold,omitempty"`
+	Needs  []string `json:"needs,omitempty"`
+	// Joins are the copied databases, under the Centurion home, whose stores
+	// are to belong to them there.
+	Joins []string `json:"joins,omitempty"`
 }
 
 // ReadRecord returns the record in the Legatus home, or nil. A record that
@@ -219,7 +229,9 @@ type Import struct {
 	moved     bool // the Centurion home was moved aside
 	placed    bool // the copy was moved into place
 	recorded  bool
-	previous  []byte // the record before this run
+	previous  []byte   // the record before this run
+	needs     []string // what of the new install still leads into the old one
+	joins     []string // the copied databases whose stores may name the old ones, under the Centurion home
 }
 
 func (m *Import) say(format string, args ...any) {
@@ -234,7 +246,7 @@ func (m *Import) path(parts ...string) string {
 
 // Stage stops the services of the old install, checks there is room, and
 // copies and checks its data beside the new Centurion home.
-func (m *Import) Stage(ctx context.Context) error {
+func (m *Import) Stage(ctx context.Context, centurion string) error {
 	if err := m.clean(); err != nil {
 		return err
 	}
@@ -248,10 +260,20 @@ func (m *Import) Stage(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := m.named(); err != nil {
+		return err
+	}
+	if err := m.storeNamed(database); err != nil {
+		return err
+	}
 	if err := step("stop"); err != nil {
 		return err
 	}
 	if err := m.stop(ctx); err != nil {
+		var running *service.Unfinished
+		if errors.As(err, &running) {
+			return m.daemonRuns(database, running)
+		}
 		return fmt.Errorf("the services of %s must stop before it is copied: %w", m.Old.Path, err)
 	}
 	if err := step("lock"); err != nil {
@@ -295,7 +317,8 @@ func (m *Import) Stage(ctx context.Context) error {
 	if err := step("databases"); err != nil {
 		return err
 	}
-	if err := m.check(ctx, staging, before); err != nil {
+	databases, err := m.check(ctx, staging, before)
+	if err != nil {
 		return err
 	}
 	if err := step("unchanged"); err != nil {
@@ -308,6 +331,12 @@ func (m *Import) Stage(ctx context.Context) error {
 	if !slices.Equal(before, after.entries) {
 		return fmt.Errorf("%s changed while it was copied; stop whatever writes there and run again", m.Old.Path)
 	}
+	if err := step("runs"); err != nil {
+		return err
+	}
+	if err := m.finished(ctx, centurion, staging, database, databases); err != nil {
+		return err
+	}
 	for _, s := range found.skipped {
 		m.say("not copied: %s", s)
 	}
@@ -315,6 +344,12 @@ func (m *Import) Stage(ctx context.Context) error {
 		m.say("not copied, as the old programs: %s in %s; save any file of your own there before you delete it",
 			strings.Join(left, ", "), m.Old.Path)
 	}
+	m.needs = found.held
+	named, err := m.namesOld(filepath.Join(staging, "config.toml"))
+	if err != nil {
+		return err
+	}
+	m.needs = append(m.needs, named...)
 	for _, s := range found.kept {
 		m.say("kept as a link out of the old install: %s", s)
 	}
@@ -379,12 +414,8 @@ func (m *Import) empty() error {
 
 // stop asks the old install's services to stop, each by its own command.
 func (m *Import) stop(ctx context.Context) error {
-	cli := filepath.Join(m.Old.Dir, "bin", "centurion")
-	if _, err := os.Stat(cli); err != nil {
-		cli = filepath.Join(m.Old.Dir, "current", "centurion", "bin", "centurion")
-	}
 	set := service.Set{
-		Centurion: m.Old.Dir, CLI: cli,
+		Centurion: m.Old.Dir, CLI: m.oldCLI(),
 		Sessions: append([]string{filepath.Join(m.Old.Dir, "run", "ctrn")}, m.Sessions...),
 	}
 	return set.Stop(ctx, "", func(s service.Service) { m.say("stopped %s of the old install (pid %d)", s.Name, s.PID) })
@@ -424,7 +455,9 @@ func (m *Import) lock() error {
 			return err
 		}
 		if held {
-			return fmt.Errorf("a service or run of the old install still holds %s", p)
+			database := strings.TrimSuffix(strings.TrimSuffix(p, ".serve.lock"), ".centuriond.lock")
+			return fmt.Errorf("a service or run of the old install still holds %s; when nothing is at work, stop its daemon with "+
+				"'%s serve stop --database %s' and run this again. %s", p, m.command(), textual.ShellWord(database), m.oldAlone())
 		}
 		if f != nil {
 			m.locks = append(m.locks, f)
@@ -560,10 +593,35 @@ next:
 	return b.String(), changed
 }
 
+// quotedPath is an absolute path written as a string of config.toml.
+var quotedPath = regexp.MustCompile(`"(/[^"]*)"|'(/[^']*)'`)
+
+// namesOld are the settings of the copied config.toml that still lead into the
+// old install: rewrite moves what is written as its path, and this finds what is
+// spelled another way.
+func (m *Import) namesOld(config string) ([]string, error) {
+	data, err := os.ReadFile(config)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	var named []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		for _, found := range quotedPath.FindAllStringSubmatch(line, -1) {
+			if path := found[1] + found[2]; inside(resolve(path), m.Old.Dir) {
+				named = append(named, "config.toml names "+path)
+			}
+		}
+	}
+	return named, err
+}
+
 const sqliteHeader = "SQLite format 3\x00"
 
-// check runs an integrity check on every copied database.
-func (m *Import) check(ctx context.Context, staging string, entries []entry) error {
+// check runs an integrity check on every copied database, and names them.
+func (m *Import) check(ctx context.Context, staging string, entries []entry) (databases []string, err error) {
 	for _, e := range entries {
 		if !e.mode.IsRegular() || e.size == 0 {
 			continue
@@ -572,29 +630,30 @@ func (m *Import) check(ctx context.Context, staging string, entries []entry) err
 		head := make([]byte, len(sqliteHeader))
 		f, err := os.Open(p)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		n, err := io.ReadFull(f, head)
 		f.Close()
 		if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
-			return err
+			return nil, err
 		}
 		if string(head[:n]) != sqliteHeader {
 			if databaseName(e.rel) {
-				return fmt.Errorf("%s is damaged: it is not a SQLite database", filepath.Join(m.Old.Dir, e.rel))
+				return nil, fmt.Errorf("%s is damaged: it is not a SQLite database", filepath.Join(m.Old.Dir, e.rel))
 			}
 			continue
 		}
 		if err := sqlitecheck.Check(ctx, p); err != nil {
-			return fmt.Errorf("the copy of %s does not pass its check: %w", filepath.Join(m.Old.Dir, e.rel), err)
+			return nil, fmt.Errorf("the copy of %s does not pass its check: %w", filepath.Join(m.Old.Dir, e.rel), err)
 		}
 		// Opening it may have made a shared-memory file.
 		if err := os.Remove(p + "-shm"); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
+			return nil, err
 		}
 		m.say("checked %s", e.rel)
+		databases = append(databases, e.rel)
 	}
-	return nil
+	return databases, nil
 }
 
 // Commit records the decision and puts the copy in place of the Centurion
@@ -617,11 +676,8 @@ func (m *Import) Commit() error {
 		return err
 	}
 	m.previous = previous
-	data, err := json.MarshalIndent(Record{From: m.Old.Path, Copied: m.Copy, At: time.Now().UTC().Format(time.RFC3339)}, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := atomicfile.Write(m.path(RecordName), append(data, '\n'), 0o644); err != nil {
+	record := Record{From: m.Old.Path, Copied: m.Copy, At: time.Now().UTC().Format(time.RFC3339), Untold: m.Copy, Needs: m.needs, Joins: m.joins}
+	if err := writeRecord(m.Home, record); err != nil {
 		return err
 	}
 	m.recorded = true
@@ -671,6 +727,14 @@ func (m *Import) Undo() error {
 	return errors.Join(errs...)
 }
 
+func writeRecord(home string, r Record) error {
+	data, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return err
+	}
+	return atomicfile.Write(filepath.Join(home, RecordName), append(data, '\n'), 0o644)
+}
+
 // Close removes what the run staged and lets the old install's locks go.
 // After a successful Commit it says where the old folder is.
 func (m *Import) Close() {
@@ -680,18 +744,115 @@ func (m *Import) Close() {
 			m.say("%v", err)
 		}
 		if done {
-			m.say("copied the data and settings of %s into %s", m.Old.Path, m.path("centurion"))
-			if set := os.Getenv("CENTURION_HOME"); set != "" && inside(resolve(set), m.Old.Dir) {
-				m.say("do not delete the old folder: CENTURION_HOME is set to %s, so the tools still use it", set)
-			} else {
-				m.say("paths stored inside databases still name the old folder; it was not changed, and you may delete it once you are satisfied: %s", m.Old.Path)
+			if err := m.lastWords(); err != nil {
+				m.say("%v", err)
 			}
 		}
 	}
+	m.Unlock()
+}
+
+// Unlock lets go of the old install's daemon locks.
+func (m *Import) Unlock() {
 	for _, f := range m.locks {
 		f.Close()
 	}
 	m.locks = nil
+}
+
+// Joins are the copied databases whose stores may still name the old ones, at
+// their new places.
+func (m *Import) Joins() []string { return placed(m.Home, m.joins) }
+
+// placed are the databases rel of the Centurion home of the Legatus home.
+func placed(home string, rel []string) []string {
+	var out []string
+	for _, r := range rel {
+		out = append(out, filepath.Join(home, "centurion", r))
+	}
+	return out
+}
+
+// Moved are the databases a copy put into the Legatus home, as its record holds
+// them, so that every later install joins what a cut run did not.
+func Moved(home string) ([]string, error) {
+	r, err := ReadRecord(home)
+	if err != nil || r == nil || !r.Copied {
+		return nil, err
+	}
+	return placed(home, r.Joins), nil
+}
+
+// MovedFrom is the old home an earlier run copied into home, or "".
+func MovedFrom(home string) (string, error) {
+	r, err := ReadRecord(home)
+	if err != nil || r == nil || !r.Copied {
+		return "", err
+	}
+	return r.From, nil
+}
+
+// Tell says the last words of a copy whose run was cut off before it said them.
+func Tell(old Old, home string, say func(format string, args ...any)) error {
+	r, err := ReadRecord(home)
+	if err != nil || r == nil || !r.Untold {
+		return err
+	}
+	m := &Import{Old: old, Home: home, Say: say, needs: r.Needs}
+	return m.lastWords()
+}
+
+// lastWords says what was copied and what is left to do, and records that it
+// was said.
+func (m *Import) lastWords() error {
+	m.say("copied the data and settings of %s into %s", m.Old.Path, m.path("centurion"))
+	m.sayProjects()
+	set := os.Getenv("CENTURION_HOME")
+	exported := set != "" && inside(resolve(set), m.Old.Dir)
+	if exported {
+		m.say("do not delete the old folder: CENTURION_HOME is set to %s, so the tools still use it", set)
+	}
+	if len(m.needs) > 0 {
+		var needs []string
+		for _, s := range m.needs {
+			needs = append(needs, textual.Line(s, 16*textual.MaxName))
+		}
+		m.say("do not delete the old folder: the new install still leads into it. Change what follows before you delete %s:\n  %s",
+			m.Old.Path, strings.Join(needs, "\n  "))
+	}
+	if !exported && len(m.needs) == 0 {
+		m.say("paths stored inside databases still name the old folder; it was not changed, and you may delete it once you are satisfied: %s", m.Old.Path)
+	}
+	r, err := readRecord(m.Home)
+	if err != nil || r == nil {
+		return err
+	}
+	r.Untold, r.Needs = false, nil
+	return writeRecord(m.Home, *r)
+}
+
+// sayProjects names the command that makes each of ctrn's Forma projects one of
+// this install's.
+func (m *Import) sayProjects() {
+	data, err := os.ReadFile(filepath.Join(m.Old.Dir, "forma-projects.json"))
+	if err != nil {
+		return
+	}
+	var list struct{ Projects map[string]string }
+	if err := json.Unmarshal(data, &list); err != nil {
+		m.say("ctrn's list of Forma projects, %s, cannot be read: %v", filepath.Join(m.Old.Path, "forma-projects.json"), err)
+		return
+	}
+	var commands []string
+	for _, name := range slices.Sorted(maps.Keys(list.Projects)) {
+		dir := list.Projects[name]
+		if textual.Plain(name) && textual.Plain(dir) {
+			commands = append(commands, "  lgs forma project new --name "+textual.ShellWord(name)+" "+textual.ShellWord(dir))
+		}
+	}
+	if len(commands) > 0 {
+		m.say("Forma's projects did not come along. For each, run this; its project starts with a new graph, and a graph/ folder in the repository stays as it is:\n%s", strings.Join(commands, "\n"))
+	}
 }
 
 // clean removes what an interrupted run left. It runs under the home's lock.

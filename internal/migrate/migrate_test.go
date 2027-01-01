@@ -18,6 +18,7 @@ import (
 	"github.com/locusipse/legatus/internal/fetch"
 	"github.com/locusipse/legatus/internal/folders"
 	"github.com/locusipse/legatus/internal/install"
+	"github.com/locusipse/legatus/internal/service"
 	"github.com/locusipse/legatus/internal/testenv"
 )
 
@@ -55,7 +56,7 @@ func newFixture(t *testing.T) *fixture {
 	f.home = filepath.Join(f.user, ".legatus")
 	f.old = Old{Path: f.legacy, Dir: f.legacy}
 	t.Setenv("HOME", f.user)
-	for _, v := range []string{"LEGATUS_HOME", "FORMA_HOME", "PLANAR_HOME", "CENTURION_HOME", "CENTURION_DATABASE"} {
+	for _, v := range []string{"LEGATUS_HOME", "FORMA_HOME", "PLANAR_HOME", "CENTURION_HOME", "CENTURION_DATABASE", "CENTURION_STORE"} {
 		t.Setenv(v, "")
 	}
 	f.write("config.toml", "# mine\n[daemon]\nidle_exit = \"9m\"\ndatabase = \""+f.legacy+"/data/centurion.db\"\n"+
@@ -277,7 +278,7 @@ func TestUndoPutsTheEmptyHomeAndRecordBack(t *testing.T) {
 	}
 	before := snapshot(t, f.home)
 	m := f.migration()
-	if err := errors.Join(m.Stage(context.Background()), m.Commit(), m.Undo()); err != nil {
+	if err := errors.Join(m.Stage(context.Background(), ""), m.Commit(), m.Undo()); err != nil {
 		t.Fatal(err)
 	}
 	m.Close()
@@ -333,6 +334,9 @@ func TestADaemonOfAnotherDatabaseInTheOldHome(t *testing.T) {
 	services.Start(t, "daemon", nil, other)
 	if err := f.install(f.migration()); err == nil || !strings.Contains(err.Error(), "still holds") {
 		t.Fatal(err)
+	} else if stop := "bin/centurion serve stop --database " + other; !strings.Contains(err.Error(), stop) {
+		// The commands that answer its runs leave such a daemon running.
+		t.Errorf("no %q in %v", stop, err)
 	}
 	f.nothingCopied()
 }
@@ -560,6 +564,130 @@ func TestAnotherSpellingOfAnInstallIsNoWayAround(t *testing.T) {
 		}
 		if said := strings.Join(f.said, "\n"); strings.Contains(said, "you may delete it") {
 			t.Fatal(said)
+		}
+	})
+}
+
+// What is moved is backed up and brought up to date by the move itself, so that
+// its runs can be listed when it says installed.
+func TestTheMoveBringsTheCopiedDatabaseUpToDate(t *testing.T) {
+	for _, used := range []string{"0", "unknown"} {
+		t.Run(used, func(t *testing.T) {
+			f := newFixture(t)
+			t.Setenv("FAKE_UNRECORDED", used)
+			old := snapshot(t, f.legacy)
+			said, err := f.installed(f.migration())
+			if err != nil {
+				t.Fatal(err)
+			}
+			to := filepath.Join(f.home, "centurion")
+			migrated, err := os.ReadFile(filepath.Join(to, "migrated"))
+			if err != nil || !strings.Contains(string(migrated), "database="+to+"/data/centurion.db") {
+				t.Fatal("not brought up to date:", string(migrated), err, said)
+			}
+			if !strings.Contains(said, "backed up Centurion's database") || strings.Contains(said, "Centurion unknown") {
+				t.Error(said)
+			}
+			if snapshot(t, f.legacy) != old {
+				t.Error("the old install changed")
+			}
+		})
+	}
+	t.Run("it cannot be opened", func(t *testing.T) {
+		f := newFixture(t)
+		t.Setenv("FAKE_UNRECORDED", "0")
+		t.Setenv("FAKE_DB_FAIL", "migrate")
+		said, err := f.installed(f.migration())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(said, "lgs update") || strings.Contains(said, "release before") {
+			t.Error(said)
+		}
+	})
+	t.Run("it cannot be backed up", func(t *testing.T) {
+		f := newFixture(t)
+		t.Setenv("FAKE_UNRECORDED", "0")
+		t.Setenv("FAKE_DB_FAIL", "backup")
+		said, err := f.installed(f.migration())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(said, "not brought up to date") || !strings.Contains(said, "'lgs update'") || strings.Contains(said, "nothing was changed") {
+			t.Error(said)
+		}
+	})
+}
+
+// The move names the command that brings each of ctrn's Forma projects along.
+func TestTheMoveSaysHowToBringTheFormaProjects(t *testing.T) {
+	f := newFixture(t)
+	f.write("forma-projects.json", `{"default":"app","projects":{"shop":"/srv/my shop","app":"/srv/app","bad":"/srv/a\u001b[2J"}}`)
+	said, err := f.installed(f.migration())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := strings.Index(said, "lgs forma project new --name app /srv/app")
+	shop := strings.Index(said, "lgs forma project new --name shop '/srv/my shop'")
+	if app < 0 || shop < app {
+		t.Error(said)
+	}
+	if strings.Contains(said, "\x1b") {
+		t.Errorf("%q", said)
+	}
+}
+
+// installed installs with imp and returns everything that was said.
+func (f *fixture) installed(imp *Import) (string, error) {
+	in := &install.Installer{
+		Home: f.home, Platform: plat, Source: fetch.Dir{Path: f.release}, Self: filepath.Join(f.root, "self"), Import: imp,
+		Log: func(format string, a ...any) { f.said = append(f.said, fmt.Sprintf(format, a...)) },
+	}
+	res, err := in.Install(context.Background())
+	return strings.Join(append(f.said, res.Closing...), "\n"), err
+}
+
+// The old folder is not said to be free to delete while the new install still
+// leads into it: by a link that was kept, or by a setting that names it in
+// another spelling.
+func TestTheOldFolderIsKeptWhileSomethingStillLeadsIntoIt(t *testing.T) {
+	const free = "you may delete it"
+	t.Run("a kept link", func(t *testing.T) {
+		f := newFixture(t)
+		to := spelled(t, filepath.Join(f.legacy, "ca.pem"), ".centurion", ".CENTURION")
+		if err := os.Symlink(to, filepath.Join(f.legacy, "other-ca")); err != nil {
+			t.Fatal(err)
+		}
+		said, err := f.installed(f.migration())
+		if err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(f.home, "centurion", "other-ca")
+		if strings.Contains(said, free) || !strings.Contains(said, "do not delete the old folder") || !strings.Contains(said, link+" -> "+to) {
+			t.Error(said)
+		}
+	})
+	t.Run("a path in config.toml", func(t *testing.T) {
+		f := newFixture(t)
+		to := spelled(t, filepath.Join(f.legacy, "ca.pem"), ".centurion", ".CENTURION")
+		f.write("config.toml", "[anthropic]\nca_bundle = '"+to+"' # mine\n")
+		said, err := f.installed(f.migration())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(said, free) || !strings.Contains(said, "do not delete the old folder") || !strings.Contains(said, to) {
+			t.Error(said)
+		}
+	})
+	t.Run("a link that leads elsewhere", func(t *testing.T) {
+		f := newFixture(t)
+		f.linkOut("evals/one/out.json", "elsewhere.json", false)
+		said, err := f.installed(f.migration())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(said, free) {
+			t.Error(said)
 		}
 	})
 }
@@ -836,5 +964,363 @@ func TestCopyKeepsThePersonsWorkflowFolders(t *testing.T) {
 	}
 	if !strings.HasPrefix(string(config), want) || len(folders.Grants(string(config))) != 2*len(fake.Own) {
 		t.Fatalf("config.toml:\n%s\nwant it to start:\n%s", config, want)
+	}
+}
+
+func TestTheMoveIsRefusedWhileRunsAreUnfinished(t *testing.T) {
+	f := newFixture(t)
+	f.write("fake.json", `{"Runs":["run-a","run-b"]}`)
+	before := snapshot(t, f.legacy)
+	err := f.install(f.migration())
+	if err == nil {
+		t.Fatal("the move went on")
+	}
+	cli := "env CENTURION_HOME=" + f.legacy + " " + f.legacy + "/bin/centurion"
+	for _, want := range []string{"2 unfinished run(s)", "nothing was copied", "run-a (waiting_user)", "run-b (waiting_user)",
+		cli + " gate list run-a", cli + " gate approve run-a", cli + " run cancel run-b"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("no %q in:\n%s", want, err)
+		}
+	}
+	if got := snapshot(t, f.legacy); got != before {
+		t.Fatalf("the old install changed:\n%s\n%s", before, got)
+	}
+	f.nothingCopied()
+}
+
+func TestTheMoveIsRefusedWhenTheRunsCannotBeRead(t *testing.T) {
+	for name, damage := range map[string]func(f *fixture){
+		"run list fails": func(f *fixture) { f.write("fake.json", `{"ListRefused":true}`) },
+		"no centurion": func(f *fixture) {
+			for _, p := range []string{"bin/centurion", "versions/1/centurion/bin/centurion"} {
+				if err := os.Remove(filepath.Join(f.legacy, p)); err != nil {
+					f.t.Fatal(err)
+				}
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			damage(f)
+			err := f.install(f.migration())
+			if err == nil || !strings.Contains(err.Error(), "cannot tell whether") || !strings.Contains(err.Error(), "nothing was copied") {
+				t.Fatal(err)
+			}
+			f.nothingCopied()
+		})
+	}
+}
+
+// markRun puts into a database what the fake centurion lists as a run of it.
+func markRun(t *testing.T, path, id, status string) {
+	t.Helper()
+	if _, err := database(t, path).Exec("CREATE TABLE marked(v TEXT); INSERT INTO marked VALUES ('fake-run:" + id + ":" + status + ";')"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEveryCopiedDatabaseIsAsked(t *testing.T) {
+	f := newFixture(t)
+	second := filepath.Join(f.legacy, "data", "second.db")
+	markRun(t, second, "run-s", "waiting_signal")
+	err := f.install(f.migration())
+	if err == nil {
+		t.Fatal("the move went on")
+	}
+	old := "env CENTURION_HOME=" + f.legacy + " " + f.legacy + "/bin/centurion --database " + second
+	for _, want := range []string{"1 unfinished run(s)", "run-s (waiting_signal)", old + " run show run-s", old + " run cancel run-s"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("no %q in:\n%s", want, err)
+		}
+	}
+	// Only a run that waits for a person has a gate to answer.
+	if strings.Contains(err.Error(), "gate approve") {
+		t.Error(err)
+	}
+	f.nothingCopied()
+}
+
+// centurion writes its tables into any database it is asked about, so it is
+// asked about a copy that is then thrown away.
+func TestAskingForRunsLeavesTheCopiedDatabasesAsTheyWere(t *testing.T) {
+	f := newFixture(t)
+	other := filepath.Join(f.legacy, "data", "other.sqlite")
+	database(t, other)
+	if err := f.install(f.migration()); err != nil {
+		t.Fatal(err)
+	}
+	copied, err := os.ReadFile(filepath.Join(f.home, "centurion", "data", "other.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(copied), "asked") {
+		t.Fatal("the copy was written to")
+	}
+	left, _ := filepath.Glob(filepath.Join(f.home, "centurion", "ask*"))
+	if len(left) > 0 {
+		t.Fatal(left)
+	}
+}
+
+func TestADatabaseOutsideTheOldInstallIsNotAsked(t *testing.T) {
+	f := newFixture(t)
+	other := filepath.Join(f.user, "elsewhere", "engine.db")
+	markRun(t, other, "run-o", "waiting_user")
+	f.write("config.toml", "[daemon]\ndatabase = \""+other+"\"\n")
+	if err := f.install(f.migration()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTheRefusalWithARunningDaemonNamesTheRuns(t *testing.T) {
+	f := newFixture(t)
+	f.write("fake.json", `{"Runs":["run-a","run-b"]}`)
+	services.Start(t, "daemon", nil, filepath.Join(f.legacy, "data", "centurion.db"))
+	err := f.install(f.migration())
+	if err == nil {
+		t.Fatal("the move went on")
+	}
+	cli := "env CENTURION_HOME=" + f.legacy + " " + f.legacy + "/bin/centurion"
+	for _, want := range []string{"2 unfinished run(s)", "nothing was copied", cli + " run cancel run-a", cli + " run cancel run-b"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("no %q in:\n%s", want, err)
+		}
+	}
+	f.nothingCopied()
+}
+
+func TestAnExportedDatabaseOfTheOldInstallIsRefused(t *testing.T) {
+	f := newFixture(t)
+	t.Setenv("CENTURION_DATABASE", filepath.Join(f.legacy, "data", "centurion.db"))
+	err := f.install(f.migration())
+	if err == nil || !strings.Contains(err.Error(), "unset CENTURION_DATABASE") {
+		t.Fatal(err)
+	}
+	f.nothingCopied()
+}
+
+// A run cut off once the copy is in place never says its last words, so the
+// next one says them, once.
+func TestTheLastWordsOfACutCopyAreSaidLater(t *testing.T) {
+	f := newFixture(t)
+	f.write("forma-projects.json", `{"projects":{"app":"/src/app"}}`)
+	m := f.migration()
+	t.Cleanup(m.Close)
+	if err := os.MkdirAll(f.home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Stage(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	tell := func() string {
+		f.said = nil
+		say := f.migration().Say
+		if err := Tell(f.old, f.home, say); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(f.said, "\n")
+	}
+	said := tell()
+	for _, want := range []string{"lgs forma project new --name app /src/app", "you may delete it"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("no %q in:\n%s", want, said)
+		}
+	}
+	if again := tell(); again != "" {
+		t.Error(again)
+	}
+}
+
+// With a release whose Centurion can join a moved store, that Centurion says
+// which runs are unfinished, of every principal, and the old one is not needed.
+func TestTheNewCenturionSaysWhichRunsAreUnfinished(t *testing.T) {
+	t.Setenv("FAKE_REJOIN", "1")
+	f := newFixture(t)
+	second := filepath.Join(f.legacy, "data", "second.db")
+	database(t, second)
+	f.write("data/second.db.unfinished", `[{"id":"run-s","state":"waiting_user","principal":"alice","workflow":"build"}]`)
+	before := snapshot(t, f.legacy)
+	err := f.install(f.migration())
+	if err == nil {
+		t.Fatal("the move went on")
+	}
+	old := "env CENTURION_HOME=" + f.legacy + " " + f.legacy + "/bin/centurion --principal alice --database " + second
+	for _, want := range []string{"1 unfinished run(s)", "nothing was copied", "run-s (waiting_user)", old + " gate approve run-s", old + " run cancel run-s"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("no %q in:\n%s", want, err)
+		}
+	}
+	if got := snapshot(t, f.legacy); got != before {
+		t.Fatalf("the old install changed:\n%s\n%s", before, got)
+	}
+	f.nothingCopied()
+
+	// Without the old program the commands cannot be run, and the way out is said.
+	for _, p := range []string{"bin/centurion", "versions/1/centurion/bin/centurion"} {
+		if err := os.Remove(filepath.Join(f.legacy, p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.install(f.migration()); err == nil || !strings.Contains(err.Error(), "--fresh") {
+		t.Fatal(err)
+	}
+	f.nothingCopied()
+}
+
+func TestAMoveWithoutTheOldCenturionJoinsTheStore(t *testing.T) {
+	t.Setenv("FAKE_REJOIN", "1")
+	f := newFixture(t)
+	// The database is of an older Centurion, so it is backed up and brought up
+	// to date once its store is joined.
+	t.Setenv("FAKE_UNRECORDED", "0")
+	old := filepath.Join(f.legacy, "data", "centurion.db")
+	f.write("data/centurion.db.remembered", old+"\n")
+	for _, p := range []string{"bin/centurion", "versions/1/centurion/bin/centurion"} {
+		if err := os.Remove(filepath.Join(f.legacy, p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := snapshot(t, f.legacy)
+	said, err := f.installed(f.migration())
+	if err != nil {
+		t.Fatal(err, said)
+	}
+	db := filepath.Join(f.home, "centurion", "data", "centurion.db")
+	got, err := os.ReadFile(db + ".remembered")
+	if err != nil || strings.TrimSpace(string(got)) != db {
+		t.Fatalf("the store belongs to %s (%v)\n%s", got, err, said)
+	}
+	order, err := os.ReadFile(filepath.Join(f.home, "centurion", "order"))
+	if err != nil || !strings.HasPrefix(string(order), "rejoin "+db+"\nbackup\nmigrate\n") {
+		t.Fatalf("%q (%v)\n%s", order, err, said)
+	}
+	if got := snapshot(t, f.legacy); got != before {
+		t.Fatalf("the old install changed:\n%s\n%s", before, got)
+	}
+}
+
+func TestARefusedCheckStopsTheMove(t *testing.T) {
+	t.Setenv("FAKE_REJOIN", "1")
+	f := newFixture(t)
+	f.write("data/centurion.db.remembered", filepath.Join(f.legacy, "data", "centurion.db")+"\n")
+	f.write("data/centurion.db.refuse", "unrelated\n")
+	if err := f.install(f.migration()); err == nil || !strings.Contains(err.Error(), "the fake refuses: unrelated") {
+		t.Fatal(err)
+	}
+	f.nothingCopied()
+}
+
+// A run left open in a backup, or in the database of an eval, cannot sensibly
+// be finished: those are named and never refuse the move.
+func TestBackupsAndEvalDatabasesNeverRefuseTheMove(t *testing.T) {
+	const (
+		backup = "data/backups/centurion.db/000001/engine.db"
+		eval   = "evals/20260101T000000Z/01-greet/centurion.db"
+	)
+	setUp := func(t *testing.T, joins bool) *fixture {
+		f := newFixture(t)
+		if joins {
+			t.Setenv("FAKE_REJOIN", "1")
+		}
+		for _, rel := range []string{backup, eval} {
+			markRun(t, filepath.Join(f.legacy, rel), "run-x", "waiting_user")
+			f.write(rel+".unfinished", `[{"id":"run-x","state":"waiting_user","principal":"local"}]`)
+			f.write(rel+".remembered", filepath.Join(f.legacy, rel)+"\n")
+		}
+		f.write("data/backups/centurion.db/000001/copy.json", "{}")
+		f.write("evals/20260101T000000Z/01-greet/bundles/eval/eval_file.lua", "")
+		f.write("evals/20260101T000000Z/01-greet/bundles/eval/main.lua", "return require(\"centurion.eval\").run()\n")
+		return f
+	}
+	for name, joins := range map[string]bool{"asked by the new Centurion": true, "asked by the old one": false} {
+		t.Run(name, func(t *testing.T) {
+			f := setUp(t, joins)
+			said, err := f.installed(f.migration())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var line string
+			for _, l := range f.said {
+				if strings.Contains(l, "unfinished runs") {
+					line = l
+				}
+			}
+			if !strings.Contains(line, backup) || !strings.Contains(line, eval) || strings.Contains(line, "\n") {
+				t.Fatalf("%q\n%s", line, said)
+			}
+			// Neither is joined: a backup stays as it was made.
+			for _, rel := range []string{backup, eval} {
+				got, err := os.ReadFile(filepath.Join(f.home, "centurion", rel+".remembered"))
+				if err != nil || strings.TrimSpace(string(got)) != filepath.Join(f.legacy, rel) {
+					t.Errorf("%s was joined: %s %v", rel, got, err)
+				}
+			}
+		})
+	}
+	// What cannot be told from a database in use refuses.
+	for name, missing := range map[string]string{
+		"a backups folder without its description": "data/backups/centurion.db/000001/copy.json",
+		"a folder that lacks the eval's workflow":  "evals/20260101T000000Z/01-greet/bundles/eval/eval_file.lua",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setUp(t, true)
+			if err := os.Remove(filepath.Join(f.legacy, missing)); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.install(f.migration()); err == nil || !strings.Contains(err.Error(), "1 unfinished run(s)") {
+				t.Fatal(err)
+			}
+			f.nothingCopied()
+		})
+	}
+}
+
+func TestAFileThatIsNoEngineDatabaseIsSkipped(t *testing.T) {
+	t.Setenv("FAKE_REJOIN", "1")
+	f := newFixture(t)
+	database(t, filepath.Join(f.legacy, "data", "other.db"))
+	f.write("data/other.db.notengine", "")
+	if err := f.install(f.migration()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A store that is not beside its database is not copied, and new programs
+// would go on writing to it.
+func TestAStoreNamedByTheEnvironmentRefusesTheMove(t *testing.T) {
+	f := newFixture(t)
+	store := filepath.Join(f.root, "elsewhere", "kept.db")
+	t.Setenv("CENTURION_STORE", store)
+	err := f.install(f.migration())
+	beside := filepath.Join(f.legacy, "data", "centurion-store.db")
+	if err == nil || !strings.Contains(err.Error(), store) || !strings.Contains(err.Error(), beside) ||
+		!strings.Contains(err.Error(), "unset CENTURION_STORE") {
+		t.Fatal(err)
+	}
+	f.nothingCopied()
+}
+
+// The commands for the old install name its own program, also where that is
+// the release's and not bin's, and say to use no other.
+func TestTheRefusalNamesTheOldInstallsOwnProgram(t *testing.T) {
+	f := newFixture(t)
+	m := f.migration()
+	m.Old = f.old
+	f.write("current/centurion/bin/centurion", "#!/bin/sh\n")
+	if err := os.Chmod(filepath.Join(f.legacy, "current", "centurion", "bin", "centurion"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(f.legacy, "bin", "centurion")); err != nil {
+		t.Fatal(err)
+	}
+	said := m.refusal([]oldRun{{Run: service.Run{ID: "run-a", Status: "pending"}}}).Error()
+	for _, want := range []string{f.legacy + "/current/centurion/bin/centurion run cancel run-a",
+		"Do not use the new centurion on " + f.legacy} {
+		if !strings.Contains(said, want) {
+			t.Errorf("no %q in:\n%s", want, said)
+		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/locusipse/legatus/internal/manifest"
 	"github.com/locusipse/legatus/internal/release"
 	"github.com/locusipse/legatus/internal/tool"
 )
@@ -20,15 +21,18 @@ import (
 // openDatabase has the installed Centurion bring the database up to date, once
 // backup was made of it, and returns what is to be said of it and of the runs.
 // Cut off or failed, it is done again by the next update.
-func (in *Installer) openDatabase(ctx context.Context, m release.Manifest, d databases, backup string) []string {
+func (in *Installer) openDatabase(ctx context.Context, old manifest.Manifest, m release.Manifest, d databases, backup string) []string {
 	if reached("open") != nil {
 		return nil
 	}
 	if out, err := in.installedCenturion(ctx, d, "db", "migrate"); err != nil {
+		kept := "its runs cannot be listed until it is open. Run 'lgs update' to try again. The database as it was is backed up in " + backup
+		if old.Release != "" {
+			kept += "; going back to the release before, with 'lgs update --release <name>', puts it back"
+		}
 		return []string{
 			fmt.Sprintf("release %s is installed, but its Centurion could not open the database: %v %s", m.Release, err, tool.Line(string(out), saidBytes)),
-			"its runs cannot be listed until it is open. Run 'lgs update' to try again. The database as it was is backed up in " + backup +
-				"; going back to the release before, with 'lgs update --release <name>', puts it back",
+			kept,
 		}
 	}
 	return in.waitingRuns(ctx, d)

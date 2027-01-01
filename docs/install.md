@@ -254,7 +254,9 @@ keeps no copy or note of its own.
 - The daemon is stopped only when it is not at work. Runs that wait, such as at
   an approval, are in the database and stay. While Centurion is at work, or
   when the backup cannot be made, such as for want of disk space, the update
-  stops and the databases and the installed release stay as they were.
+  stops and the databases and the installed release stay as they were, but for
+  [a moved store that was joined](#check) just before: that does no harm, is not
+  undone and is said.
 - **Going back** (`lgs update --release <name>`) to a release with the same
   Centurion keeps the database as it is. To one with an older Centurion, `lgs`
   asks `db restore --check` for a backup of that version, says when it was made
@@ -309,6 +311,27 @@ of its own that is missing or is not of the installed release, and, from `centur
 --json`, a problem of a workflow or folder `lgs` listed. A problem in another
 folder is printed and is not a broken install. `centuriond` and the two web pages are
 not run. A release source it cannot reach is reported and is not an error.
+
+`check` also says when Centurion's daemon cannot start because the store belongs
+to another engine database, which happens to a copied pair of databases. Where
+the installed Centurion has `db rejoin`, every install and update joins the
+store to the database beside it; when Centurion refuses, the install still ends
+well and says why. An update to another Centurion joins it before the backup,
+so that the backup says which Centurion used the database and going back can
+use it; so does an install of the same release. Only the configured database is
+backed up: a second one is joined, and the commands that back it up and bring it
+up to date are printed. Where that is refused, it says before the backup that `lgs` will not go back
+to the earlier release, and after the update where the backup lies; the way on
+is to settle the two homes as printed. For runs that are open in the old home
+too, and for a program that holds the old database, `lgs` words the way out
+itself: the old home is reached with its own program alone, as the new one
+would bring its database up to date. A run that is open in both is cancelled
+in the new home; it can still be finished in the old one. Where nothing is at
+the other database's path, unfinished runs cannot be compared with it: they
+are counted and the path is named, as no other copy of this home may go on
+with them. With an older Centurion nothing mends it. `check` does not try
+whether the daemon starts for any other reason: Centurion has no command that
+says so without starting one.
 
 After an update or a going back that replaced only `lgs`, `check` verifies the
 release's files, `share/`, `bin/lgs` and the homes, but not the launchers'

@@ -15,6 +15,9 @@ import (
 	"github.com/locusipse/legatus/internal/fetch"
 	"github.com/locusipse/legatus/internal/home"
 	"github.com/locusipse/legatus/internal/manifest"
+	"github.com/locusipse/legatus/internal/rejoin"
+	"github.com/locusipse/legatus/internal/service"
+	"github.com/locusipse/legatus/internal/tool"
 )
 
 // How long Check waits for a tool's version and for the release source.
@@ -30,6 +33,17 @@ type Report struct {
 	// Unfinished means another lgs is in place than the tools' release, so the
 	// launchers, workflow tables and grants were not checked.
 	Unfinished bool
+	// kept counts the problems that another 'lgs install' leaves in place.
+	kept int
+}
+
+// Broken is the failure that sums up the problems of an installed release.
+func (r Report) Broken() error {
+	n := len(r.Problems)
+	if n == r.kept {
+		return fmt.Errorf("the install is broken (%d found)", n)
+	}
+	return fmt.Errorf("the install is broken (%d found); 'lgs install' writes it again", n)
 }
 
 // Check verifies the install and says whether another release is available.
@@ -47,7 +61,8 @@ func (in *Installer) Check(ctx context.Context) (Report, error) {
 	}
 	ahead := in.ahead(old)
 	r := Report{Release: old.Release, Problems: in.verify(ctx, old, ahead), Unfinished: ahead}
-	r.Problems = append(r.Problems, in.databaseProblems(ctx, old)...)
+	database, kept := in.databaseProblems(ctx, old)
+	r.Problems, r.kept = append(r.Problems, database...), kept
 	in.say("release %s is installed in %s", old.Release, in.Home)
 	if ahead {
 		in.say("an update or a going back did not finish: another lgs is in place, and the tools are still those of release %s. The launchers, workflow tables and grants were not checked, and no tool was run. 'lgs update' brings lgs and the tools to one release", old.Release)
@@ -229,22 +244,48 @@ func (in *Installer) available(ctx context.Context, old manifest.Manifest) {
 
 // databaseProblems is what stands in the way of the installed Centurion using
 // its database.
-func (in *Installer) databaseProblems(ctx context.Context, old manifest.Manifest) []string {
+func (in *Installer) databaseProblems(ctx context.Context, old manifest.Manifest) (problems []string, kept int) {
 	d, err := in.databases()
 	if err != nil || !d.present() {
-		return nil
+		return nil, 0
+	}
+	if program, home := in.path("bin", "centurion"), in.path("centurion"); rejoin.Offered(ctx, program, home) {
+		if database, err := service.Database(home); err == nil && isFile(database) {
+			r, err := rejoin.Check(ctx, program, home, database)
+			if problems, kept := in.joinProblem(r, database); err == nil && problems != nil {
+				return problems, kept
+			}
+		}
+	} else if line := in.storeElsewhere(ctx, d); line != "" {
+		return []string{"Centurion's daemon cannot start: " + line + ". Runs can still be listed. 'lgs install' does not mend this"}, 1
 	}
 	_, c, u, err := in.tool(ctx, d, "", "")
 	switch {
 	case err != nil:
-		return nil
+		return nil, 0
 	case u != nil:
-		return []string{"Centurion's database was being put back and that did not finish; run lgs install"}
+		return []string{"Centurion's database was being put back and that did not finish; run lgs install"}, 0
 	case c.Version != versionUnknown && older(installedCenturionOf(old), c.Version):
 		return []string{"Centurion's database was last used by Centurion " + c.Version + ", newer than the installed one: run 'lgs install --release " +
-			old.Release + "' to put its backup back, or 'lgs update'"}
+			old.Release + "' to put its backup back, or 'lgs update'"}, 0
 	case c.Standing != standingDamaged && unapplied(in.installedCenturion(ctx, d, "--json", "db", "status")):
-		return []string{"Centurion's database is not brought up to date, so its runs cannot be listed: run 'lgs update'"}
+		return []string{"Centurion's database is not brought up to date, so its runs cannot be listed: run 'lgs update'"}, 0
 	}
-	return nil
+	return nil, 0
+}
+
+// storeElsewhere is what Centurion says of a store that belongs to another
+// database, which no daemon starts on, or "". Only listing a run's gates says it
+// without a daemon, so those of a run that is not there are asked for.
+func (in *Installer) storeElsewhere(ctx context.Context, d databases) string {
+	if !isFile(d.files()[1]) {
+		return ""
+	}
+	out, _ := in.installedCenturion(ctx, d, "gate", "list", "00000000-0000-7000-8000-000000000000")
+	for _, l := range strings.Split(string(out), "\n") {
+		if at := strings.Index(l, "the store belongs to the engine database"); at >= 0 {
+			return tool.Line(l[at:], saidBytes)
+		}
+	}
+	return ""
 }

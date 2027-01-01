@@ -104,6 +104,31 @@
 - The import of an old install under `~/.centurion` sees a Legatus home, a link,
   a configured database or `CENTURION_HOME` that leads into it also when the path
   is spelled another way, such as in other letter case.
+- An old install with unfinished runs in any of its databases is not copied,
+  also when no daemon is running, and the commands that answer or cancel them
+  are printed. With a Centurion without `db rejoin`, runs of a principal other
+  than `local` are not seen. Runs left in backups and in eval databases do not
+  refuse the move; those databases are named.
+- A moved or copied Centurion store is joined to its database by the move and
+  by every update, where Centurion has `db rejoin`, so its daemon starts.
+  Where nothing is at the old path, they say that unfinished runs could not be
+  compared with it. A move is refused while `CENTURION_STORE` is set. An update
+  joins a moved store before it backs the database up, so that going back can
+  use the backup, and what it prints for an old home names that home's own
+  program.
+  Where the join is refused, it says that it cannot go back. A second
+  database is joined only, and the commands for the rest are printed.
+- The last words of a copy that was cut off are said by the next install or
+  update.
+- Copying an old install backs up the copied database and brings it up to date,
+  so its runs can be listed at once, and prints the command for each of ctrn's
+  Forma projects.
+- An update refused because a client holds Centurion's daemon says who that may
+  be.
+- Copying an old install no longer says the old folder may be deleted while a
+  link or a setting of the copy still leads into it.
+- `lgs check` says when Centurion's store belongs to another database, so that no
+  daemon starts.
 
 ## v2027.1.1 (2026-12-29)
 

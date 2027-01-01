@@ -99,7 +99,8 @@ func (in *Installer) quiet(ctx context.Context, d databases) (locks []*os.File, 
 
 // daemons is how this install's daemon is asked and stopped.
 func (in *Installer) daemons() service.Set {
-	return service.Set{Centurion: in.path("centurion"), CLI: in.path("current", "centurion", "bin", "centurion")}
+	return service.Set{Centurion: in.path("centurion"), CLI: in.path("current", "centurion", "bin", "centurion"),
+		Holders: ", such as an 'lgs repair', an 'lgs catch-up' or the screen of lgs that waits at a question (Ctrl-C there keeps the run)"}
 }
 
 // atWork is why the database of release old cannot be had just now, or nil. An
@@ -401,13 +402,47 @@ func (in *Installer) backUp(ctx context.Context, n need) (backup string, release
 		release()
 		return "", nil, refused(err)
 	}
-	in.say("backed up Centurion's database, as Centurion %s used it, in %s", b.Version, b.Folder)
+	in.sayBackedUp(b, said)
+	return b.Folder, release, nil
+}
+
+// backUpMoved backs up what an import has put into this install's home, so that
+// it can be brought up to date. A database elsewhere is left as it is: the old
+// install may go on using it.
+func (in *Installer) backUpMoved(ctx context.Context, m release.Manifest) (backup string, d databases, err error) {
+	d, err = in.databases()
+	if err != nil || d.Store != "" || !strings.HasPrefix(d.Name, in.path("centurion")+string(filepath.Separator)) {
+		return "", d, err
+	}
+	n, err := in.needs(ctx, m.Release, centurionOf(m, in.Platform), "", false, "")
+	if err != nil || !n.backup {
+		return n.unopened, d, err
+	}
+	locks, release, err := in.quiet(ctx, d)
+	if err != nil {
+		return "", d, err
+	}
+	defer release()
+	n.tool.locks = locks
+	b, said, err := n.tool.backup(ctx)
+	if err != nil {
+		return "", d, err
+	}
+	in.sayBackedUp(b, said)
+	return b.Folder, d, nil
+}
+
+func (in *Installer) sayBackedUp(b backedUp, said string) {
+	by := ""
+	if b.Version != versionUnknown {
+		by = ", as Centurion " + b.Version + " used it,"
+	}
+	in.say("backed up Centurion's database%s in %s", by, b.Folder)
 	for _, l := range strings.Split(strings.TrimSpace(said), "\n") {
 		if l != "" {
 			in.say("%s", tool.Line(l, saidBytes))
 		}
 	}
-	return b.Folder, release, nil
 }
 
 // restoreDatabase restores the backup the need names, under the locks the caller holds.
@@ -433,7 +468,6 @@ func (in *Installer) sayAside(d databases, aside string) {
 // byHand is what a person runs to go back with an empty database. lgs moves
 // nothing itself.
 func (in *Installer) byHand(d databases) string {
-	quoted := func(p string) string { return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'" }
 	at := time.Now
 	if in.Now != nil {
 		at = in.Now
@@ -461,10 +495,20 @@ func (in *Installer) byHand(d databases) string {
 		" (to have them again: update, stop the daemon, and move the files back):\n\n    " + strings.Join(steps, " && \\\n    ") + "\n"
 }
 
+// quoted is p as a shell reads it, always in quotes.
+func quoted(p string) string { return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'" }
+
 // untouched says of a refusal what did change before it.
 func (in *Installer) untouched() string {
+	var did []string
 	if in.ended != "" {
-		return in.ended + "; nothing else was changed" + in.butItself()
+		did = append(did, in.ended)
+	}
+	if in.joinedStore != "" {
+		did = append(did, "Centurion's store was joined to "+in.joinedStore+", which does no harm and is not undone")
+	}
+	if did != nil {
+		return strings.Join(did, "; ") + "; nothing else was changed" + in.butItself()
 	}
 	return "nothing was changed" + in.butItself()
 }
