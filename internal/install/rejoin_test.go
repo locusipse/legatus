@@ -513,12 +513,22 @@ func TestAFailureAfterAYesIsNotCalledANo(t *testing.T) {
 // joined, which is said before it is made.
 func TestAJoinThatFailsAfterAYesIsSaid(t *testing.T) {
 	f, db := unproven(t)
-	said := f.updated(t, func(in *Installer) {
+	yes := func(in *Installer) {
 		in.KeepRuns = func(context.Context) bool { write(t, db+".nojoin", ""); return true }
-	})
-	warned, backed := strings.Index(said, "the backup made now is of a store that is not joined"), strings.Index(said, "backed up")
+	}
+	said := f.updated(t, yes)
+	const line = "so a backup made now would be of a store that is not joined"
+	warned, backed := strings.Index(said, line), strings.Index(said, "backed up")
 	if warned < 0 || backed < warned || !strings.Contains(said, "the fake cannot join") || strings.Contains(said, "as printed above") {
 		t.Fatal(said)
+	}
+	// The same release again backs nothing up, and the line stays true.
+	said = f.updated(t, yes)
+	// The fake's database is no SQLite file, so the backups are only counted.
+	got, err := filepath.Glob(f.path("centurion/data/backups/*/" + backedUpKind))
+	if err != nil || len(got) != 1 || !strings.Contains(said, line) ||
+		strings.Contains(said, "the backup made now") {
+		t.Fatalf("%v %q:\n%s", err, got, said)
 	}
 }
 

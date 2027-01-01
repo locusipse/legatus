@@ -132,7 +132,7 @@ func (in *Installer) joinBeforeBackup(ctx context.Context, program string, old m
 				why = joined.Refusal.Lines()
 			}
 			in.refusedJoin = true
-			in.say("Centurion's store could not be joined to %s, so the backup made now is of a store that is not joined: %s",
+			in.say("Centurion's store could not be joined to %s, so a backup made now would be of a store that is not joined: %s",
 				database, why)
 			return nil
 		}
