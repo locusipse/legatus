@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/locusipse/legatus/internal/fakehost"
 	"github.com/locusipse/legatus/internal/faketerm"
@@ -204,5 +205,49 @@ func (w *world) prose(folder string, q asks, text string) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, "q.md"), []byte(text), 0o644); err != nil {
 		w.t.Fatal(err)
+	}
+}
+
+// A change that was cut short once forma had committed it may be made: the end
+// says that it is not known, and offers nothing to do by hand.
+func TestAChangeCutShortAfterItsCommitIsNotCalledUnmade(t *testing.T) {
+	w, folder, _, term := answeredByOthers(t, 6, none())
+	w.write("hook-forma", "if [ \"$1 $2\" = 'change apply' ]; then '"+os.Getenv("LGS_E2E_FORMA")+"' \"$@\"; code=$?; "+
+		"if rm '"+w.root+"/slowly' 2>/dev/null; then echo $$ >'"+w.root+"/writer'; echo $PPID >'"+w.root+"/applying'; sleep 3; fi; exit $code; fi\n")
+	term.Wait("Decided: Say word 0.")
+	w.write("slowly", "")
+	approve(term)
+	pid := w.applying(term)
+	w.killStep(pid)
+	term.Exit()
+	w.gone("the step", pid, time.Minute)
+	if n := strings.Count(w.run(folder, "git", "log", "--format=%s"), "Follow the answers"); n != 1 {
+		t.Fatal(n, "commits of the change")
+	}
+	said := flat(term.Text())
+	end := said[strings.LastIndex(said, "Nothing was built"):]
+	holds(t, end, "it is not known whether", "shelf.choice-0", "shelf.choice-4", "run lgs build again")
+	for _, no := range []string{"is not made", "by hand", "shelf.choice-5"} {
+		if strings.Contains(end, no) {
+			t.Error("says", no, ":", end)
+		}
+	}
+}
+
+// With every answer followed, a read that fails names what was made and no
+// answer that is left.
+func TestAReadThatFailsAfterTheLastChangeSaysThatItIsMade(t *testing.T) {
+	w, folder, _, term := answeredByOthers(t, 1, none())
+	w.write("hook-forma", "if [ \"$1\" = query ] && git -C '"+folder+"' log --format=%s | grep -q 'Follow the answers'; then echo forma broke >&2; exit 1; fi\n")
+	term.Wait("Decided: Say word 0.")
+	approve(term)
+	finished(t, term, "Nothing was built")
+	said := flat(term.Text())
+	end := said[strings.LastIndex(said, "Nothing was built"):]
+	holds(t, end, "shelf.choice-0 is made and committed", "forma broke", "run lgs build again")
+	for _, no := range []string{"That for", "is not", "what is left"} {
+		if strings.Contains(end, no) {
+			t.Error("says", no, ":", end)
+		}
 	}
 }

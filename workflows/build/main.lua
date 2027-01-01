@@ -150,21 +150,38 @@ local changed = false
 -- The answers whose change is made, by name, and those that wait, as last read:
 -- each with how a person settles it without a draft.
 local made_of, waiting = {}, {}
+-- Whether the step that makes a change was lost: it may have been made.
+local cut = false
 
 -- Why nothing is planned, with what of the answers is made and what is not.
 local function answers_end(why)
   local names, hands = {}, {}
   for _, each in ipairs(waiting) do
-    names[#names + 1], hands[#hands + 1] = each.name, each.hand
+    -- Of a change that was cut short, its own answers alone are spoken of, and
+    -- nothing is to be done by hand: it may be made.
+    if not cut or each.draft then
+      names[#names + 1] = each.name
+    end
+    if not cut then
+      hands[#hands + 1] = each.hand
+    end
   end
-  local said = "Nothing was built: the change of the design that follows from what you decided is not made: " .. why ..
-    ". The next lgs build drafts it again."
-  if #made_of > 0 then
-    said = "Nothing was built: the change of the design that follows from your answers to " .. table.concat(made_of, ", ") ..
-      " is made and committed. That for " .. table.concat(names, ", ") .. " is not: " .. why ..
+  local made = "the change of the design that follows from your answers to " .. table.concat(made_of, ", ") ..
+    " is made and committed"
+  local said
+  if cut then
+    said = (#made_of > 0 and made .. ". " or "") .. "It is not known whether the change of the design that follows from your answers to " ..
+      table.concat(names, ", ") .. " was made: " .. why .. "."
+  elseif #made_of == 0 then
+    said = "the change of the design that follows from what you decided is not made: " .. why ..
+      ". The next lgs build drafts it again."
+  elseif #names == 0 then
+    said = made .. ", but nothing was planned: " .. why .. ". To go on, run lgs build again."
+  else
+    said = made .. ". That for " .. table.concat(names, ", ") .. " is not: " .. why ..
       ". Run lgs build again, which drafts what is left."
   end
-  said = said .. called(cost)
+  said = "Nothing was built: " .. said .. called(cost)
   if #hands > 0 then
     said = said .. "\nTo settle it by hand instead:\n" .. table.concat(hands, "\n")
   end
@@ -226,6 +243,7 @@ local function follow_answers()
       if approved then
         local applied = step("follow", { node = input.node, draft = draft }, 900000, true)
         if applied.applied == nil then
+          cut = true
           return "the change was cut short (" .. applied.why .. "): run lgs build again, which puts back what is half made"
         elseif not applied.applied then
           return applied.why
