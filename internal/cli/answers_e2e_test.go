@@ -226,7 +226,7 @@ func TestAChangeCutShortAfterItsCommitIsNotCalledUnmade(t *testing.T) {
 	}
 	said := flat(term.Text())
 	end := said[strings.LastIndex(said, "Nothing was built"):]
-	holds(t, end, "it is not known whether", "shelf.choice-0", "shelf.choice-4", "run lgs build again")
+	holds(t, end, "It is not known whether", "shelf.choice-0", "shelf.choice-4", "run lgs build again")
 	for _, no := range []string{"is not made", "by hand", "shelf.choice-5"} {
 		if strings.Contains(end, no) {
 			t.Error("says", no, ":", end)
