@@ -101,8 +101,8 @@ func (x *step) copyOf(u *Unit, repo Repo) (any, error) {
 			return stepRefusal{"work", err.Error()}, nil
 		}
 		// A bare name is called by the file PATH finds: the run may be granted
-		// another of that name. lgs is the run's own.
-		if !strings.Contains(program, "/") && program != "lgs" {
+		// another of that name.
+		if !strings.Contains(program, "/") {
 			if found := foundOn(x.in.Path, program); found != "" {
 				program = found
 			}
@@ -165,12 +165,16 @@ func (x *step) remove() (any, error) {
 		}
 		defer release()
 		if repo, ok := linkedCopy(x.in.Dir); ok {
+			// The unit's work is paid for: a copy that stays is no failure of it.
 			if err := repo.RemoveWorktree(x.in.Dir); err != nil {
-				return nil, err
+				return map[string]any{"stuck": x.in.Dir, "why": err.Error()}, nil
 			}
 		}
 	}
-	return map[string]any{}, os.RemoveAll(temp)
+	if err := removeAll(temp); err != nil {
+		return map[string]any{"stuck": temp, "why": err.Error()}, nil
+	}
+	return map[string]any{}, nil
 }
 
 // A ranCommand is what the workflow saw of one command.

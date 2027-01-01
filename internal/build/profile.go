@@ -175,6 +175,40 @@ func (x *step) outdated(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
+// RunsLgs reports whether a command's first word may not be granted to a run,
+// because it comes to lgs. That is the run's own, one of own, which it starts
+// without being asked: by the word lgs, a path or a link. And it is any program
+// called lgs: Centurion takes a bare word for the granted program of that file
+// name, and a second would leave the word the steps are started by naming two.
+// A script of a repository is named by its whole entry, so it is neither.
+func RunsLgs(word, path string, own ...string) bool {
+	if word == "lgs" {
+		return true
+	}
+	if !strings.Contains(word, "/") {
+		word = foundOn(path, word)
+	}
+	if !filepath.IsAbs(word) {
+		return false
+	}
+	if filepath.Base(word) == "lgs" {
+		return true
+	}
+	found, err := os.Stat(word)
+	return err == nil && slices.ContainsFunc(own, func(own string) bool {
+		st, err := os.Stat(own)
+		return err == nil && os.SameFile(found, st)
+	})
+}
+
+// OwnLgs says why such a command is refused, and what to name instead.
+func OwnLgs(word string) string {
+	return fmt.Sprintf("a command of an eval may not run a program called lgs, as %s does: every run has its own lgs, which it "+
+		"may start without asking and which can run any command, and another of that name cannot be told from it. Name the "+
+		"program that is to run; a build of lgs the project makes, name by its path in the repository, as ./build/lgs, which "+
+		"you are then asked to allow", tool.Line(word, maxText))
+}
+
 // unapproved says which programs the commands name that the run was not
 // started with, as after a change of the design: what a run may run is fixed
 // when it starts. "" when there is none, and for a run that runs no command
@@ -190,9 +224,8 @@ func (x *step) unapproved() string {
 			if err != nil {
 				name = argv[0]
 			}
-			// Every run is given its own lgs.
-			if name == "lgs" {
-				continue
+			if RunsLgs(argv[0], x.in.Path, x.t.Self, filepath.Join(x.t.Home, "bin", "lgs")) {
+				return OwnLgs(argv[0]) + ". The next lgs build goes on after that"
 			}
 			// A bare name is the program PATH finds, and no other of that name.
 			as := name

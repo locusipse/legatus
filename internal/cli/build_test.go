@@ -406,6 +406,32 @@ func TestACommandThatCannotBeRunStartsNoBuild(t *testing.T) {
 	}
 }
 
+// The run may start its own lgs unasked, so a project's command that comes to
+// it by a name, a path or a link starts no build.
+func TestACommandThatRunsTheRunsLgsStartsNoBuild(t *testing.T) {
+	b := newBuilds(t)
+	self, _, err := locate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(b.linked.root, "wrap")
+	if err := os.Symlink(self, link); err != nil {
+		t.Fatal(err)
+	}
+	b.write("other/lgs", "#!/bin/sh\n", 0o755)
+	for _, word := range []string{"lgs", self, link, filepath.Join(b.linked.root, "other/lgs")} {
+		b.d.Units[1].Evals[0].Commands = [][]string{{word, "update"}}
+		b.d.Save(t, b.design)
+		code, out := b.run(b.code, "build", "app")
+		if code != ExitFailed || !strings.Contains(out, "by its path") || !strings.Contains(out, "nothing was started") {
+			t.Error(word, code, out)
+		}
+	}
+	if n := len(b.linked.d.Runs()); n != 0 {
+		t.Fatal(n, "runs")
+	}
+}
+
 // Without --max-cost, a build is started with build.max_cost of the settings.
 func TestABuildIsStartedWithTheSetLimit(t *testing.T) {
 	b := newBuilds(t)

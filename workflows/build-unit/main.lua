@@ -368,6 +368,10 @@ local function run_eval(id, of)
       end
     end
     if copy.refused then
+      -- The work can still be had from git while it keeps what nothing names.
+      if copy.refused == "step" and of.tree then
+        copy.why = "what was written is in git tree " .. of.tree .. ", as no copy of it could be made: " .. copy.why
+      end
       return nil, copy
     end
     -- What is run again, and what follows, is of the same commit.
@@ -408,6 +412,9 @@ local function run_eval(id, of)
         and "A heavy command of " .. id .. " was lost and may still run in " .. removed.left
           .. ", which is kept. It was not waited for longer."
         or "A command may still be working in " .. removed.left .. ": it is kept."
+    end
+    if removed.stuck then
+      notes[#notes + 1] = removed.stuck .. " could not be removed and is left behind: " .. removed.why
     end
     if not lost then
       return { id = id, commands = json.array(said) }, copy

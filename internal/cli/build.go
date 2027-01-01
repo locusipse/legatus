@@ -347,7 +347,8 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		return err
 	}
 	// What could never run is said before a profile is drafted, which is paid.
-	if _, err := programs(answer); err != nil {
+	own := []string{t.Self, filepath.Join(t.Home, "bin", "lgs")}
+	if _, err := programs(answer, own...); err != nil {
 		return fmt.Errorf("%w; nothing was started or changed", err)
 	}
 	// Before the one question of the build: the profiles its commands are run by.
@@ -395,7 +396,7 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	req.Input = input
 	// What the commands name: the run is granted these, and runs no other.
 	input["path"] = os.Getenv("PATH")
-	if input["programs"], err = programs(answer); err != nil {
+	if input["programs"], err = programs(answer, own...); err != nil {
 		return fmt.Errorf("%w; nothing was started or changed", err)
 	}
 	// What a draft that was left cost is in this build's limit: it is paid.
@@ -408,16 +409,15 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 }
 
 // programs are what the commands of a build's evals name, as the run is
-// granted them; the run adds lgs itself. A bare name is the program PATH finds,
-// by its full path, and a script of a repository is the entry that names it.
-func programs(answer build.Answer) ([]string, error) {
+// granted them; the run adds its own lgs, which is one of own and which no
+// command may run. A bare name is the program PATH finds, by its full path, and a
+// script of a repository is the entry that names it.
+func programs(answer build.Answer, own ...string) ([]string, error) {
 	out := []string{}
 	for repository, commands := range answer.Commands(true) {
 		for _, argv := range commands {
-			// Every run is given its own lgs, and a second program of that name
-			// would leave the steps' bare word naming two.
-			if argv[0] == "lgs" {
-				continue
+			if build.RunsLgs(argv[0], os.Getenv("PATH"), own...) {
+				return nil, errors.New(build.OwnLgs(argv[0]))
 			}
 			name, err := build.ProgramName(answer.Project.ID, repository, argv[0])
 			if err != nil {

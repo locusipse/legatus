@@ -161,7 +161,9 @@ step `centurion.check@1` of its own, `build-results` composes what they did and
 - A bare program name, or a path, is found on `PATH` by `lgs build` and given to
   the run as a whole path. A script of the repository, such as `./scripts/check`,
   is given as `<project>/<repository>:./scripts/check`, and `argv[0]` of the call
-  is that whole entry. A command `lgs` is the run's own `lgs`.
+  is that whole entry. No command is a program called `lgs`: a bare word of a
+  call is the granted program of that file name, and the run's own `lgs` is the
+  one its steps are started by. A script entry is named by its whole text only.
 - A command is asked for with `hold_folder = true`: it and Centurion hold a
   shared lock on the folder it works in. A copy is removed only under the exclusive lock on the same folder; when it is not free
   in a minute the copy is kept and named, and a later clean-up takes it.
