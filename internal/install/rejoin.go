@@ -2,6 +2,7 @@ package install
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 
@@ -31,11 +32,14 @@ func (in *Installer) joinStores(ctx context.Context, further []string) (closing 
 		}
 		return closing
 	}
-	for _, database := range slices.Compact(append([]string{configured}, further...)) {
+	for _, database := range unique(append([]string{configured}, further...)) {
 		if !isFile(database) {
 			continue
 		}
 		r, err := rejoin.Check(ctx, program, home, database)
+		if errors.Is(err, rejoin.ErrNotEngine) {
+			continue
+		}
 		if err == nil && r.State == rejoin.Elsewhere && r.Refusal == nil {
 			if r, err = rejoin.Join(ctx, program, home, database); err == nil && r.Refusal == nil {
 				in.say("joined Centurion's store to %s", database)
@@ -65,4 +69,15 @@ func joinProblem(r rejoin.Report, database string) (problems []string, kept int)
 		return []string{said + "Run 'lgs update' to join them"}, 0
 	}
 	return []string{said + "'lgs install' does not mend this, as Centurion refuses to join them:\n  " + r.Refusal.Lines()}, 1
+}
+
+// unique is paths without repeats, in their order.
+func unique(paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
 }

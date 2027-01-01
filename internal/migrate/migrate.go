@@ -73,6 +73,9 @@ type Record struct {
 	// are what of the new install led into the old one.
 	Untold bool     `json:"untold,omitempty"`
 	Needs  []string `json:"needs,omitempty"`
+	// Joins are the copied databases, under the Centurion home, whose stores
+	// are to belong to them there.
+	Joins []string `json:"joins,omitempty"`
 }
 
 // ReadRecord returns the record in the Legatus home, or nil. A record that
@@ -228,7 +231,7 @@ type Import struct {
 	recorded  bool
 	previous  []byte   // the record before this run
 	needs     []string // what of the new install still leads into the old one
-	joins     []string // the databases whose stores name the old ones
+	joins     []string // the copied databases whose stores may name the old ones, under the Centurion home
 }
 
 func (m *Import) say(format string, args ...any) {
@@ -670,7 +673,7 @@ func (m *Import) Commit() error {
 		return err
 	}
 	m.previous = previous
-	record := Record{From: m.Old.Path, Copied: m.Copy, At: time.Now().UTC().Format(time.RFC3339), Untold: m.Copy, Needs: m.needs}
+	record := Record{From: m.Old.Path, Copied: m.Copy, At: time.Now().UTC().Format(time.RFC3339), Untold: m.Copy, Needs: m.needs, Joins: m.joins}
 	if err := writeRecord(m.Home, record); err != nil {
 		return err
 	}
@@ -754,9 +757,28 @@ func (m *Import) Unlock() {
 	m.locks = nil
 }
 
-// Joins are the copied databases whose stores still name the old ones, at
+// Joins are the copied databases whose stores may still name the old ones, at
 // their new places.
-func (m *Import) Joins() []string { return m.joins }
+func (m *Import) Joins() []string { return placed(m.Home, m.joins) }
+
+// placed are the databases rel of the Centurion home of the Legatus home.
+func placed(home string, rel []string) []string {
+	var out []string
+	for _, r := range rel {
+		out = append(out, filepath.Join(home, "centurion", r))
+	}
+	return out
+}
+
+// Moved are the databases a copy put into the Legatus home, as its record holds
+// them, so that every later install joins what a cut run did not.
+func Moved(home string) ([]string, error) {
+	r, err := ReadRecord(home)
+	if err != nil || r == nil || !r.Copied {
+		return nil, err
+	}
+	return placed(home, r.Joins), nil
+}
 
 // Tell says the last words of a copy whose run was cut off before it said them.
 func Tell(old Old, home string, say func(format string, args ...any)) error {

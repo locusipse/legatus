@@ -21,6 +21,9 @@ const (
 	wait   = time.Minute
 )
 
+// ErrNotEngine is that of a database that is not one of the engine.
+var ErrNotEngine = errors.New("not a database of the engine")
+
 // Elsewhere is the state of a store that names another database.
 const Elsewhere = "other_database"
 
@@ -87,8 +90,11 @@ func ask(ctx context.Context, program, home, database string, words ...string) (
 	if json.Unmarshal(out, &r) == nil && r.Format == format && (err == nil || r.Refusal != nil) {
 		return r, nil
 	}
-	if err == nil {
+	switch {
+	case err == nil:
 		err = errors.New("its answer cannot be read")
+	case strings.Contains(err.Error(), "error: not_engine_database:"):
+		return Report{}, ErrNotEngine
 	}
 	return Report{}, fmt.Errorf("%s %s: %w", program, strings.Join(words, " "), err)
 }

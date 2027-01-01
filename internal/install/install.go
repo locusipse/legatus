@@ -78,6 +78,9 @@ type Installer struct {
 	// DatabaseByCaller says that the lgs that runs this one sees to the
 	// database.
 	DatabaseByCaller bool
+	// Moved are the databases an earlier run copied into this home, whose
+	// stores are joined to them if that run did not get so far.
+	Moved []string
 	// GoOn says to install also when the installed workflows do not pass the
 	// check of the release's Centurion. Ask, when set, asks a person that, told
 	// what going on does, and reports a yes.
@@ -377,10 +380,10 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	// Before the backup: until a store belongs to its database, a backup does
 	// not say which Centurion used it.
 	if !in.DatabaseByCaller {
-		var further []string
+		further := in.Moved
 		if in.Import != nil {
 			in.Import.Unlock()
-			further = in.Import.Joins()
+			further = append(further, in.Import.Joins()...)
 		}
 		closing = in.joinStores(ctx, further)
 	}

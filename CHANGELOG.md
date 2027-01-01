@@ -102,7 +102,8 @@
 - An old install with unfinished runs in any of its databases is not copied,
   also when no daemon is running, and the commands that answer or cancel them
   are printed. With a Centurion without `db rejoin`, runs of a principal other
-  than `local` are not seen.
+  than `local` are not seen. Runs left in backups and in eval databases do not
+  refuse the move; those databases are named.
 - A moved or copied Centurion store is joined to its database by the move and
   by every update, where Centurion has `db rejoin`, so its daemon starts.
 - The last words of a copy that was cut off are said by the next install or

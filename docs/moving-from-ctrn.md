@@ -35,7 +35,10 @@
   Centurion being installed is asked about every database that would be copied
   (`db rejoin --check`), and the commands of the old install that answer or
   cancel each run are printed. When a database cannot be asked about, nothing is
-  copied either. A database outside the old install is not asked about. With a
+  copied either. A run left in a finished backup
+  (`backups/<database>/<number>/`, with its `copy.json`) or in an eval's
+  database (with `bundles/eval/` beside it) does not refuse the copy; those are
+  named, and copied as they are. A database outside the old install is not asked about. With a
   daemon running, its runs alone are named until it has stopped.
 - With a release whose Centurion lacks `db rejoin`, the old `centurion` is
   asked instead, which lists only the runs of the principal `local`, and the

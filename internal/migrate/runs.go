@@ -59,6 +59,7 @@ func (m *Import) named() error {
 // run that is in both installs could be answered in both and act twice. Every
 // copied database is asked; one outside the old install is not copied. The
 // centurion being installed is asked where it can say, and else the old one.
+// Backups and the databases of evals never refuse, and are named.
 func (m *Import) finished(ctx context.Context, centurion, staging, configured string, databases []string) error {
 	// The configured database is asked whatever it looks like.
 	if configured != "" && !slices.Contains(databases, configured) {
@@ -71,17 +72,30 @@ func (m *Import) finished(ctx context.Context, centurion, staging, configured st
 	}
 	m.joins = nil
 	var runs []oldRun
+	var left []string
 	for _, rel := range databases {
+		apart := rel != configured && aside(staging, rel)
+		// A store is asked about, and joined, with its database.
+		if !apart && !stores[rel] {
+			if _, err := os.Stat(filepath.Join(staging, rel)); err == nil {
+				m.joins = append(m.joins, rel)
+			}
+		}
 		var found []oldRun
 		var err error
 		switch {
 		case !joins:
 			found, err = m.oldRuns(ctx, staging, rel)
 		case !stores[rel]:
-			// A store is asked about with its database.
 			found, err = m.newRuns(ctx, centurion, staging, rel)
 		}
-		if err != nil {
+		switch {
+		case apart:
+			if err != nil || len(found) > 0 {
+				left = append(left, textual.Line(rel, 200))
+			}
+			continue
+		case err != nil:
 			return fmt.Errorf("cannot tell whether %s holds unfinished runs, so nothing was copied: %w", filepath.Join(m.Old.Path, rel), err)
 		}
 		for _, r := range found {
@@ -91,18 +105,27 @@ func (m *Import) finished(ctx context.Context, centurion, staging, configured st
 			runs = append(runs, r)
 		}
 	}
-	return m.refusal(runs)
+	if err := m.refusal(runs); err != nil {
+		return err
+	}
+	if len(left) > 0 {
+		m.say("copied as they are, though backups and eval databases among them hold unfinished runs, or could not be asked: %s",
+			strings.Join(left, ", "))
+	}
+	return nil
 }
 
 // newRuns is what the centurion being installed says of one copied database:
-// the unfinished runs of every principal, and whether its store is to be joined
-// once the copy is in place.
+// the unfinished runs of every principal.
 func (m *Import) newRuns(ctx context.Context, centurion, staging, rel string) ([]oldRun, error) {
 	db := filepath.Join(staging, rel)
 	if info, err := os.Stat(db); errors.Is(err, fs.ErrNotExist) || (err == nil && info.Size() == 0) {
 		return nil, nil
 	}
 	report, err := rejoin.Check(ctx, centurion, staging, db)
+	if errors.Is(err, rejoin.ErrNotEngine) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -113,9 +136,6 @@ func (m *Import) newRuns(ctx context.Context, centurion, staging, rel string) ([
 	// The old database is held by this move, so that refusal says nothing.
 	if r := report.Refusal; len(runs) == 0 && r != nil && r.Code != rejoin.HeldElsewhere {
 		return nil, fmt.Errorf("Centurion refuses the copy:\n  %s", r.Lines())
-	}
-	if report.State == rejoin.Elsewhere {
-		m.joins = append(m.joins, m.path("centurion", rel))
 	}
 	return runs, nil
 }

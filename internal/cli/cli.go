@@ -22,6 +22,7 @@ import (
 	"github.com/locusipse/legatus/internal/home"
 	"github.com/locusipse/legatus/internal/install"
 	"github.com/locusipse/legatus/internal/manifest"
+	"github.com/locusipse/legatus/internal/migrate"
 	"github.com/locusipse/legatus/internal/route"
 	"github.com/locusipse/legatus/internal/run"
 	"github.com/locusipse/legatus/internal/standin"
@@ -300,7 +301,11 @@ func (a *app) installer() (*install.Installer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &install.Installer{Home: dir, Platform: platform, Self: self, Log: a.say}, nil
+	moved, err := migrate.Moved(dir)
+	if err != nil {
+		a.say("%v", err)
+	}
+	return &install.Installer{Home: dir, Platform: platform, Self: self, Log: a.say, Moved: moved}, nil
 }
 
 func (a *app) install(ctx context.Context, args *installArgs) error {
@@ -426,6 +431,7 @@ func (a *app) update(ctx context.Context, args *updateArgs) error {
 	a.pluginHint(in.Home, had)
 	a.daemonHint(ctx)
 	a.close(res)
+	a.untold(in.Home)
 	return nil
 }
 

@@ -1211,3 +1211,78 @@ func TestARefusedCheckStopsTheMove(t *testing.T) {
 	}
 	f.nothingCopied()
 }
+
+// A run left open in a backup, or in the database of an eval, cannot sensibly
+// be finished: those are named and never refuse the move.
+func TestBackupsAndEvalDatabasesNeverRefuseTheMove(t *testing.T) {
+	const (
+		backup = "data/backups/centurion.db/000001/engine.db"
+		eval   = "evals/20260101T000000Z/01-greet/centurion.db"
+	)
+	setUp := func(t *testing.T, joins bool) *fixture {
+		f := newFixture(t)
+		if joins {
+			t.Setenv("FAKE_REJOIN", "1")
+		}
+		for _, rel := range []string{backup, eval} {
+			markRun(t, filepath.Join(f.legacy, rel), "run-x", "waiting_user")
+			f.write(rel+".unfinished", `[{"id":"run-x","state":"waiting_user","principal":"local"}]`)
+			f.write(rel+".remembered", filepath.Join(f.legacy, rel)+"\n")
+		}
+		f.write("data/backups/centurion.db/000001/copy.json", "{}")
+		f.write("evals/20260101T000000Z/01-greet/bundles/eval/eval_file.lua", "")
+		f.write("evals/20260101T000000Z/01-greet/bundles/eval/main.lua", "return require(\"centurion.eval\").run()\n")
+		return f
+	}
+	for name, joins := range map[string]bool{"asked by the new Centurion": true, "asked by the old one": false} {
+		t.Run(name, func(t *testing.T) {
+			f := setUp(t, joins)
+			said, err := f.installed(f.migration())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var line string
+			for _, l := range f.said {
+				if strings.Contains(l, "unfinished runs") {
+					line = l
+				}
+			}
+			if !strings.Contains(line, backup) || !strings.Contains(line, eval) || strings.Contains(line, "\n") {
+				t.Fatalf("%q\n%s", line, said)
+			}
+			// Neither is joined: a backup stays as it was made.
+			for _, rel := range []string{backup, eval} {
+				got, err := os.ReadFile(filepath.Join(f.home, "centurion", rel+".remembered"))
+				if err != nil || strings.TrimSpace(string(got)) != filepath.Join(f.legacy, rel) {
+					t.Errorf("%s was joined: %s %v", rel, got, err)
+				}
+			}
+		})
+	}
+	// What cannot be told from a database in use refuses.
+	for name, missing := range map[string]string{
+		"a backups folder without its description": "data/backups/centurion.db/000001/copy.json",
+		"a folder that lacks the eval's workflow":  "evals/20260101T000000Z/01-greet/bundles/eval/eval_file.lua",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setUp(t, true)
+			if err := os.Remove(filepath.Join(f.legacy, missing)); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.install(f.migration()); err == nil || !strings.Contains(err.Error(), "1 unfinished run(s)") {
+				t.Fatal(err)
+			}
+			f.nothingCopied()
+		})
+	}
+}
+
+func TestAFileThatIsNoEngineDatabaseIsSkipped(t *testing.T) {
+	t.Setenv("FAKE_REJOIN", "1")
+	f := newFixture(t)
+	database(t, filepath.Join(f.legacy, "data", "other.db"))
+	f.write("data/other.db.notengine", "")
+	if err := f.install(f.migration()); err != nil {
+		t.Fatal(err)
+	}
+}
