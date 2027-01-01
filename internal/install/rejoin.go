@@ -210,8 +210,7 @@ func (in *Installer) unproven(database string, r rejoin.Report) string {
 		found = "cannot be told to be at work here only: the database at " + at + " does not hold them"
 	}
 	return fmt.Sprintf("%d unfinished run(s) of %s %s. A run that was finished elsewhere would act again here. Until you "+
-		"keep them nothing is joined, and %s. Do not run anything with --local on this database with an older Centurion, "+
-		"which would carry them out; this release's refuses that:%s",
+		"keep them nothing is joined, and %s. Do not use --local on this database until this is settled. The runs:%s",
 		len(r.Unfinished), database, found, noDaemon, in.runCommands(database, r.Unfinished))
 }
 

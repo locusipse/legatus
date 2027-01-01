@@ -484,7 +484,7 @@ func TestAnotherDatabaseAtTheOldPathIsAskedAboutToo(t *testing.T) {
 	write(t, db+".remembered", other+"\n")
 	said := f.updated(t, func(*Installer) {})
 	if f.joins(t) != 0 || !strings.Contains(said, "the database at "+other+" does not hold them") ||
-		!strings.Contains(said, "--local") || !strings.Contains(said, "run cancel run-a") {
+		!strings.Contains(said, "Do not use --local on this database until this is settled.") || strings.Contains(said, "refuses that") || !strings.Contains(said, "run cancel run-a") {
 		t.Fatal(said)
 	}
 	r, _ := f.check(t, releaseDir(t, "2", full("2")))
