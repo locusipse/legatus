@@ -263,6 +263,9 @@ func (m *Import) Stage(ctx context.Context, centurion string) error {
 	if err := m.named(); err != nil {
 		return err
 	}
+	if err := m.storeNamed(database); err != nil {
+		return err
+	}
 	if err := step("stop"); err != nil {
 		return err
 	}

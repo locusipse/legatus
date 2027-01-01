@@ -38,6 +38,9 @@ type Report struct {
 	State      string  `json:"state"`
 	Refusal    *Reason `json:"refusal"`
 	Unfinished []Run   `json:"unfinished"`
+	// Uncompared is how many unfinished runs here there was nothing to compare
+	// with at the other database's path.
+	Uncompared int `json:"uncompared_runs"`
 }
 
 // Reason is why Centurion refuses, in its own words.

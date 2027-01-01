@@ -314,7 +314,9 @@ not run. A release source it cannot reach is reported and is not an error.
 to another engine database, which happens to a copied pair of databases. Where
 the installed Centurion has `db rejoin`, every install and update joins the
 store to the database beside it; when Centurion refuses, the install still ends
-well and says why. With an older Centurion nothing mends it. `check` does not
+well and says why. Where nothing is at the other database's path, unfinished
+runs cannot be compared with it: they are counted and the path is named, as no
+other copy of this home may go on with them. With an older Centurion nothing mends it. `check` does not
 try whether the daemon starts for any other reason: Centurion has no command
 that says so without starting one.
 

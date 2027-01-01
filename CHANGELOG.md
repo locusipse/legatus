@@ -111,6 +111,8 @@
   refuse the move; those databases are named.
 - A moved or copied Centurion store is joined to its database by the move and
   by every update, where Centurion has `db rejoin`, so its daemon starts.
+  Where nothing is at the old path, they say that unfinished runs could not be
+  compared with it. A move is refused while `CENTURION_STORE` is set.
 - The last words of a copy that was cut off are said by the next install or
   update.
 - Copying an old install backs up the copied database and brings it up to date,

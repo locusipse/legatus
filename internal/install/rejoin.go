@@ -3,11 +3,13 @@ package install
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 
 	"github.com/locusipse/legatus/internal/rejoin"
 	"github.com/locusipse/legatus/internal/service"
+	"github.com/locusipse/legatus/internal/tool"
 )
 
 const noDaemon = "Centurion's background service cannot start"
@@ -43,8 +45,12 @@ func (in *Installer) joinStores(ctx context.Context, further []string) (closing 
 		if err == nil && r.State == rejoin.Elsewhere && r.Refusal == nil {
 			if r, err = rejoin.Join(ctx, program, home, database); err == nil && r.Refusal == nil {
 				in.say("joined Centurion's store to %s", database)
+				closing = append(closing, uncompared(r, database)...)
 				continue
 			}
+		}
+		if err == nil {
+			closing = append(closing, uncompared(r, database)...)
 		}
 		switch {
 		case err != nil:
@@ -55,6 +61,20 @@ func (in *Installer) joinStores(ctx context.Context, further []string) (closing 
 		}
 	}
 	return closing
+}
+
+// uncompared warns of open runs that Centurion could compare with no other
+// database, so that a copy of this home elsewhere is not seen.
+func uncompared(r rejoin.Report, database string) []string {
+	if r.Uncompared == 0 {
+		return nil
+	}
+	with := "any other database"
+	if r.Remembered != "" {
+		with = "anything at " + tool.Line(r.Remembered, saidBytes)
+	}
+	return []string{fmt.Sprintf("%d unfinished run(s) of %s could not be compared with %s: no other copy of this home may go on with them",
+		r.Uncompared, database, with)}
 }
 
 // joinProblem is what check says of the configured database's store, and

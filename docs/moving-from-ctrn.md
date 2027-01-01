@@ -45,6 +45,9 @@
   copy's daemon cannot start.
 - Is refused while `CENTURION_DATABASE` names a database of the old install;
   unset it.
+- Is refused while `CENTURION_STORE` is set. The copy takes the store from
+  beside its database, and new programs would go on writing to the named one.
+  Where that is another file, it says where to copy it first.
 - Holds the daemon locks while it copies, so none can start.
 - Checks there is room.
 - Copies data and settings into `~/.legatus/centurion`. In `config.toml`,
@@ -61,7 +64,8 @@
   under another spelling of it, and then does not say that the folder may be
   deleted.
 - Joins the copied store to the database at its new place (`db rejoin`), before
-  the backup.
+  the backup. Where nothing is at the path the store names, it says that
+  unfinished runs could not be compared.
 - Backs up the copied database and brings it up to date with Centurion's own
   commands (`db backup`, `db migrate`), so that its runs can be listed. A
   database outside the old install is left as it is.

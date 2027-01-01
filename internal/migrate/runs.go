@@ -55,6 +55,29 @@ func (m *Import) named() error {
 		"unset CENTURION_DATABASE and run this again. Nothing was copied", env, m.Old.Path)
 }
 
+// storeNamed refuses a CENTURION_STORE: the copy takes the store from beside
+// its database, and new programs would go on writing to the named one.
+func (m *Import) storeNamed(configured string) error {
+	env := os.Getenv("CENTURION_STORE")
+	if env == "" {
+		return nil
+	}
+	store, err := filepath.Abs(env)
+	if err != nil {
+		return err
+	}
+	beside := filepath.Join(m.Old.Path, strings.TrimSuffix(configured, filepath.Ext(configured))+"-store.db")
+	way := "unset CENTURION_STORE"
+	if configured == "" {
+		way = "put what you want to keep of it beside the database yourself, and unset CENTURION_STORE"
+	} else if !sameFolder(store, beside) {
+		way = "with nothing at work on it, copy it, and its -wal file if there is one, to " + beside +
+			" (where there is a store already, keep the one with your records), then unset CENTURION_STORE"
+	}
+	return fmt.Errorf("CENTURION_STORE names Centurion's store, %s, which the copy does not take with it; %s and run this again. "+
+		"Nothing was copied", env, way)
+}
+
 // finished refuses the move while a run of the old install has not ended: a
 // run that is in both installs could be answered in both and act twice. Every
 // copied database is asked; one outside the old install is not copied. The

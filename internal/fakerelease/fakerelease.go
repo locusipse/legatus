@@ -198,6 +198,7 @@ case "$words" in
   [ ! -f "$db.refuse" ] || read -r code <"$db.refuse"
   state=unnamed
   if [ -n "$rem" ]; then state=other_database; [ "$rem" != "$db" ] || state=belongs; fi
+  [ ! -f "$db.nostore" ] || state=no_store
   if [ -z "$code" ] && [ "$state" = other_database ] && [ -x /usr/bin/lockf ] && [ -f "$rem.serve.lock" ] && ! /usr/bin/lockf -k -s -t 0 "$rem.serve.lock" /usr/bin/true; then
     code=old_in_use
   fi
@@ -207,9 +208,11 @@ case "$words" in
     order "rejoin $db"
     done=true state=belongs
   fi
+  uncompared=0
+  { [ -f "$db.nostore" ] || { [ -n "$rem" ] && [ ! -e "$rem" ]; }; } && [ -f "$db.unfinished" ] && uncompared=$(grep -o '"id"' "$db.unfinished" | wc -l | tr -d ' ')
   refusal=null
   [ -z "$code" ] || refusal="{\"code\":\"$code\",\"message\":\"the fake refuses: $code\"}"
-  printf '{"format":"centurion.db-rejoin.v1","done":%s,"database":"%s","remembered":"%s","state":"%s","refusal":%s,"unfinished":%s}\n' "$done" "$db" "$rem" "$state" "$refusal" "${runs:-[]}"
+  printf '{"format":"centurion.db-rejoin.v1","done":%s,"database":"%s","remembered":"%s","state":"%s","refusal":%s,"uncompared_runs":%s,"unfinished":%s}\n' "$done" "$db" "$rem" "$state" "$refusal" "$uncompared" "${runs:-[]}"
   [ -z "$code" ] || { echo "error: $code: the fake refuses: $code" >&2; exit 1; }
   exit 0 ;;
 " db backup")

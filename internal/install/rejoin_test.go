@@ -86,3 +86,44 @@ esac
 		}
 	}
 }
+
+// Where nothing is at the old place, unfinished runs cannot be compared with
+// it, and the person is told.
+func TestAnInstallSaysWhenUnfinishedRunsCouldNotBeCompared(t *testing.T) {
+	t.Setenv("FAKE_REJOIN", "1")
+	f := newFixture(t)
+	f.install(t, "1", full("1"))
+	db := f.path("centurion/data/centurion.db")
+	write(t, db, "a database")
+	write(t, db+".remembered", "/old/data/centurion.db\n")
+	write(t, db+".unfinished", `[{"id":"run-a","state":"waiting_user","principal":"local"}]`)
+	res, err := f.installer(releaseDir(t, "1", full("1"))).Install(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := strings.Join(res.Closing, "\n")
+	for _, want := range []string{"could not be compared with anything at /old/data/centurion.db", "1 unfinished run"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("no %q in:\n%s", want, said)
+		}
+	}
+}
+
+// A copy whose store lay elsewhere has none to join, and its open runs may
+// still go on in the other home.
+func TestAnInstallPassesOnTheWarningWithoutAStore(t *testing.T) {
+	t.Setenv("FAKE_REJOIN", "1")
+	f := newFixture(t)
+	f.install(t, "1", full("1"))
+	db := f.path("centurion/data/centurion.db")
+	write(t, db, "a database")
+	write(t, db+".nostore", "")
+	write(t, db+".unfinished", `[{"id":"run-a","state":"waiting_user","principal":"local"}]`)
+	res, err := f.installer(releaseDir(t, "1", full("1"))).Install(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if said := strings.Join(res.Closing, "\n"); !strings.Contains(said, "1 unfinished run(s)") || !strings.Contains(said, "no other copy of this home") {
+		t.Fatal(said)
+	}
+}

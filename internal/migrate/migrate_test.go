@@ -55,7 +55,7 @@ func newFixture(t *testing.T) *fixture {
 	f.home = filepath.Join(f.user, ".legatus")
 	f.old = Old{Path: f.legacy, Dir: f.legacy}
 	t.Setenv("HOME", f.user)
-	for _, v := range []string{"LEGATUS_HOME", "FORMA_HOME", "PLANAR_HOME", "CENTURION_HOME", "CENTURION_DATABASE"} {
+	for _, v := range []string{"LEGATUS_HOME", "FORMA_HOME", "PLANAR_HOME", "CENTURION_HOME", "CENTURION_DATABASE", "CENTURION_STORE"} {
 		t.Setenv(v, "")
 	}
 	f.write("config.toml", "# mine\n[daemon]\nidle_exit = \"9m\"\ndatabase = \""+f.legacy+"/data/centurion.db\"\n"+
@@ -1285,4 +1285,19 @@ func TestAFileThatIsNoEngineDatabaseIsSkipped(t *testing.T) {
 	if err := f.install(f.migration()); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A store that is not beside its database is not copied, and new programs
+// would go on writing to it.
+func TestAStoreNamedByTheEnvironmentRefusesTheMove(t *testing.T) {
+	f := newFixture(t)
+	store := filepath.Join(f.root, "elsewhere", "kept.db")
+	t.Setenv("CENTURION_STORE", store)
+	err := f.install(f.migration())
+	beside := filepath.Join(f.legacy, "data", "centurion-store.db")
+	if err == nil || !strings.Contains(err.Error(), store) || !strings.Contains(err.Error(), beside) ||
+		!strings.Contains(err.Error(), "unset CENTURION_STORE") {
+		t.Fatal(err)
+	}
+	f.nothingCopied()
 }
