@@ -127,8 +127,11 @@ func TestAnInstallPassesOnTheWarningWithoutAStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if said := strings.Join(res.Closing, "\n"); !strings.Contains(said, "1 unfinished run(s)") || !strings.Contains(said, "no other copy of this home") {
-		t.Fatal(said)
+	said := strings.Join(res.Closing, "\n")
+	for _, want := range []string{"1 unfinished run(s)", "would act again", "--daemon never run show run-a", "--daemon never run cancel run-a"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("no %q in:\n%s", want, said)
+		}
 	}
 }
 
@@ -454,17 +457,54 @@ func TestRunsThatChangeAfterAYesAreAskedAbout(t *testing.T) {
 	}
 }
 
-// Nothing is asked where the other database is there to compare with.
-func TestNothingIsAskedWhereTheRunsCouldBeCompared(t *testing.T) {
+// Nothing is asked where nothing is left unfinished, or where the other
+// database holds a run, which is a refusal.
+func TestNothingIsAskedWithoutUnfinishedRunsOrWithARefusal(t *testing.T) {
+	for name, set := range map[string]func(db string){
+		"none unfinished": func(db string) { _ = os.Remove(db + ".unfinished") },
+		"refused":         func(db string) { write(t, db+".refuse", "shared_runs\n") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, db := unproven(t)
+			set(db)
+			f.updated(t, func(in *Installer) {
+				in.KeepRuns = func(context.Context) bool { t.Error("asked"); return false }
+			})
+		})
+	}
+}
+
+// Another database at the old path says nothing of a run that it does not
+// hold.
+func TestAnotherDatabaseAtTheOldPathIsAskedAboutToo(t *testing.T) {
 	f, db := unproven(t)
 	other := filepath.Join(t.TempDir(), "centurion.db")
 	write(t, other, "a database")
 	write(t, db+".remembered", other+"\n")
-	said := f.updated(t, func(in *Installer) {
-		in.KeepRuns = func(context.Context) bool { t.Error("asked"); return false }
-	})
-	if f.joins(t) != 1 {
+	said := f.updated(t, func(*Installer) {})
+	if f.joins(t) != 0 || !strings.Contains(said, "the database at "+other+" does not hold them") ||
+		!strings.Contains(said, "--local") || !strings.Contains(said, "run cancel run-a") {
 		t.Fatal(said)
+	}
+	r, _ := f.check(t, releaseDir(t, "2", full("2")))
+	if len(r.Problems) != 1 || !strings.Contains(r.Problems[0], "asks whether to keep them") {
+		t.Fatal(r.Problems)
+	}
+}
+
+// Where Centurion refuses, or cannot be asked, after a yes, that is what is
+// said.
+func TestAFailureAfterAYesIsNotCalledANo(t *testing.T) {
+	for file, want := range map[string]string{".refuse": "Centurion refuses", ".fails": "could not ask whether"} {
+		t.Run(file, func(t *testing.T) {
+			f, db := unproven(t)
+			said := f.updated(t, func(in *Installer) {
+				in.KeepRuns = func(context.Context) bool { write(t, db+file, "busy\n"); return true }
+			})
+			if f.joins(t) != 0 || !strings.Contains(said, want) || strings.Contains(said, "were not kept") {
+				t.Fatal(said)
+			}
+		})
 	}
 }
 

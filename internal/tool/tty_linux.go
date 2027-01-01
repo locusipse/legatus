@@ -6,3 +6,9 @@ const (
 	getTermios = syscall.TCGETS
 	setTermios = syscall.TCSETS
 )
+
+// FlushInput throws away what was typed at the terminal fd and not yet read.
+func FlushInput(fd uintptr) {
+	const tcflsh, tciflush = 0x540B, 0
+	syscall.Syscall(syscall.SYS_IOCTL, fd, tcflsh, tciflush)
+}

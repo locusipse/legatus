@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -26,6 +27,7 @@ import (
 	"github.com/locusipse/legatus/internal/route"
 	"github.com/locusipse/legatus/internal/run"
 	"github.com/locusipse/legatus/internal/standin"
+	"github.com/locusipse/legatus/internal/tool"
 )
 
 // Exit codes. A command passed to a tool exits with the tool's own.
@@ -388,17 +390,22 @@ func (a *app) mayGoOn(in *install.Installer, goOn bool) {
 	}
 }
 
-// yes asks a person at the terminal. Only an explicit yes is one.
+// yes asks a person at the terminal. Only a line of y or yes, typed in answer,
+// is a yes.
 func (a *app) yes(ctx context.Context, question string) bool {
 	if !strings.HasSuffix(question, " ") {
 		question += " "
 	}
+	// What was typed before the question does not answer it.
+	tool.FlushInput(os.Stdin.Fd())
 	fmt.Fprintf(a.stderr, "lgs: %s[y/N] ", question)
 	answered := make(chan string, 1)
 	go func() {
-		var answer string
-		_, _ = fmt.Fscanln(os.Stdin, &answer)
-		answered <- answer
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil {
+			line = ""
+		}
+		answered <- strings.TrimSpace(line)
 	}()
 	select {
 	case answer := <-answered:

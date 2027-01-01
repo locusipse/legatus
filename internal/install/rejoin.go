@@ -60,30 +60,36 @@ func (in *Installer) joinStores(ctx context.Context, further []string) (closing 
 			continue
 		}
 		if err == nil && r.State == rejoin.Elsewhere && r.Refusal == nil {
-			var agreed bool
-			if r, agreed = in.mayJoin(ctx, program, database, r); !agreed {
+			var declined bool
+			if r, declined, err = in.mayJoin(ctx, program, database, r); declined {
 				in.unjoined = in.unjoined || database == configured
 				closing = append(closing, database+" is not joined, as its unfinished runs were not kept: "+noDaemon+
 					". Cancel those that must not go on, with the commands above, then run 'lgs update'; or run 'lgs update' "+
 					"at a terminal and answer yes to keep them")
 				continue
 			}
-			if r, err = rejoin.Join(ctx, program, home, database); err == nil && r.Refusal == nil {
-				in.say("joined Centurion's store to %s", database)
-				closing = append(closing, uncompared(r, database)...)
-				if database != configured {
-					closing = append(closing, in.onlyJoined(database))
+			// What Centurion refuses, or does not answer, on the second look
+			// is said below.
+			if err == nil && r.Refusal == nil {
+				r, err = rejoin.Join(ctx, program, home, database)
+				if err == nil && r.Refusal == nil {
+					in.say("joined Centurion's store to %s", database)
+					closing = append(closing, in.uncompared(r, database)...)
+					if database != configured {
+						closing = append(closing, in.onlyJoined(database))
+					}
+					continue
 				}
-				continue
 			}
 		} else if err == nil && moving && database != configured && r.Refusal == nil {
 			closing = append(closing, in.onlyJoined(database))
 		}
 		if err == nil {
-			closing = append(closing, uncompared(r, database)...)
+			closing = append(closing, in.uncompared(r, database)...)
 		}
 		switch {
 		case err != nil:
+			in.unjoined = in.unjoined || database == configured
 			closing = append(closing, "could not ask whether Centurion's store belongs to "+filepath.Clean(database)+": "+err.Error())
 		case r.State == rejoin.Elsewhere:
 			in.unjoined = in.unjoined || database == configured
@@ -103,21 +109,28 @@ func (in *Installer) joinBeforeBackup(ctx context.Context, program string, old m
 		return nil
 	}
 	if r.Refusal == nil {
-		var agreed bool
-		if r, agreed = in.mayJoin(ctx, program, database, r); !agreed {
+		now, declined, err := in.mayJoin(ctx, program, database, r)
+		if declined {
 			in.refusedJoin, in.heldJoin = true, true
 			if !in.warnedBack && old.Release != "" && in.toolsChange(old, m) {
 				in.say("Centurion's store is not joined to %s: going on, lgs will not go back to release %s", database, old.Release)
 			}
 			return nil
 		}
-		joined, err := rejoin.Join(ctx, program, in.path("centurion"), database)
-		if err == nil && joined.Refusal == nil {
-			in.say("joined Centurion's store to %s", database)
-			in.joinedStore = database
-			return uncompared(joined, database)
+		if r = now; err == nil && r.Refusal == nil {
+			joined, err := rejoin.Join(ctx, program, in.path("centurion"), database)
+			if err == nil && joined.Refusal == nil {
+				in.say("joined Centurion's store to %s", database)
+				in.joinedStore = database
+				return in.uncompared(joined, database)
+			}
+			return nil
 		}
-		return nil
+		// Refused or not answered after the yes: the store stays as it is.
+		if err != nil {
+			in.refusedJoin = true
+			return nil
+		}
 	}
 	in.refusedJoin = true
 	// With no release recorded there is none to go back to.
@@ -139,12 +152,13 @@ func (in *Installer) checkJoin(ctx context.Context, program string) (database st
 	return database, r, err == nil && r.State == rejoin.Elsewhere
 }
 
-// mayJoin says whether the store of database may be joined to it, and with
-// which report. Unfinished runs that can be compared with no other database
-// may have ended elsewhere and would act again, so a person keeps them: those
-// that were shown, and it is asked again when they are others by then.
-func (in *Installer) mayJoin(ctx context.Context, program, database string, r rejoin.Report) (rejoin.Report, bool) {
-	for r.Uncompared > 0 {
+// mayJoin asks a person before a store with unfinished runs is joined, as a run
+// that ended elsewhere would act again: one that no other database holds, as
+// one that it does hold is a refusal. A yes keeps the runs that were shown, and
+// it is asked again when they are others by then. Without a yes it reports
+// declined; else the report to go by, or why Centurion did not answer.
+func (in *Installer) mayJoin(ctx context.Context, program, database string, r rejoin.Report) (now rejoin.Report, declined bool, err error) {
+	for len(r.Unfinished) > 0 {
 		shown := database + runsOf(r)
 		yes, asked := in.kept[shown]
 		if !asked {
@@ -156,18 +170,15 @@ func (in *Installer) mayJoin(ctx context.Context, program, database string, r re
 			in.kept[shown] = yes
 		}
 		if !yes {
-			return r, false
+			return r, true, nil
 		}
-		now, err := rejoin.Check(ctx, program, in.path("centurion"), database)
-		if err != nil || now.State != rejoin.Elsewhere || now.Refusal != nil {
-			return now, false
-		}
-		if database+runsOf(now) == shown {
-			return now, true
+		now, err = rejoin.Check(ctx, program, in.path("centurion"), database)
+		if err != nil || now.State != rejoin.Elsewhere || now.Refusal != nil || database+runsOf(now) == shown {
+			return now, false, err
 		}
 		r = now
 	}
-	return r, true
+	return r, false, nil
 }
 
 // runsOf is which runs the report holds as unfinished.
@@ -180,22 +191,33 @@ func runsOf(r rejoin.Report) string {
 	return "\x00" + strings.Join(ids, "\x00")
 }
 
-// unproven names the unfinished runs that can be compared with nothing, and the
-// commands that show and cancel them, which need no joined store.
+// unproven names the unfinished runs of a store that is to be joined, why they
+// are asked about, and the commands that show and cancel them.
 func (in *Installer) unproven(database string, r rejoin.Report) string {
+	at := tool.Line(r.Remembered, saidBytes)
+	found := "could be compared with no other database: there is no Centurion database at " + at
+	if r.Uncompared == 0 {
+		found = "cannot be told to be at work here only: the database at " + at + " does not hold them"
+	}
+	return fmt.Sprintf("%d unfinished run(s) of %s %s. A run that was finished elsewhere would act again here. Until you "+
+		"keep them nothing is joined, and %s. Do not run anything with --local on this database with an older Centurion, "+
+		"which would carry them out; this release's refuses that:%s",
+		len(r.Unfinished), database, found, noDaemon, in.runCommands(database, r.Unfinished))
+}
+
+// runCommands names runs with the commands that show and cancel each, which
+// need no joined store.
+func (in *Installer) runCommands(database string, runs []rejoin.Run) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d unfinished run(s) of %s could be compared with no other database: there is no Centurion database at %s. A run that was "+
-		"finished there would act again here. Until you keep them nothing is joined, and %s:",
-		r.Uncompared, database, tool.Line(r.Remembered, saidBytes), noDaemon)
 	command := quoted(in.path("bin", "centurion")) + " --database " + quoted(database)
-	for i, run := range r.Unfinished {
+	for i, run := range runs {
 		principal := ""
 		if run.Principal != "" && run.Principal != "local" {
 			principal = " --principal " + textual.ShellWord(textual.Line(run.Principal, 80))
 		}
 		line := "\n    " + command + principal + " --daemon never "
 		if i == listedRuns {
-			fmt.Fprintf(&b, "\n  and %d more, which %srun list shows", len(r.Unfinished)-i, strings.TrimPrefix(line, "\n    "))
+			fmt.Fprintf(&b, "\n  and %d more, which %srun list shows", len(runs)-i, strings.TrimPrefix(line, "\n    "))
 			break
 		}
 		name := textual.Line(run.ID, 80)
@@ -318,17 +340,20 @@ func (in *Installer) onlyJoined(database string) string {
 }
 
 // uncompared warns of open runs that Centurion could compare with no other
-// database, so that a copy of this home elsewhere is not seen.
-func uncompared(r rejoin.Report, database string) []string {
-	if r.Uncompared == 0 {
+// database. Where the store names one, a person has kept them; where there is
+// no store, or one that names none, there is no join to hold, and the commands
+// that cancel them are printed.
+func (in *Installer) uncompared(r rejoin.Report, database string) []string {
+	switch {
+	case r.Uncompared == 0:
 		return nil
+	case r.Remembered != "":
+		return []string{fmt.Sprintf("%d unfinished run(s) of %s could not be compared with anything at %s: no other copy of this "+
+			"home may go on with them", r.Uncompared, database, tool.Line(r.Remembered, saidBytes))}
 	}
-	with := "any other database"
-	if r.Remembered != "" {
-		with = "anything at " + tool.Line(r.Remembered, saidBytes)
-	}
-	return []string{fmt.Sprintf("%d unfinished run(s) of %s could not be compared with %s: no other copy of this home may go on with them",
-		r.Uncompared, database, with)}
+	return []string{fmt.Sprintf("%d unfinished run(s) of %s could not be compared with any other database: no other copy of this "+
+		"home may go on with them, and one that was finished elsewhere would act again here. To see them, and to cancel "+
+		"those that must not go on:%s", r.Uncompared, database, in.runCommands(database, r.Unfinished))}
 }
 
 // joinProblem is what check says of the configured database's store, and
@@ -339,9 +364,9 @@ func (in *Installer) joinProblem(r rejoin.Report, database string) (problems []s
 	}
 	said := "Centurion's daemon cannot start: the store belongs to the database " + r.Remembered + ", not " + database +
 		". Runs can still be listed. "
-	if r.Refusal == nil && r.Uncompared > 0 {
-		return []string{said + fmt.Sprintf("%d unfinished run(s) could be compared with no other database: 'lgs update' at a "+
-			"terminal shows them and asks whether to keep them before it joins", r.Uncompared)}, 1
+	if r.Refusal == nil && len(r.Unfinished) > 0 {
+		return []string{said + fmt.Sprintf("%d unfinished run(s) may have ended elsewhere: 'lgs update' at a terminal shows "+
+			"them and asks whether to keep them before it joins", len(r.Unfinished))}, 1
 	}
 	if r.Refusal == nil {
 		return []string{said + "Run 'lgs update' to join them"}, 0

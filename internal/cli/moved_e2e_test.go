@@ -421,8 +421,10 @@ func TestARealUpdateAsksBeforeItKeepsRunsItCannotCompare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, answer := range []string{"y", "n"} {
-		t.Run(answer, func(t *testing.T) {
+	// The old folder gone, or another database of Centurion at its path.
+	for _, c := range []struct{ name, answer string }{{"y", "y"}, {"n", "n"}, {"another database", "n"}} {
+		answer := c.answer
+		t.Run(c.name, func(t *testing.T) {
 			w := newMoved(t)
 			w.must(w.inOld("", "run", "start", "wait"))
 			time.Sleep(time.Second)
@@ -448,8 +450,18 @@ func TestARealUpdateAsksBeforeItKeepsRunsItCannotCompare(t *testing.T) {
 			w.must(w.inOld("", "gate", "approve", id))
 			time.Sleep(time.Second)
 			w.must(w.inOld("", serveStop(w.old, "")...))
-			if err := os.RemoveAll(w.old); err != nil {
-				t.Fatal(err)
+			if c.name != "another database" {
+				if err := os.RemoveAll(w.old); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := os.RemoveAll(filepath.Join(w.old, "data")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Join(w.old, "data"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				w.must(w.inOld("", "--daemon", "never", "run", "list"))
 			}
 			after := w.release("0.5.0", w.next, "")
 			approve := func() (string, error) {

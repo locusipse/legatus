@@ -121,14 +121,14 @@
   printed, as Centurion may refuse it. Runs left in backups and in eval databases do not
   refuse the move; those databases are named.
 - A moved or copied Centurion store is joined to its database by the move and by
-  every update, where Centurion has `db rejoin`, so its daemon starts. Where
-  nothing is at the old path and runs are unfinished, `lgs` names them and asks
-  before it joins; without a yes at the terminal nothing is joined. A move is
-  refused while `CENTURION_STORE` is set. An update joins a moved store before
-  it backs the database up, so that going back can use the backup, and what it
-  prints for an old home names that home's own program. Where the join is
-  refused, it says that it cannot go back. A second database is joined only, and
-  the commands for the rest are printed.
+  every update, where Centurion has `db rejoin`, so its daemon starts. With
+  unfinished runs that the other database does not hold, or with nothing there,
+  `lgs` names them and asks before it joins; without a yes at the terminal
+  nothing is joined. A move is refused while `CENTURION_STORE` is set. An update
+  joins a moved store before it backs the database up, so that going back can
+  use the backup, and what it prints for an old home names that home's own
+  program. Where the join is refused, it says that it cannot go back. A second
+  database is joined only, and the commands for the rest are printed.
 - The last words of a copy that was cut off are said by the next install or
   update.
 - Copying an old install backs up the copied database and brings it up to date,

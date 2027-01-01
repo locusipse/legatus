@@ -191,6 +191,7 @@ case "$words" in
   exit 0 ;;
 " db rejoin")
   joins || { echo "error: unknown command" >&2; exit 2; }
+  [ ! -f "$db.fails" ] || { echo "error: failed: the fake fails" >&2; exit 1; }
   [ ! -f "$db.notengine" ] || { echo "error: not_engine_database: not one of the engine" >&2; exit 1; }
   rem= runs= code=
   [ ! -f "$db.remembered" ] || read -r rem <"$db.remembered"
