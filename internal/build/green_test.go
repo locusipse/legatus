@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/locusipse/legatus/internal/links"
 )
 
 // What is not green is told as forma tells it, and then how its commands are
@@ -57,5 +59,32 @@ func TestAnEvalOfNoUnitIsNamedByItsWords(t *testing.T) {
 	got = Tools{Forma: forma}.unowned(t.Context(), "/p", []string{"SYS-1:invariant:1"})
 	if len(got) != 1 || len(got[0]) > 120+len(" [cut]") || !strings.HasPrefix(got[0], "todo: Tasks never and more") {
 		t.Fatalf("%q", got)
+	}
+}
+
+// Before a draft is paid for, it is said how many answers one follows.
+func TestWhatADraftLeavesIsSaidBeforeItIsPaidFor(t *testing.T) {
+	for n, want := range map[int]string{
+		1:  "from 1 answered question:",
+		11: "from 11 answered questions, 5 a draft, the oldest first, and at most 15 in one build, fewer when a draft is refused or rejected: run lgs build again for what is left:",
+		6:  "from 6 answered questions, 5 a draft, the oldest first:",
+		16: "from 16 answered questions, 5 a draft, the oldest first, and at most 15 in one build, fewer when a draft is refused or rejected: run lgs build again for what is left:",
+	} {
+		if said := DraftCost(n, 10); !strings.Contains(said, want) {
+			t.Errorf("%d: %s", n, said)
+		}
+	}
+}
+
+// A question that lgs did not ask has no option that turns a finding down, so
+// none is offered to write by hand.
+func TestOnlyAQuestionOfLgsIsTurnedDownByHand(t *testing.T) {
+	said := byHand([]links.Asked{
+		{ID: "Q-1", Name: "theirs", Options: []string{"Yes."}},
+		{ID: "Q-2", Name: "ours", Options: []string{"Yes.", links.LeaveDesign}},
+	}, "/p")
+	theirs, ours, _ := strings.Cut(said, "  ours: ")
+	if strings.Contains(theirs, "turn") || !strings.Contains(theirs, `{"ref": "Q-1"}`) || !strings.Contains(ours, "to turn the finding down after all") {
+		t.Error(said)
 	}
 }

@@ -409,7 +409,44 @@ func (x *step) answers() (any, error) {
 		task["nodes_left_out"] = a.LeftOut
 	}
 	return map[string]any{"questions": len(questions), "digest": a.Digest, "label": a.Label, "task": task,
-		"by_hand": byHand(a.Questions, a.Project.Folder)}, nil
+		"by_hand": byHand(a.Questions, a.Project.Folder), "waiting": waiting(a)}, nil
+}
+
+// A waiting answer is one that no commit holds the change of, by name, and how
+// it is settled without a draft. This draft is about the first of them.
+type waitingAnswer struct {
+	Name  string `json:"name"`
+	Hand  string `json:"hand"`
+	Draft bool   `json:"draft"`
+}
+
+func waiting(a links.Answers) (out []waitingAnswer) {
+	for i, q := range a.All {
+		out = append(out, waitingAnswer{q.Name, handLine(q, a.Project.Folder), i < len(a.Questions)})
+	}
+	return out
+}
+
+// handLine is how one answer is settled by hand.
+func handLine(q links.Asked, folder string) string {
+	how, ways := "to turn the finding down after all, ", q.ByHand(folder, links.LeaveDesign)
+	// Only a question of lgs has an option that turns a finding down.
+	if !slices.Contains(q.Options, links.LeaveDesign) {
+		how, ways = "", ways[1:]
+	}
+	return "  " + q.Name + ": " + how + strings.Join(ways, "; or ")
+}
+
+// TooLong says of each answer that no draft follows, as it cannot be shown
+// whole, how it is settled.
+func TooLong(asked []links.Asked, folder string) (out []string) {
+	for _, a := range asked {
+		if a.Unfollowed() && links.TooLong(a) {
+			out = append(out, a.Name+" was answered, and is too long to show whole for your approval, so no draft follows it. "+
+				"To settle it by hand:\n"+handLine(a, folder))
+		}
+	}
+	return out
 }
 
 // byHand says how a person settles answers that no draft follows, or that they
@@ -417,7 +454,7 @@ func (x *step) answers() (any, error) {
 func byHand(questions []links.Asked, folder string) string {
 	out := []string{"To settle it by hand instead:"}
 	for _, q := range questions {
-		out = append(out, "  "+q.Name+": to turn the finding down after all, "+strings.Join(q.ByHand(folder, links.LeaveDesign), "; or "))
+		out = append(out, handLine(q, folder))
 	}
 	return strings.Join(out, "\n")
 }
@@ -495,6 +532,11 @@ func (t Tools) Asked(ctx context.Context, a Answer) ([]links.Asked, error) {
 	return t.links().Decided(ctx, a.project())
 }
 
+// Answered is every answered question of the project of the answer.
+func (t Tools) Answered(ctx context.Context, a Answer) ([]links.Asked, error) {
+	return t.links().Answered(ctx, a.project())
+}
+
 // Unfollowed is how many answered questions about the units selected wait for
 // their change.
 func (a Answer) Unfollowed(node string, asked []links.Asked) int {
@@ -526,10 +568,20 @@ func (a Answer) Elsewhere(asked []links.Asked) string {
 const (
 	draftTurns   = 3
 	draftTurnUSD = 0.5
+	draftAnswers = 5 // as links.Answers takes them
 )
 
 // DraftCost says what drafting costs, before anything is spent.
 func DraftCost(n int, maxUSD float64) string {
+	answers := count(n, "answered question")
+	if n > draftAnswers {
+		answers += fmt.Sprintf(", %d a draft, the oldest first", draftAnswers)
+	}
+	// A draft that is not taken is one of the few.
+	if n > draftAnswers*(draftTurns-1) {
+		answers += fmt.Sprintf(", and at most %d in one build, fewer when a draft is refused or rejected: run lgs build again for what is left",
+			draftAnswers*draftTurns)
+	}
 	return fmt.Sprintf("first a model drafts the change of the design that follows from %s: typically %.2f USD a draft, at most %d drafts of %.2f, within that limit. "+
-		"You accept the change before it is made, and the build after", count(n, "answered question"), price.Turn(20000), draftTurns, min(draftTurnUSD, maxUSD))
+		"You accept the change before it is made, and the build after", answers, price.Turn(20000), draftTurns, min(draftTurnUSD, maxUSD))
 }

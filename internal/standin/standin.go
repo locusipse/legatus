@@ -207,7 +207,7 @@ func Step(plan string, args []string, in io.Reader, out io.Writer) error {
 		// Answered questions are there once, and followed after that.
 		answer = map[string]any{"questions": 0}
 		if x.Round == 1 {
-			answer = map[string]any{"questions": 1, "digest": "stand-in", "by_hand": "", "task": map[string]any{"questions": none, "nodes": none}}
+			answer = map[string]any{"questions": 1, "digest": "stand-in", "by_hand": "", "waiting": []any{map[string]any{"name": "stand-in", "hand": "", "draft": true}}, "task": map[string]any{"questions": none, "nodes": none}}
 		}
 	case "build-draft":
 		answer = map[string]any{"ok": true, "refused": "", "stale": false, "summary": "stand-in"}
