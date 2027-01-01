@@ -738,9 +738,8 @@ func (x *step) summary(waves [][]*Unit, again []*Unit, notAgain int, reasons map
 	}
 	head = append(head, "")
 	if len(commands) > 0 {
-		head = append(head, "These commands of the evals run on this machine as you, with no sandbox, on code a model wrote."+
-			" Each runs when its unit is built, again when another unit of the repository was committed meanwhile, and at the end"+
-			" on the finished branch, also for the units built before; a unit that fails or is patched adds runs:")
+		head = append(head, "These commands of the evals run on this machine as you, with no sandbox, on code a model wrote, when their"+
+			" unit is built or built on, and again at the end:")
 		often := x.often(waves, again, func(e Eval) bool { return missing(e) == "" })
 		for _, c := range commands {
 			head = append(head, fmt.Sprintf("%s  (about %s)", c, count(often[strings.TrimPrefix(c, "  ")], "time")))
@@ -781,15 +780,11 @@ func (x *step) summary(waves [][]*Unit, again []*Unit, notAgain int, reasons map
 		return fmt.Sprintf("%s needs %s, which this build does not build: it is not run.", id, unmet[id])
 	}, "need a unit this build does not build and are not run")
 	if n := len(x.u.Unowned); n > 0 {
-		head = append(head, "No build runs these evals, as their nodes are no unit, so this one does not check them:")
-		for _, line := range x.t.unowned(x.ctx, x.u.Project.Folder, x.u.Unowned[:min(n, maxNamed)]) {
-			head = append(head, "  "+line)
-		}
+		named := x.t.unowned(x.ctx, x.u.Project.Folder, x.u.Unowned[:min(n, maxNamed)])
 		if n > maxNamed {
-			head = append(head, fmt.Sprintf("  and %d more.", n-maxNamed))
+			named = append(named, fmt.Sprintf("and %d more", n-maxNamed))
 		}
-		name := Word(x.u.Project.Name)
-		head = append(head, fmt.Sprintf(unownedHelps, name, name), "")
+		head = append(head, "Not checked by a build, as their nodes are no unit: "+strings.Join(named, "; ")+" "+unownedHelps, "")
 	}
 	return strings.Join(append(head, lines...), "\n") + "\n\nNothing is merged, pushed or deleted."
 }

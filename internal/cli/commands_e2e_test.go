@@ -324,7 +324,7 @@ func TestAnUpdateCarriesTheYesToABuildsPrograms(t *testing.T) {
 	}
 	// The next release's build is another one, and needs no more.
 	for file, change := range map[string][2]string{
-		"bundle.json": {`"version": 12`, `"version": 13`},
+		"bundle.json": {`"version": 13`, `"version": 14`},
 		"main.lua":    {"local LOST_TRIES", "-- The next release.\nlocal LOST_TRIES"},
 	} {
 		path := filepath.Join(tree, "workflows", "build", file)

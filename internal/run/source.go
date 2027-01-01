@@ -253,7 +253,7 @@ func (s *source) connect(ctx context.Context) (*conn, error) {
 }
 
 func (s *source) wasStopped() error {
-	return fmt.Errorf("Centurion was stopped, so it is not started again. %s", strings.Join(s.afterStop(), ". "))
+	return fmt.Errorf("the daemon of Centurion was stopped, so it is not started again. %s", strings.Join(s.afterStop(), ". "))
 }
 
 // afterStop says how to end the work or to go on with it, each short enough for

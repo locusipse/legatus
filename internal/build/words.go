@@ -10,8 +10,7 @@ import (
 )
 
 // unownedHelps says how an eval that no build runs comes to be checked.
-const unownedHelps = "To have a build check one, make it a check of a part that is built: say which in a file, then 'lgs forma drop --commit --project %s <file>' " +
-	"and 'lgs forma intake --project %s'. Else check it yourself."
+const unownedHelps = "(To have one checked, make it a check of a part: 'lgs forma drop', then 'lgs forma intake'.)"
 
 // unowned are the evals of ids, each with the node it is of and its words, as
 // forma holds them in the project's folder. One that cannot be read keeps its

@@ -229,7 +229,7 @@ func TestAStoppedDaemonIsNotStartedWhileAtWork(t *testing.T) {
 			r.st.Close()
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 			defer cancel()
-			st, err := src.Follow(ctx, 0)
+			_, err = src.Follow(ctx, 0)
 			if c.starts {
 				if starts() == 0 {
 					t.Fatal("no daemon was started")
@@ -243,7 +243,8 @@ func TestAStoppedDaemonIsNotStartedWhileAtWork(t *testing.T) {
 			if err := f.d.Up(); err != nil {
 				t.Fatal(err)
 			}
-			if st, err = src.Follow(t.Context(), 0); err != nil {
+			st, err := src.Follow(t.Context(), 0)
+			if err != nil {
 				t.Fatal(err)
 			}
 			st.Close()
