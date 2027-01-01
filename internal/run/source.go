@@ -147,7 +147,7 @@ func (s *source) stop() bool {
 	if s.stopped {
 		first := "Centurion was stopped: it is not started again"
 		if s.asking() {
-			first = answerStarts
+			first = "Centurion was stopped; " + answerStarts
 		}
 		s.emit(etui.Event{Progress: first})
 		for _, line := range s.afterStop() {
@@ -159,7 +159,7 @@ func (s *source) stop() bool {
 
 // answerStarts is said of a stop at a question, where the screen has room for
 // one short line: an answer starts the daemon.
-const answerStarts = "Centurion was stopped; an answer starts it again"
+const answerStarts = "an answer starts it again"
 
 // asking says whether a question is open. s.mu is held.
 func (s *source) asking() bool {
@@ -276,7 +276,7 @@ func (s *source) wasStopped() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.asking() {
-		return errors.New(answerStarts)
+		return fmt.Errorf("the daemon of Centurion was stopped; %s", answerStarts)
 	}
 	return fmt.Errorf("the daemon of Centurion was stopped, so it is not started again. %s", strings.Join(s.afterStop(), ". "))
 }

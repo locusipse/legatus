@@ -290,7 +290,7 @@ func TestAStopAtAQuestionSaysThatAnAnswerStartsIt(t *testing.T) {
 	r.until(func(e etui.Event) bool { return e.Progress == "Centurion was stopped; an answer starts it again" })
 	// The screen says the same where it words why it is not connected.
 	f.d.Down()
-	if _, err := r.src.Follow(t.Context(), 0); err == nil || err.Error() != "Centurion was stopped; an answer starts it again" {
+	if _, err := r.src.Follow(t.Context(), 0); err == nil || err.Error() != "the daemon of Centurion was stopped; an answer starts it again" {
 		t.Fatal(err)
 	}
 }
