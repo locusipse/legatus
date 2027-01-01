@@ -101,7 +101,10 @@
   is spelled another way, such as in other letter case.
 - An old install with unfinished runs in any of its databases is not copied,
   also when no daemon is running, and the commands that answer or cancel them
-  are printed. Runs of a principal other than `local` are not seen.
+  are printed. With a Centurion without `db rejoin`, runs of a principal other
+  than `local` are not seen.
+- A moved or copied Centurion store is joined to its database by the move and
+  by every update, where Centurion has `db rejoin`, so its daemon starts.
 - The last words of a copy that was cut off are said by the next install or
   update.
 - Copying an old install backs up the copied database and brings it up to date,

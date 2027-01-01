@@ -311,9 +311,12 @@ folder is printed and is not a broken install. `centuriond` and the two web page
 not run. A release source it cannot reach is reported and is not an error.
 
 `check` also says when Centurion's daemon cannot start because the store belongs
-to another engine database, which happens to a copied pair of databases. It does
-not mend that, and it does not try whether the daemon starts for any other
-reason: Centurion has no command that says so without starting one.
+to another engine database, which happens to a copied pair of databases. Where
+the installed Centurion has `db rejoin`, every install and update joins the
+store to the database beside it; when Centurion refuses, the install still ends
+well and says why. With an older Centurion nothing mends it. `check` does not
+try whether the daemon starts for any other reason: Centurion has no command
+that says so without starting one.
 
 After an update or a going back that replaced only `lgs`, `check` verifies the
 release's files, `share/`, `bin/lgs` and the homes, but not the launchers'

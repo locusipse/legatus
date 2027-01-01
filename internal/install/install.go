@@ -97,7 +97,13 @@ type Installer struct {
 // every download is verified and before anything installed changes; Commit
 // runs with the switch and Undo puts it back; Close ends it either way.
 type Import interface {
-	Stage(ctx context.Context) error
+	// Stage is given the centurion of the release being installed.
+	Stage(ctx context.Context, centurion string) error
+	// Unlock lets go what Stage holds of the other install, once the copy is
+	// in place.
+	Unlock()
+	// Joins are the databases put in place whose stores still name the old ones.
+	Joins() []string
 	Commit() error
 	Undo() error
 	Close()
@@ -281,7 +287,7 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 
 	if in.Import != nil {
 		defer in.Import.Close()
-		if err := in.Import.Stage(ctx); err != nil {
+		if err := in.Import.Stage(ctx, filepath.Join(root, "centurion", "bin", "centurion")); err != nil {
 			p.dropStagedShares()
 			return Result{}, err
 		}
@@ -368,6 +374,16 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	}
 	unquiet()
 	var closing []string
+	// Before the backup: until a store belongs to its database, a backup does
+	// not say which Centurion used it.
+	if !in.DatabaseByCaller {
+		var further []string
+		if in.Import != nil {
+			in.Import.Unlock()
+			further = in.Import.Joins()
+		}
+		closing = in.joinStores(ctx, further)
+	}
 	if in.Import != nil && !in.DatabaseByCaller {
 		var err error
 		if backup, n.databases, err = in.backUpMoved(ctx, m); err != nil {
@@ -384,7 +400,7 @@ func (in *Installer) Install(ctx context.Context) (Result, error) {
 	in.prune(m.Release, previous)
 	in.reportComponents(old, m, assets)
 	if backup = cmp.Or(backup, n.unopened); backup != "" && !older(m.Release, old.Release) {
-		closing = in.openDatabase(ctx, old, m, n.databases, backup)
+		closing = append(closing, in.openDatabase(ctx, old, m, n.databases, backup)...)
 	}
 	if in.stopped {
 		closing = append(closing, "Centurion's daemon was running before and is stopped: lgs does not start it again")

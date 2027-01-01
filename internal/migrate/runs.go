@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/locusipse/legatus/internal/rejoin"
 	"github.com/locusipse/legatus/internal/service"
 	"github.com/locusipse/legatus/internal/textual"
 )
@@ -33,7 +34,7 @@ func (m *Import) oldCLI() string {
 // it where that is not the configured one.
 type oldRun struct {
 	service.Run
-	database string
+	database, principal string
 }
 
 // named refuses a CENTURION_DATABASE that names a database of the old install:
@@ -56,27 +57,77 @@ func (m *Import) named() error {
 
 // finished refuses the move while a run of the old install has not ended: a
 // run that is in both installs could be answered in both and act twice. Every
-// copied database is asked; one outside the old install is not copied.
-func (m *Import) finished(ctx context.Context, staging, configured string, databases []string) error {
+// copied database is asked; one outside the old install is not copied. The
+// centurion being installed is asked where it can say, and else the old one.
+func (m *Import) finished(ctx context.Context, centurion, staging, configured string, databases []string) error {
 	// The configured database is asked whatever it looks like.
 	if configured != "" && !slices.Contains(databases, configured) {
 		databases = append(databases, configured)
 	}
+	joins := centurion != "" && rejoin.Offered(ctx, centurion, staging)
+	stores := map[string]bool{}
+	for _, rel := range databases {
+		stores[strings.TrimSuffix(rel, filepath.Ext(rel))+"-store.db"] = true
+	}
+	m.joins = nil
 	var runs []oldRun
 	for _, rel := range databases {
-		found, err := m.ask(ctx, staging, rel)
+		var found []oldRun
+		var err error
+		switch {
+		case !joins:
+			found, err = m.oldRuns(ctx, staging, rel)
+		case !stores[rel]:
+			// A store is asked about with its database.
+			found, err = m.newRuns(ctx, centurion, staging, rel)
+		}
 		if err != nil {
 			return fmt.Errorf("cannot tell whether %s holds unfinished runs, so nothing was copied: %w", filepath.Join(m.Old.Path, rel), err)
 		}
-		database := ""
-		if rel != configured {
-			database = filepath.Join(m.Old.Path, rel)
-		}
 		for _, r := range found {
-			runs = append(runs, oldRun{r, database})
+			if rel != configured {
+				r.database = filepath.Join(m.Old.Path, rel)
+			}
+			runs = append(runs, r)
 		}
 	}
 	return m.refusal(runs)
+}
+
+// newRuns is what the centurion being installed says of one copied database:
+// the unfinished runs of every principal, and whether its store is to be joined
+// once the copy is in place.
+func (m *Import) newRuns(ctx context.Context, centurion, staging, rel string) ([]oldRun, error) {
+	db := filepath.Join(staging, rel)
+	if info, err := os.Stat(db); errors.Is(err, fs.ErrNotExist) || (err == nil && info.Size() == 0) {
+		return nil, nil
+	}
+	report, err := rejoin.Check(ctx, centurion, staging, db)
+	if err != nil {
+		return nil, err
+	}
+	var runs []oldRun
+	for _, r := range report.Unfinished {
+		runs = append(runs, oldRun{Run: service.Run{ID: r.ID, Status: r.State}, principal: r.Principal})
+	}
+	// The old database is held by this move, so that refusal says nothing.
+	if r := report.Refusal; len(runs) == 0 && r != nil && r.Code != rejoin.HeldElsewhere {
+		return nil, fmt.Errorf("Centurion refuses the copy:\n  %s", r.Lines())
+	}
+	if report.State == rejoin.Elsewhere {
+		m.joins = append(m.joins, m.path("centurion", rel))
+	}
+	return runs, nil
+}
+
+// oldRuns are the unfinished runs the old centurion lists.
+func (m *Import) oldRuns(ctx context.Context, staging, rel string) ([]oldRun, error) {
+	found, err := m.ask(ctx, staging, rel)
+	var runs []oldRun
+	for _, r := range found {
+		runs = append(runs, oldRun{Run: r})
+	}
+	return runs, err
 }
 
 // daemonRuns is the refusal when a running daemon of the old install has
@@ -88,7 +139,7 @@ func (m *Import) daemonRuns(configured string, running *service.Unfinished) erro
 	}
 	var runs []oldRun
 	for _, r := range running.Runs {
-		runs = append(runs, oldRun{r, database})
+		runs = append(runs, oldRun{Run: r, database: database})
 	}
 	return m.refusal(runs)
 }
@@ -111,6 +162,9 @@ func (m *Import) refusal(runs []oldRun) error {
 		"act twice. Answer or cancel each with the old Centurion, then run this again.", m.Old.Path, len(runs))
 	for i, r := range runs {
 		command := old
+		if r.principal != "" && r.principal != "local" {
+			command += " --principal " + textual.ShellWord(textual.Line(r.principal, 80))
+		}
 		if r.database != "" {
 			command += " --database " + textual.ShellWord(r.database)
 		}
@@ -131,6 +185,10 @@ func (m *Import) refusal(runs []oldRun) error {
 			fmt.Fprintf(&b, "\n    see it:           %s run show %s", command, id)
 		}
 		fmt.Fprintf(&b, "\n    or cancel it:     %s run cancel %s", command, id)
+	}
+	if info, err := os.Stat(m.oldCLI()); err != nil || info.Mode()&0o111 == 0 {
+		fmt.Fprintf(&b, "\nThere is no working centurion in %s to run these with: install the old release again, or start empty "+
+			"with --fresh, which leaves that folder as it is.", m.Old.Path)
 	}
 	return errors.New(b.String())
 }

@@ -32,11 +32,14 @@
   unfinished runs is not stopped, and nothing is copied.
 - Is refused while the old install has unfinished runs, with or without a
   daemon: a run in both installs could be answered in both and act twice. The
-  old `centurion` is asked about every database that would be copied, and the
-  commands that answer or cancel each run are printed. When a database cannot be
-  asked about, nothing is copied either. A database outside the old install is
-  not asked about, and only the runs of the principal `local` are listed. With a
+  Centurion being installed is asked about every database that would be copied
+  (`db rejoin --check`), and the commands of the old install that answer or
+  cancel each run are printed. When a database cannot be asked about, nothing is
+  copied either. A database outside the old install is not asked about. With a
   daemon running, its runs alone are named until it has stopped.
+- With a release whose Centurion lacks `db rejoin`, the old `centurion` is
+  asked instead, which lists only the runs of the principal `local`, and the
+  copy's daemon cannot start.
 - Is refused while `CENTURION_DATABASE` names a database of the old install;
   unset it.
 - Holds the daemon locks while it copies, so none can start.
@@ -54,6 +57,8 @@
 - Names a kept link, or a path in `config.toml`, that leads into the old folder
   under another spelling of it, and then does not say that the folder may be
   deleted.
+- Joins the copied store to the database at its new place (`db rejoin`), before
+  the backup.
 - Backs up the copied database and brings it up to date with Centurion's own
   commands (`db backup`, `db migrate`), so that its runs can be listed. A
   database outside the old install is left as it is.

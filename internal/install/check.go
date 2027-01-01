@@ -15,6 +15,8 @@ import (
 	"github.com/locusipse/legatus/internal/fetch"
 	"github.com/locusipse/legatus/internal/home"
 	"github.com/locusipse/legatus/internal/manifest"
+	"github.com/locusipse/legatus/internal/rejoin"
+	"github.com/locusipse/legatus/internal/service"
 	"github.com/locusipse/legatus/internal/tool"
 )
 
@@ -247,7 +249,14 @@ func (in *Installer) databaseProblems(ctx context.Context, old manifest.Manifest
 	if err != nil || !d.present() {
 		return nil, 0
 	}
-	if line := in.storeElsewhere(ctx, d); line != "" {
+	if program, home := in.path("bin", "centurion"), in.path("centurion"); rejoin.Offered(ctx, program, home) {
+		if database, err := service.Database(home); err == nil && isFile(database) {
+			r, err := rejoin.Check(ctx, program, home, database)
+			if problems, kept := joinProblem(r, database); err == nil && problems != nil {
+				return problems, kept
+			}
+		}
+	} else if line := in.storeElsewhere(ctx, d); line != "" {
 		return []string{"Centurion's daemon cannot start: " + line + ". Runs can still be listed. 'lgs install' does not mend this"}, 1
 	}
 	_, c, u, err := in.tool(ctx, d, "", "")

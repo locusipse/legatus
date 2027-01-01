@@ -277,7 +277,7 @@ func TestUndoPutsTheEmptyHomeAndRecordBack(t *testing.T) {
 	}
 	before := snapshot(t, f.home)
 	m := f.migration()
-	if err := errors.Join(m.Stage(context.Background()), m.Commit(), m.Undo()); err != nil {
+	if err := errors.Join(m.Stage(context.Background(), ""), m.Commit(), m.Undo()); err != nil {
 		t.Fatal(err)
 	}
 	m.Close()
@@ -1108,7 +1108,7 @@ func TestTheLastWordsOfACutCopyAreSaidLater(t *testing.T) {
 	if err := os.MkdirAll(f.home, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.Stage(context.Background()); err != nil {
+	if err := m.Stage(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := m.Commit(); err != nil {
@@ -1131,4 +1131,83 @@ func TestTheLastWordsOfACutCopyAreSaidLater(t *testing.T) {
 	if again := tell(); again != "" {
 		t.Error(again)
 	}
+}
+
+// With a release whose Centurion can join a moved store, that Centurion says
+// which runs are unfinished, of every principal, and the old one is not needed.
+func TestTheNewCenturionSaysWhichRunsAreUnfinished(t *testing.T) {
+	t.Setenv("FAKE_REJOIN", "1")
+	f := newFixture(t)
+	second := filepath.Join(f.legacy, "data", "second.db")
+	database(t, second)
+	f.write("data/second.db.unfinished", `[{"id":"run-s","state":"waiting_user","principal":"alice","workflow":"build"}]`)
+	before := snapshot(t, f.legacy)
+	err := f.install(f.migration())
+	if err == nil {
+		t.Fatal("the move went on")
+	}
+	old := "env CENTURION_HOME=" + f.legacy + " " + f.legacy + "/bin/centurion --principal alice --database " + second
+	for _, want := range []string{"1 unfinished run(s)", "nothing was copied", "run-s (waiting_user)", old + " gate approve run-s", old + " run cancel run-s"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("no %q in:\n%s", want, err)
+		}
+	}
+	if got := snapshot(t, f.legacy); got != before {
+		t.Fatalf("the old install changed:\n%s\n%s", before, got)
+	}
+	f.nothingCopied()
+
+	// Without the old program the commands cannot be run, and the way out is said.
+	for _, p := range []string{"bin/centurion", "versions/1/centurion/bin/centurion"} {
+		if err := os.Remove(filepath.Join(f.legacy, p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.install(f.migration()); err == nil || !strings.Contains(err.Error(), "--fresh") {
+		t.Fatal(err)
+	}
+	f.nothingCopied()
+}
+
+func TestAMoveWithoutTheOldCenturionJoinsTheStore(t *testing.T) {
+	t.Setenv("FAKE_REJOIN", "1")
+	f := newFixture(t)
+	// The database is of an older Centurion, so it is backed up and brought up
+	// to date once its store is joined.
+	t.Setenv("FAKE_UNRECORDED", "0")
+	old := filepath.Join(f.legacy, "data", "centurion.db")
+	f.write("data/centurion.db.remembered", old+"\n")
+	for _, p := range []string{"bin/centurion", "versions/1/centurion/bin/centurion"} {
+		if err := os.Remove(filepath.Join(f.legacy, p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := snapshot(t, f.legacy)
+	said, err := f.installed(f.migration())
+	if err != nil {
+		t.Fatal(err, said)
+	}
+	db := filepath.Join(f.home, "centurion", "data", "centurion.db")
+	got, err := os.ReadFile(db + ".remembered")
+	if err != nil || strings.TrimSpace(string(got)) != db {
+		t.Fatalf("the store belongs to %s (%v)\n%s", got, err, said)
+	}
+	order, err := os.ReadFile(filepath.Join(f.home, "centurion", "order"))
+	if err != nil || !strings.HasPrefix(string(order), "rejoin "+db+"\nbackup\nmigrate\n") {
+		t.Fatalf("%q (%v)\n%s", order, err, said)
+	}
+	if got := snapshot(t, f.legacy); got != before {
+		t.Fatalf("the old install changed:\n%s\n%s", before, got)
+	}
+}
+
+func TestARefusedCheckStopsTheMove(t *testing.T) {
+	t.Setenv("FAKE_REJOIN", "1")
+	f := newFixture(t)
+	f.write("data/centurion.db.remembered", filepath.Join(f.legacy, "data", "centurion.db")+"\n")
+	f.write("data/centurion.db.refuse", "unrelated\n")
+	if err := f.install(f.migration()); err == nil || !strings.Contains(err.Error(), "the fake refuses: unrelated") {
+		t.Fatal(err)
+	}
+	f.nothingCopied()
 }

@@ -228,6 +228,7 @@ type Import struct {
 	recorded  bool
 	previous  []byte   // the record before this run
 	needs     []string // what of the new install still leads into the old one
+	joins     []string // the databases whose stores name the old ones
 }
 
 func (m *Import) say(format string, args ...any) {
@@ -242,7 +243,7 @@ func (m *Import) path(parts ...string) string {
 
 // Stage stops the services of the old install, checks there is room, and
 // copies and checks its data beside the new Centurion home.
-func (m *Import) Stage(ctx context.Context) error {
+func (m *Import) Stage(ctx context.Context, centurion string) error {
 	if err := m.clean(); err != nil {
 		return err
 	}
@@ -327,7 +328,7 @@ func (m *Import) Stage(ctx context.Context) error {
 	if err := step("runs"); err != nil {
 		return err
 	}
-	if err := m.finished(ctx, staging, database, databases); err != nil {
+	if err := m.finished(ctx, centurion, staging, database, databases); err != nil {
 		return err
 	}
 	for _, s := range found.skipped {
@@ -742,11 +743,20 @@ func (m *Import) Close() {
 			}
 		}
 	}
+	m.Unlock()
+}
+
+// Unlock lets go of the old install's daemon locks.
+func (m *Import) Unlock() {
 	for _, f := range m.locks {
 		f.Close()
 	}
 	m.locks = nil
 }
+
+// Joins are the copied databases whose stores still name the old ones, at
+// their new places.
+func (m *Import) Joins() []string { return m.joins }
 
 // Tell says the last words of a copy whose run was cut off before it said them.
 func Tell(old Old, home string, say func(format string, args ...any)) error {
