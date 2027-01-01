@@ -249,10 +249,15 @@ func (g Green) NotGreen(node, project string) string {
 	}
 	folder := Word(g.Folder)
 	out := []string{what + " is not green, so nothing is built. Forma says:"}
+	// A command that would write over what no commit holds is not shown.
+	unsafe := len(g.Edited) > 0 || g.Unread
 	for i, line := range g.Said {
 		if i == maxGreen {
 			out = append(out, fmt.Sprintf("  and %d lines more: 'lgs forma green %s' shows all", len(g.Said)-i, folder))
 			break
+		}
+		if unsafe {
+			line, _, _ = strings.Cut(line, " (forma spec")
 		}
 		out = append(out, "  "+tool.Line(line, maxText))
 	}

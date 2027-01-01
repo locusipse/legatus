@@ -33,7 +33,7 @@ func TestWhatIsOpenIsSaidByForma(t *testing.T) {
 		}
 	}
 	g.Edited = []string{"generated/specs/todo.cli.md"}
-	if why := g.NotGreen("", "todo"); !strings.Contains(why, "commit them or put them back") || strings.Contains(why, "<command>") {
+	if why := g.NotGreen("", "todo"); !strings.Contains(why, "commit them or put them back") || strings.Contains(why, "<command>") || strings.Contains(why, "forma spec") {
 		t.Error(why)
 	}
 }

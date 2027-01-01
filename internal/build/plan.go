@@ -803,7 +803,7 @@ func (x *step) summary(waves [][]*Unit, again []*Unit, notAgain int, reasons map
 		if n > maxNamed {
 			named = append(named, fmt.Sprintf("and %d more", n-maxNamed))
 		}
-		head = append(head, "Not checked by a build, as their nodes are no unit: "+strings.Join(named, "; ")+" "+unownedHelps(x.u.Project.Name, x.u.Project.Folder), "")
+		head = append(head, "Not checked by a build, as their nodes are no unit: "+strings.Join(named, "; ")+" "+unownedHelps(x.u.Project.Name), "")
 	}
 	return strings.Join(append(head, lines...), "\n") + "\n\nNothing is merged, pushed or deleted."
 }

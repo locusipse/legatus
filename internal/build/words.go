@@ -9,10 +9,10 @@ import (
 	"github.com/locusipse/legatus/internal/tool"
 )
 
-// unownedHelps says how an eval that no build runs comes to be checked.
-func unownedHelps(project, folder string) string {
-	return "(To have one checked, make it a check of a part: 'lgs forma drop --commit " + Word(folder) +
-		" <file>', then 'lgs forma intake --project " + Word(project) + "'.)"
+// unownedHelps says how an eval that no build runs comes to be checked. It is
+// short: the question should fit its screen.
+func unownedHelps(project string) string {
+	return "(To make one a part's check: 'lgs forma drop -h', then 'lgs forma intake --project " + Word(project) + "'.)"
 }
 
 // unowned are the evals of ids, each with the node it is of and its words, as
