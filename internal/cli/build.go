@@ -41,6 +41,10 @@ var needBuild = append(slices.Clip(needBuildForma), []run.Need{
 	// The pools of slots heavy commands wait in.
 	{Tool: "centurion", Args: []string{"pool", "list", "--help"}, Says: "Usage: centurion pool list "},
 	run.NeedsGrants,
+	// A script of a repository as a command: one that knows no such entry
+	// looks for a file of that name. Nothing can be at the path asked about, so
+	// no eval runs.
+	{Tool: "centurion", Args: []string{"eval", "--allow-program", "a/b:./c", "/dev/null/no"}, Says: "is not a directory or an eval file"},
 }...)
 
 // needBuildForma are needed to say which project is built, also to stop its
@@ -342,6 +346,10 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	if err != nil {
 		return err
 	}
+	// What could never run is said before a profile is drafted, which is paid.
+	if _, err := programs(answer); err != nil {
+		return fmt.Errorf("%w; nothing was started or changed", err)
+	}
 	// Before the one question of the build: the profiles its commands are run by.
 	found, ready, spent, settle, err := a.profiled(ctx, c, p.ID, answer, func() (build.Answer, error) { return t.Units(ctx, p.ID, node, nil) }, env, max)
 	if err != nil || !ready {
@@ -385,6 +393,11 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 		input["recorded"] = recorded
 	}
 	req.Input = input
+	// What the commands name: the run is granted these, and runs no other.
+	input["path"] = os.Getenv("PATH")
+	if input["programs"], err = programs(answer); err != nil {
+		return fmt.Errorf("%w; nothing was started or changed", err)
+	}
 	// What a draft that was left cost is in this build's limit: it is paid.
 	if err := settle(); err != nil {
 		return err
@@ -392,6 +405,45 @@ func (a *app) build(ctx context.Context, args *buildArgs) error {
 	err = c.Start(ctx, req)
 	a.tidy(ctx, c, t, req, p.ID)
 	return err
+}
+
+// programs are what the commands of a build's evals name, as the run is
+// granted them; the run adds lgs itself. A bare name is the program PATH finds,
+// by its full path, and a script of a repository is the entry that names it.
+func programs(answer build.Answer) ([]string, error) {
+	out := []string{}
+	for repository, commands := range answer.Commands(true) {
+		for _, argv := range commands {
+			// Every run is given its own lgs, and a second program of that name
+			// would leave the steps' bare word naming two.
+			if argv[0] == "lgs" {
+				continue
+			}
+			name, err := build.ProgramName(answer.Project.ID, repository, argv[0])
+			if err != nil {
+				return nil, err
+			}
+			if !strings.Contains(argv[0], "/") || filepath.IsAbs(argv[0]) {
+				if name, err = exec.LookPath(argv[0]); err != nil {
+					return nil, fmt.Errorf("a command of an eval needs %s, which is not found: %w", argv[0], err)
+				}
+				// Centurion grants neither to a command.
+				to, err := filepath.EvalSymlinks(name)
+				if err != nil {
+					return nil, fmt.Errorf("find %s: %w", name, err)
+				}
+				vendor := func(path string) bool { return slices.Contains([]string{"claude", "codex"}, filepath.Base(path)) }
+				if vendor(name) || vendor(to) {
+					return nil, fmt.Errorf("a command of an eval starts %s, and Centurion lets no command start claude or codex", argv[0])
+				}
+			}
+			if !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 // checkedOut says what there is to say when what is checked out, or was merged,

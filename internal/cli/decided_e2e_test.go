@@ -383,7 +383,7 @@ func TestAnEditedSpecIsNotAdvisedOver(t *testing.T) {
 	}
 	w.run(folder, "git", "commit", "-q", "-a", "-m", "mine")
 	out, _ = w.tries(repo)
-	holds(t, out, "Write the specs with 'forma spec', and commit them.")
+	holds(t, out, "Write the specs with 'lgs forma spec "+folder+"', and commit them.")
 }
 
 // A spec that the person changes once the run is under way is found before a

@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/locusipse/legatus/internal/profile"
 	"github.com/locusipse/legatus/internal/tool"
@@ -34,7 +35,54 @@ func (e *ConflictError) Error() string {
 // command runs git on the repository in dir, with env added. The person's git
 // settings reach it as this process's global configuration: see
 // tool.UseGitSettings.
+//
+// Git reads the entry of every working tree and fails on one that another git is
+// just making or removing, so what lgs does with them it does one at a time, on
+// one lock of the repository, and again when the person's own git was in the way.
 func (r Repo) command(dir string, env []string, args ...string) (string, int, error) {
+	if args[0] != "worktree" {
+		return r.run(dir, env, args...)
+	}
+	unlock, err := r.lockWorktrees(dir)
+	if err != nil {
+		return "", 0, err
+	}
+	defer unlock()
+	for try := 1; ; try++ {
+		out, code, err := r.run(dir, env, args...)
+		if err == nil || try == 5 || !strings.Contains(err.Error(), "worktrees/") {
+			return out, code, err
+		}
+		time.Sleep(time.Duration(try) * 100 * time.Millisecond)
+	}
+}
+
+// lockWorktrees locks the folder that the working trees of a repository share.
+// Nothing else is locked while it is held, and no hook or filter runs.
+func (r Repo) lockWorktrees(dir string) (func(), error) {
+	common, _, err := r.run(dir, nil, "rev-parse", "--git-common-dir")
+	if err != nil {
+		return nil, err
+	}
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(dir, common)
+	}
+	f, err := os.Open(common)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != syscall.EINTR {
+			if err != nil {
+				f.Close()
+				return nil, err
+			}
+			return func() { f.Close() }, nil
+		}
+	}
+}
+
+func (r Repo) run(dir string, env []string, args ...string) (string, int, error) {
 	cmd := exec.Command("git", append([]string{"-C", dir,
 		"-c", "user.useConfigOnly=true",
 		"-c", "core.hooksPath=/dev/null",
@@ -236,7 +284,15 @@ func (r Repo) AddWorktree(dir, commit string) error {
 	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 		return err
 	}
-	_, err := r.git("worktree", "add", "--quiet", "--force", "--detach", dir, commit)
+	// The files are written after the entry is made, off the lock: a filter of
+	// the person's may take long.
+	if _, err := r.git("worktree", "add", "--quiet", "--force", "--detach", "--no-checkout", dir, commit); err != nil {
+		return err
+	}
+	_, _, err := r.command(dir, nil, "reset", "--quiet", "--hard", "--no-recurse-submodules")
+	if err != nil {
+		r.RemoveWorktree(dir)
+	}
 	return err
 }
 
@@ -247,9 +303,11 @@ func (r Repo) RemoveWorktree(dir string) error {
 	if info, err := os.Lstat(dir); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		return os.Remove(dir)
 	}
-	// Twice forced: one that was cut off while it was added is locked.
+	// The files first, off the lock: there may be much build output. Git then
+	// drops the entry; twice forced, as one cut off while it was added is locked.
+	err := os.RemoveAll(dir)
 	_, _ = r.git("worktree", "remove", "--force", "--force", dir)
-	return os.RemoveAll(dir)
+	return err
 }
 
 // Snapshot writes the files of a working tree as a tree object: base with what

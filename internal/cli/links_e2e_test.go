@@ -29,6 +29,8 @@ type world struct {
 	lgs  string
 	// The environment of its commands; nil is the test's own.
 	env []string
+	// A build of this world is asked for the programs of its commands.
+	asks bool
 	// The project folders and the repository of app.
 	shop, app, repo string
 	shopID          string

@@ -60,12 +60,15 @@ func (w *world) desk() (folder, repo string) {
 	w.profiled(folder, "desk")
 	w.run(folder, "git", "add", "--all")
 	w.run(folder, "git", "commit", "-q", "-m", "the graph")
+	w.allowed("test", "sleep")
 	return folder, repo
 }
 
 func TestBuildWithTheRealPrograms(t *testing.T) {
 	// The stand-in's builder writes a file named after its unit.
 	w := newInstall(t, fakehost.Replies{})
+	// The first build of a project asks for the programs its commands name.
+	w.asks = true
 	_, repo := w.desk()
 	head := w.head(repo)
 	branches := func() string {
@@ -79,6 +82,9 @@ func TestBuildWithTheRealPrograms(t *testing.T) {
 	w.setenv("TMPDIR", tmp)
 
 	term := faketerm.Start(t, w.lgsIn(repo, "build"))
+	term.Wait("asks to be allowed")
+	says(t, term, "to run the program", "/test")
+	approve(term)
 	term.Wait("Approve to start")
 	for range 4 {
 		term.Send("\x1b[6~")
@@ -92,7 +98,7 @@ func TestBuildWithTheRealPrograms(t *testing.T) {
 		t.Fatal("written before the approval: " + branches())
 	}
 	decide(term, false, "not yet")
-	finished(t, term, "you did not approve: not yet")
+	allowedThen(t, term, "you did not approve: not yet")
 	if turns, err := fakehost.Budgets(w.root); err != nil || len(turns) != 0 || branches() != "" {
 		t.Fatal(turns, err, branches())
 	}

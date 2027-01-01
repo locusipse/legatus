@@ -42,6 +42,7 @@ func (w *world) system(name string, commands map[string]string) (folder, repo st
 		at++
 	}
 	w.commitDesign(folder)
+	w.allowed("sh")
 	return folder, repo
 }
 

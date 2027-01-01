@@ -21,7 +21,8 @@
 --         every review of the run goes on from, "did": what recorded runs of the
 --         unit workflow did to units,
 --         "profiles": the profiles of the repositories, as a JSON text, when there
---         are any: every step and unit run is given it as it is,
+--         are any: each unit run is given it as it is, and so are the steps
+--         that read it; a copy is given its repository's commands only,
 --         "drafts": whether answered questions wait for their change,
 --         "options": as the manifest declares them}
 -- What a branch still owes is decided by `lgs step` alone, from the commits, what
@@ -29,11 +30,10 @@
 -- Every read, check and write is done by `lgs step`.
 local wf = require("centurion.workflow")
 
-local UNIT = "legatus/build-unit@7"
+local UNIT = "legatus/build-unit@8"
 local REVIEW = "legatus/review@5"
 local DRAFT = "legatus/build-draft@2"
 local LEAST_COST, MOST_COST = 0.05, 50
-local CHECK_MS = 14400000
 -- A run has at most CHILDREN child runs.
 local CHILDREN = 64
 -- The drafts of changes that follow from answers: how many a run makes, and
@@ -80,34 +80,56 @@ if type(max_cost) ~= "number" or max_cost < LEAST_COST or max_cost > MOST_COST t
   return wf.fail("bad_input", "max_cost_usd is a number from " .. LEAST_COST .. " to " .. MOST_COST)
 end
 
+-- A failure is a text of JSON.
+local function code_of(lost)
+  return type(lost) == "string" and json.decode(lost).code or tostring(lost)
+end
+
 -- Runs one step of lgs, and gives its answer and the text of it. A step gives
 -- the same end when it is run again, so one whose daemon died is. When soft is
 -- set, a step that fails is a refusal, so that what is known by then is said.
--- A step that is run again after a round of fixing has a key of its own.
+-- A copy is given only the commands of its own repository's profile: its text
+-- is read again at every step of the run.
+local profiles, profile_texts = nil, {}
+local function profile_of(repository)
+  if not repository or not input.profiles or input.profiles == "" then
+    return ""
+  end
+  if not profile_texts[repository] then
+    profiles = profiles or json.decode(input.profiles)
+    local entry = profiles[repository]
+    profile_texts[repository] = entry
+      and json.encode({ [repository] = { commands = json.array(entry.commands or {}) } }) or ""
+  end
+  return profile_texts[repository]
+end
+
+-- A step that is run again after a round of fixing has a key of its own. Only
+-- the steps that read the profiles are given them: their text is read again at
+-- every step, against the run's limit.
+local PROFILED = { plan = true, record = true }
 local ran_before = {}
--- A step that finds it has a heavy command to run answers that it needs a slot
--- of the machine's pool "heavy", and is asked again holding one.
-local function step(name, value, deadline_ms, soft, held)
-  value.project, value.profiles, value.held = input.project, input.profiles, held
+local function step(name, value, deadline_ms, soft)
+  value.project = input.project
+  if PROFILED[name] then
+    value.profiles, value.path = input.profiles, input.path
+  end
   ran_before[name] = (ran_before[name] or 0) + 1
   local key = ran_before[name] > 1 and name .. "-" .. ran_before[name] or name
   local answered, lost = workflow.try_activity(key, "centurion.check@1", json.encode({
     name = name, argv = json.array({ "lgs", "step", "build-" .. name }), stdin = json.encode(value), env = input.env,
     deadline_ms = deadline_ms,
-  }), { attempt_timeout_ms = deadline_ms + 60000, retry = { max_attempts = 5 }, uses = held and { heavy = 1 } or nil })
+  }), { attempt_timeout_ms = deadline_ms + 60000, retry = { max_attempts = 5 } })
   local why = "the step " .. name .. " did not finish"
   if answered ~= nil then
     local ran = json.decode(answered)
     if ran.passed and not ran.stdout.truncated then
       local out = json.decode(ran.stdout.text)
-      if out.needs_slot and not held then
-        return step(name, value, deadline_ms, soft, true)
-      end
       return out, ran.stdout.text
     end
     why = ran.stderr.text ~= "" and ran.stderr.text or why
-  elseif type(lost) == "table" then
-    why = why .. " (" .. tostring(lost.code) .. ")"
+  else
+    why = why .. " (" .. code_of(lost) .. ")"
   end
   if soft then
     return { refused = "step", why = why }
@@ -219,7 +241,8 @@ local function kept_of(review)
 end
 local prior = kept_of(input.prior)
 local plan, planned = step("plan", { node = input.node, max_cost_usd = math.floor((max_cost - cost) * 100 + 1e-6) / 100,
-  recorded = kept_of(input.recorded), did = json.array(input.did or {}), prior = prior }, 900000)
+  recorded = kept_of(input.recorded), did = json.array(input.did or {}), prior = prior,
+  programs = input.programs, path = input.path }, 900000)
 -- A change of the design gave a repository its first command: the change
 -- stands, and the profile is drafted before the next build, by lgs.
 if plan.refused == "unprofiled" then
@@ -359,7 +382,8 @@ for number, stage in ipairs(plan.stages or {}) do
       items[at] = { key = "b" .. at, input = json.encode({
         project = input.project, graph = plan.graph, branch = plan.branch, units = json.array(list),
         budget_usd = budgets[at], env = input.env, profiles = input.profiles, options = UNIT_OPTIONS,
-        lgs = input.lgs, work = input.work,
+        lgs = input.lgs, work = input.work, programs = input.programs,
+        path = input.path,
       }) }
     end
     local group = "stage-" .. number
@@ -417,15 +441,205 @@ end
 local branch = plan.branch or ""
 -- What the judges found of units that were checked after a patch.
 local rejudged = {}
+-- The commands of the evals that record what was built run here too.
+-- The commands of an eval are steps of this run, each in a working copy that one
+-- step makes and another removes. A command that was lost, as with the daemon,
+-- is run again in a new copy: it says nothing about the code.
+local LOST_TRIES, KEPT_BYTES = 5, 2000
+-- What Centurion says of a command whose end was not seen. UNSTARTED cannot
+-- start as the code has it: its eval fails, and the builder is told. NOT_LET is
+-- one the run may not start: no other copy changes that, so it ends the unit at
+-- once and no builder is paid for it. Every other code says nothing of the code:
+-- the command is lost, and runs again in a new copy.
+local UNSTARTED = { spawn_failed = true, script_missing = true, script_outside_folder = true,
+  script_not_executable = true, invalid_input = true, cwd_outside_worktree = true }
+local NOT_LET = { program_not_granted = true, env_not_granted = true, invalid_grant = true,
+  capability_not_granted = true, exec_admission_refused = true }
+local commands_run = 0
+
+-- The last of a text, cut at a character.
+local function ending(text, most)
+  local from = math.max(1, #text - (most or KEPT_BYTES) + 1)
+  while from > 1 and from <= #text and text:byte(from) & 0xC0 == 0x80 do
+    from = from + 1
+  end
+  return text:sub(from)
+end
+
+-- The end of what a command wrote, each stream with room of its own, so that
+-- noise on one does not push out what the other says.
+local function said_by(ran)
+  local parts, both = {}, ran.stdout.text ~= "" and ran.stderr.text ~= ""
+  for _, name in ipairs({ "stdout", "stderr" }) do
+    local stream = ran[name]
+    if stream.text ~= "" then
+      if stream.truncated then
+        local of = stream.bytes and string.format(" of %d bytes", stream.bytes) or ""
+        parts[#parts + 1] = name .. of .. ", only its end is kept:"
+      elseif both then
+        parts[#parts + 1] = name .. ":"
+      end
+      parts[#parts + 1] = ending(stream.text)
+    end
+  end
+  return table.concat(parts, "\n")
+end
+
+-- What a command is given of the run's variables: its compiler's folders.
+local function command_env()
+  local out = {}
+  for _, name in ipairs({ "GOCACHE", "GOMODCACHE", "RUSTUP_HOME" }) do
+    out[name] = input.env[name]
+  end
+  return out
+end
+
+-- Runs one command in a copy. Answers what it did, or nil and why it was lost.
+local function run_command(c, cwd)
+  local argv = { c.program }
+  for i = 2, #c.argv do
+    argv[i] = c.argv[i]
+  end
+  commands_run = commands_run + 1
+  local answered, lost = workflow.try_activity("run-" .. commands_run, "centurion.check@1", json.encode({
+    name = ending(table.concat(c.argv, " ")):sub(1, 128), argv = json.array(argv), cwd = cwd, env = command_env(),
+    deadline_ms = c.deadline_ms, output_bytes = KEPT_BYTES, output_keep = "end", hold_folder = true,
+  }), { attempt_timeout_ms = c.deadline_ms + 60000, retry = { max_attempts = 1 }, uses = c.heavy and { heavy = 1 } or nil })
+  local one = { argv = json.array(c.argv), deadline_ms = c.deadline_ms }
+  if answered == nil then
+    local code = code_of(lost)
+    if UNSTARTED[code] then
+      one.error = code .. ": " .. ending(json.decode(lost).message or "")
+      return one
+    end
+    return nil, code
+  end
+  local ran = json.decode(answered)
+  one.passed, one.exit_status, one.timed_out = ran.passed, ran.exit_status, ran.timed_out
+  if not ran.passed then
+    one.output = said_by(ran)
+    one.signal = type(ran.signal) == "number" and ran.signal or nil
+  end
+  return one
+end
+
+-- Runs the commands of one eval, up to the first that does not pass, on of.commit
+-- or else on the work of.base and of.tree name; asked(name, value) takes a step.
+-- Answers what they did and the copy, or nil and the refusal.
+local function run_eval(asked, id, of)
+  local why
+  for _ = 1, LOST_TRIES do
+    -- A copy that could not be made is asked for again: the builder is paid by
+    -- now, and one failure must not lose its work.
+    local copy
+    for _ = 1, LOST_TRIES do
+      copy = asked("copy", { eval = id, commit = of.commit, base = of.base, tree = of.tree })
+      if copy.refused ~= "step" then
+        break
+      end
+    end
+    if copy.refused then
+      return nil, copy
+    end
+    -- What is run again, and what follows, is of the same commit.
+    of.commit = copy.commit
+    -- slow is the time limit of a heavy command that was lost.
+    local said, lost, slow = {}, nil, nil
+    for _, c in ipairs(copy.commands) do
+      local one
+      one, lost = run_command(c, copy.cwd)
+      slow = lost and c.heavy and c.deadline_ms or nil
+      if one then
+        said[#said + 1] = one
+      end
+      if not one or not one.passed then
+        break
+      end
+    end
+    -- Removed only when nothing works there any more.
+    local removed = asked("remove", { dir = copy.dir })
+    if removed.refused then
+      return nil, removed
+    end
+    -- A daemon that dies gives up the slot and leaves the command running: a
+    -- lost heavy command is waited for, as long as it may take, one step for up
+    -- to a minute of it. What still holds the copy then may be anything the
+    -- command left, so the work goes on beside it.
+    for _ = 1, math.ceil((slow or 0) / 60000) do
+      if not removed.left then
+        break
+      end
+      removed = asked("remove", { dir = copy.dir })
+      if removed.refused then
+        return nil, removed
+      end
+    end
+    if removed.left then
+      notes[#notes + 1] = slow
+        and "A heavy command of " .. id .. " was lost and may still run in " .. removed.left
+          .. ", which is kept. It was not waited for longer."
+        or "A command may still be working in " .. removed.left .. ": it is kept."
+    end
+    if not lost then
+      return { id = id, commands = json.array(said) }, copy
+    end
+    if NOT_LET[lost] then
+      return nil, { refused = "step", why = "the run was not let start a command of " .. id .. " (" .. lost .. ")" }
+    end
+    why = lost
+  end
+  return nil, { refused = "step", why = "a command of " .. id .. " did not finish (" .. why .. ")" }
+end
+
+-- Runs what build-record names. Answers a refusal, or nil and an entry for each
+-- eval with the commit it ran on.
+local function rerun(run)
+  local ran, at = {}, {}
+  for _, each in ipairs(run) do
+    for _, e in ipairs(each.evals) do
+      local function asked(name, value)
+        value.unit, value.graph, value.branch = e.unit, plan.graph, plan.branch
+        if name == "copy" then
+          value.profiles, value.path = profile_of(each.repository), input.path
+        end
+        return step(name, value, 900000, true)
+      end
+      local one, copy = run_eval(asked, e.eval, { commit = each.commit })
+      if not one then
+        return copy
+      end
+      ran[#ran + 1], at[#at + 1] = one, each.commit
+    end
+  end
+  local out = step("results", { ran = json.array(ran) }, 900000, true)
+  if out.refused then
+    return out
+  end
+  for i, entry in ipairs(out.results) do
+    entry.at = at[i]
+  end
+  return nil, json.array(out.results)
+end
+
 -- The lines of files a profile was drawn from that were said.
 local told = {}
 -- Records what was built as it is now, and removes the worktrees. Also before a
 -- review alone: it reads what the evals give on the code as it is.
 local function record()
-  local recorded = step("record", {
+  local asked = {
     graph = plan.graph, branch = branch, results = json.array(failures), only = json.array(plan.only or {}),
-    rejudged = json.array(rejudged),
-  }, CHECK_MS, true)
+    rejudged = json.array(rejudged), split = true,
+  }
+  local recorded = step("record", asked, 900000, true)
+  if recorded.run then
+    local refused, ran = rerun(recorded.run)
+    if refused then
+      recorded = refused
+    else
+      asked.ran = ran
+      recorded = step("record", asked, 900000, true)
+    end
+  end
   if recorded.refused then
     notes[#notes + 1] = "The results were not recorded: " .. recorded.why
     if #failed > 0 then
@@ -442,6 +656,9 @@ local function record()
   local cleaned = step("clean", { graph = plan.graph, branch = branch }, 900000, true)
   if cleaned.refused then
     notes[#notes + 1] = "The build's worktrees are still there, and lgs build removes them: " .. cleaned.why
+  end
+  for _, dir in ipairs(cleaned.kept or {}) do
+    notes[#notes + 1] = "A command may still be working in " .. dir .. ": it is kept, and a later lgs build removes it."
   end
   return recorded
 end
@@ -627,7 +844,8 @@ local function round(number, waves, reserve, allowance, known)
         items[at] = { key = "b" .. at, input = json.encode({
           project = input.project, graph = plan.graph, branch = branch, fix = true, units = json.array(sent),
           changed = json.array(names), budget_usd = budgets[at], env = input.env, profiles = input.profiles,
-          options = UNIT_OPTIONS, lgs = input.lgs, work = input.work,
+          options = UNIT_OPTIONS, lgs = input.lgs, work = input.work, programs = input.programs,
+          path = input.path,
         }) }
       end
       local key = "fix-" .. number .. "-" .. g

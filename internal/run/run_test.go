@@ -351,3 +351,14 @@ func TestFollowingMissesAndRepeatsNothing(t *testing.T) {
 		t.Fatalf("%+v", last)
 	}
 }
+
+// A question that was not answered because the settings cannot be read says
+// that, not that the program is too old.
+func TestSettingsThatCannotBeReadAreNotAnOldProgram(t *testing.T) {
+	f := newFixture(t)
+	f.program("centurion", "echo 'error: /h/config.toml:1: a table header is not closed' >&2; exit 1")
+	err := f.c.Check(t.Context(), []Need{{Tool: "centurion", Args: []string{"eval", "/dev/null/no"}, Says: "is not a directory"}})
+	if err == nil || strings.Contains(err.Error(), "too old") || !strings.Contains(err.Error(), "config.toml:1: a table header is not closed") {
+		t.Fatal(err)
+	}
+}

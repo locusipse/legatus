@@ -75,8 +75,9 @@ const workDir = "work"
 type Need struct {
 	Tool string
 	Args []string
-	// Says is what the output has to hold, or "": Centurion answers --help of
-	// a command it does not know with its own help and status 0.
+	// Says is what the answer has to hold, whatever the status, or "":
+	// Centurion answers --help of a command it does not know with its own help
+	// and status 0.
 	Says string
 	// Help marks a help probe of Centurion: since an older one answers it with
 	// status 0, a failure is of something else and is left to the work to say.
@@ -371,7 +372,15 @@ func (c *Client) Check(ctx context.Context, needs []Need) error {
 			// The failure is of something else, and the work says which.
 			continue
 		}
-		if err != nil || !strings.Contains(string(out), n.Says) {
+		answer := string(out)
+		if err != nil {
+			answer += err.Error()
+		}
+		// One that cannot read its settings answers nothing of what it is.
+		if err != nil && n.Says != "" && !strings.Contains(answer, n.Says) && strings.Contains(answer, "config.toml") {
+			return fmt.Errorf("%s cannot read its settings: %w", n.Tool, err)
+		}
+		if err != nil && n.Says == "" || !strings.Contains(answer, n.Says) {
 			command := n.Tool + " " + strings.Join(n.Args[:len(n.Args)-1], " ")
 			return fail(ExitOld, "%s is too old for this: it has no '%s'; run 'lgs update'", n.Tool, command)
 		}
@@ -610,7 +619,7 @@ func (c *Client) Join(ctx context.Context, req Request) (bool, error) {
 
 // input is what a run of req is given. Legatus's own workflows are also told
 // which program is lgs and which folder they run it in: their manifests grant
-// those two by these fields. Both are written as they resolve, which is what
+// those two by these fields, or lgs in a list of programs. Both are written as they resolve, which is what
 // Centurion compares with what the person has allowed.
 func (c *Client) input(req Request) (json.RawMessage, error) {
 	data, err := json.Marshal(req.Input)
@@ -629,12 +638,25 @@ func (c *Client) input(req Request) (json.RawMessage, error) {
 	if err := os.MkdirAll(work, 0o700); err != nil {
 		return nil, err
 	}
-	for field, path := range map[string]string{"lgs": program, "work": work} {
+	paths := map[string]string{"lgs": program, "work": work}
+	for field, path := range paths {
 		to, err := filepath.EvalSymlinks(path)
 		if err != nil {
 			return nil, fmt.Errorf("find %s: %w", path, err)
 		}
+		paths[field] = to
 		if fields[field], err = json.Marshal(to); err != nil {
+			return nil, err
+		}
+	}
+	// A list of programs is granted as one, and lgs is one of them.
+	if list, ok := fields["programs"]; ok {
+		var others []string
+		if err := json.Unmarshal(list, &others); err != nil {
+			return nil, fmt.Errorf("the programs of %s are not a list", req.Workflow)
+		}
+		others = slices.DeleteFunc(others, func(p string) bool { return p == paths["lgs"] })
+		if fields["programs"], err = json.Marshal(append([]string{paths["lgs"]}, others...)); err != nil {
 			return nil, err
 		}
 	}
