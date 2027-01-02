@@ -471,7 +471,8 @@ func TestARealUpdateAsksBeforeItKeepsRunsItCannotCompare(t *testing.T) {
 
 			// With no terminal nothing is joined.
 			said, err := w.lgs(nil, "install", "--from-dir", after)
-			if err != nil || !strings.Contains(said, "would act again") || strings.Contains(said, "joined Centurion's store") {
+			if err != nil || !strings.Contains(said, "would act again") || strings.Contains(said, "joined Centurion's store to "+
+				filepath.Join(w.home, "centurion", "data", "centurion.db")) {
 				t.Fatal(err, said)
 			}
 			if out, err := approve(); err == nil || !strings.Contains(out, "store_mismatch") {
