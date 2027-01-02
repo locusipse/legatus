@@ -133,7 +133,9 @@
   joins a moved store before it backs the database up, so that going back can
   use the backup, and what it prints for an old home names that home's own
   program. Where the join is refused, it says that it cannot go back. A second
-  database is joined only, and the commands for the rest are printed.
+  database is joined only, and the commands for the rest are printed. This holds
+  too for a setup that an earlier `lgs` moved: every update joins its further
+  databases, and `lgs check` is not sound while one is not joined.
 - The last words of a copy that was cut off are said by the next install or
   update.
 - Copying an old install backs up the copied database and brings it up to date,

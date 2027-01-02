@@ -243,8 +243,33 @@ func (in *Installer) available(ctx context.Context, old manifest.Manifest) {
 }
 
 // databaseProblems is what stands in the way of the installed Centurion using
-// its database.
+// its database, and of it joining the further databases of a moved home.
 func (in *Installer) databaseProblems(ctx context.Context, old manifest.Manifest) (problems []string, kept int) {
+	problems, kept = in.configuredProblems(ctx, old)
+	program, home := in.path("bin", "centurion"), in.path("centurion")
+	configured, err := service.Database(home)
+	if err != nil || len(in.Moved) == 0 || !rejoin.Offered(ctx, program, home) {
+		return problems, kept
+	}
+	for _, database := range unique(in.Moved) {
+		if database == configured || !isFile(database) {
+			continue
+		}
+		r, err := rejoin.Check(ctx, program, home, database)
+		switch {
+		case errors.Is(err, rejoin.ErrNotEngine):
+		case err != nil:
+			problems = append(problems, "could not ask whether Centurion's store belongs to "+database+": "+err.Error())
+		default:
+			said, unmended := in.joinProblem(r, database)
+			problems, kept = append(problems, said...), kept+unmended
+		}
+	}
+	return problems, kept
+}
+
+// configuredProblems is databaseProblems of the configured database.
+func (in *Installer) configuredProblems(ctx context.Context, old manifest.Manifest) (problems []string, kept int) {
 	d, err := in.databases()
 	if err != nil || !d.present() {
 		return nil, 0

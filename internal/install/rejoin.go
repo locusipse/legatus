@@ -81,7 +81,7 @@ func (in *Installer) joinStores(ctx context.Context, further []string) (closing 
 					continue
 				}
 			}
-		} else if err == nil && moving && database != configured && r.Refusal == nil {
+		} else if err == nil && database != configured && r.Refusal == nil && (moving || in.behind(ctx, database)) {
 			closing = append(closing, in.onlyJoined(database))
 		}
 		if err == nil {
@@ -338,6 +338,12 @@ func within(path, dir string) bool {
 	}
 	rel, err := filepath.Rel(resolved(dir), resolved(path))
 	return err == nil && filepath.IsLocal(rel)
+}
+
+// behind says whether the installed Centurion has migrations to apply to a
+// second database, which no update applies.
+func (in *Installer) behind(ctx context.Context, database string) bool {
+	return unapplied(in.installedCenturion(ctx, databases{Name: database}, "--json", "db", "status"))
 }
 
 // onlyJoined says of a second database that nothing more was done to it, and

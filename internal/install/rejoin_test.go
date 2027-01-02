@@ -564,3 +564,60 @@ func TestASecondDatabaseIsJoinedOnlyWithAYesToo(t *testing.T) {
 		t.Fatalf("asked %d times, %q:\n%s", asked, order, said)
 	}
 }
+
+// A second database of a moved home is joined by an update without a question
+// where nothing of it is unfinished, and check is not sound until then.
+func TestAnUpdateJoinsASecondDatabaseAndCheckNamesItUntilThen(t *testing.T) {
+	f, db := unproven(t)
+	if err := os.Remove(db + ".unfinished"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, db+".remembered", db+"\n")
+	second := f.path("centurion/data/second.db")
+	write(t, second, "a database")
+	write(t, second+".remembered", "/old/data/second.db\n")
+	in := f.installer(releaseDir(t, "1", full("1")))
+	in.Moved = []string{second}
+	r, err := in.Check(t.Context())
+	if err != nil || len(r.Problems) != 1 || !strings.Contains(r.Problems[0], "not "+second) ||
+		!strings.Contains(r.Problems[0], "'lgs update'") {
+		t.Fatal(err, r.Problems)
+	}
+	said := f.updated(t, func(in *Installer) {
+		in.Moved = []string{second}
+		in.KeepRuns = func(context.Context) bool { t.Error("asked"); return false }
+	})
+	if !strings.Contains(read(t, f.path("centurion/order")), "rejoin "+second+"\n") ||
+		!strings.Contains(said, second+"' --daemon never db backup && ") {
+		t.Fatal(said)
+	}
+}
+
+// One that is joined and behind the release's Centurion is left for the person,
+// with the command, at every update.
+func TestAnUpdateSaysHowToBringASecondDatabaseUpToDate(t *testing.T) {
+	f, db := unproven(t)
+	write(t, db+".remembered", db+"\n")
+	second := f.path("centurion/data/second.db")
+	write(t, second, "a database")
+	write(t, second+".remembered", second+"\n")
+	release := releaseDir(t, "2", full("2"))
+	updated := func() string {
+		t.Helper()
+		*f.said = nil
+		in := f.installer(release)
+		in.Moved = []string{second}
+		res, err := in.Install(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(append(*f.said, res.Closing...), "\n")
+	}
+	if said := updated(); strings.Contains(said, second) {
+		t.Fatal("up to date:", said)
+	}
+	write(t, second+".unapplied", "")
+	if said := updated(); !strings.Contains(said, second+"' --daemon never db backup && ") {
+		t.Fatal(said)
+	}
+}
