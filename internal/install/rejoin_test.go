@@ -638,7 +638,7 @@ func movedHome(t *testing.T, rel string) (f fixture, database string, release st
 
 // updatedFound updates with the found databases and returns everything said,
 // and what check then finds.
-func (f fixture) updatedFound(t *testing.T, release string, found ...string) (said string, problems []string) {
+func (f fixture) updatedFound(t *testing.T, release string, found ...string) (said, checked string, problems []string) {
 	t.Helper()
 	*f.said = nil
 	in := f.installer(release)
@@ -648,34 +648,49 @@ func (f fixture) updatedFound(t *testing.T, release string, found ...string) (sa
 		t.Fatal(err)
 	}
 	said = strings.Join(append(*f.said, res.Closing...), "\n")
+	*f.said = nil
 	r, err := in.Check(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	return said, r.Problems
+	return said, strings.Join(*f.said, "\n"), r.Problems
 }
 
 // A found database is the move's only where its store names its own place in
-// the old home. Anything else is a person's, and is left alone.
+// the old home. Anything else is left alone, with one line that says so.
 func TestAFoundStoreThatIsNotTheMovesIsLeftAlone(t *testing.T) {
-	for name, is := range map[string]map[string]string{
-		"a copy made before it was joined": {".remembered": "/old/data/second.db\n"},
-		"a copy made after it was joined":  {".remembered": "HOME/centurion/data/second.db\n"},
-		"another home's":                   {".remembered": "/another/data-mine/second.db\n"},
+	const unasked, named = ", as Centurion could not be asked about it: ", ", as its store names the database "
+	for name, is := range map[string]struct {
+		files map[string]string
+		why   string
+	}{
+		"a copy made before it was joined": {map[string]string{".remembered": "/old/data/second.db\n"}, named + "/old/data/second.db"},
+		"a copy made after it was joined":  {map[string]string{".remembered": "HOME/centurion/data/second.db\n"}, named + "HOME/centurion/data/second.db"},
+		"another home's":                   {map[string]string{".remembered": "/another/data-mine/second.db\n"}, named},
 		"a store that names nothing":       {},
-		"one that cannot be asked about":   {".fails": ""},
-		"one that is refused":              {".remembered": "/old/data/second.db\n", ".refuse": "shared_runs\n"},
+		"one that cannot be asked about":   {map[string]string{".fails": ""}, unasked},
+		"one that is refused":              {map[string]string{".remembered": "/old/data/second.db\n", ".refuse": "shared_runs\n"}, named},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, database, release := movedHome(t, "data-mine/second.db")
-			for end, content := range is {
+			for end, content := range is.files {
 				write(t, database+end, strings.ReplaceAll(content, "HOME", f.home))
 			}
 			write(t, database+".unfinished", `[{"id":"run-m","state":"waiting_user","principal":"local"}]`)
-			said, problems := f.updatedFound(t, release, database)
-			if strings.Contains(read(t, f.path("centurion/order")), "rejoin "+database) ||
-				strings.Contains(said, database) || len(problems) != 0 {
+			said, checked, problems := f.updatedFound(t, release, database)
+			if strings.Contains(read(t, f.path("centurion/order")), "rejoin "+database) || len(problems) != 0 {
 				t.Fatalf("%q:\n%s", problems, said)
+			}
+			for _, out := range []string{said, checked} {
+				want := 0
+				if is.why != "" {
+					want = 1
+				}
+				line := "left alone: " + database + strings.ReplaceAll(is.why, "HOME", f.home)
+				if strings.Count(out, database) < want || strings.Count(out, "left alone: ") != want ||
+					want == 1 && !strings.Contains(out, line) || want == 0 && strings.Contains(out, database) {
+					t.Errorf("want %q in:\n%s", line, out)
+				}
 			}
 		})
 	}
@@ -685,7 +700,7 @@ func TestAFoundStoreThatIsNotTheMovesIsLeftAlone(t *testing.T) {
 func TestAFoundStoreOfTheMoveIsJoined(t *testing.T) {
 	f, database, release := movedHome(t, "data/second.db")
 	write(t, database+".remembered", "/old/data/second.db\n")
-	said, problems := f.updatedFound(t, release, database)
+	said, _, problems := f.updatedFound(t, release, database)
 	for _, want := range []string{"joined Centurion's store to " + database, database + "' --daemon never db backup && ",
 		"An older Centurion cannot open"} {
 		if !strings.Contains(said, want) {
@@ -696,7 +711,7 @@ func TestAFoundStoreOfTheMoveIsJoined(t *testing.T) {
 		t.Fatal(problems)
 	}
 	write(t, database+".unapplied", "")
-	if said, _ = f.updatedFound(t, release, database); !strings.Contains(said, database+"' --daemon never db backup && ") {
+	if said, _, _ = f.updatedFound(t, release, database); !strings.Contains(said, database+"' --daemon never db backup && ") {
 		t.Fatal(said)
 	}
 }
@@ -706,7 +721,7 @@ func TestASecondDatabaseIsNotSaidToStopEveryService(t *testing.T) {
 	f, database, release := movedHome(t, "data/second.db")
 	write(t, database+".remembered", "/old/data/second.db\n")
 	write(t, database+".unfinished", `[{"id":"run-s","state":"waiting_user","principal":"local"}]`)
-	said, problems := f.updatedFound(t, release, database)
+	said, _, problems := f.updatedFound(t, release, database)
 	all := said + "\n" + strings.Join(problems, "\n")
 	if !strings.Contains(all, "no Centurion background service starts for "+database) || len(problems) != 1 ||
 		strings.Contains(all, "background service cannot start") || strings.Contains(all, "daemon cannot start") {

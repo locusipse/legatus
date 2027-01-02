@@ -13,6 +13,7 @@ import (
 	fake "github.com/locusipse/legatus/internal/fakerelease"
 	"github.com/locusipse/legatus/internal/faketerm"
 	"github.com/locusipse/legatus/internal/manifest"
+	"github.com/locusipse/legatus/internal/migrate"
 )
 
 // installed is a home with release 1 of the fake tools, from a folder. The
@@ -241,6 +242,34 @@ func TestCheckOfAnUnfinishedUpdateIsNotSound(t *testing.T) {
 	for _, want := range []string{"what could be checked is in order", "were not checked", "'lgs update'"} {
 		if !strings.Contains(said, want) {
 			t.Error(want, "is not said:\n"+said)
+		}
+	}
+}
+
+// A record of the move that cannot be parsed stops no command: it is said once,
+// and check does not call the setup sound.
+func TestARecordOfTheMoveThatCannotBeReadStopsNothing(t *testing.T) {
+	home, _ := installed(t)
+	record := filepath.Join(home, migrate.RecordName)
+	if err := os.WriteFile(record, []byte("{not a record"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(os.Getenv("HOME"), ".centurion", "data")
+	if err := os.MkdirAll(old, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"update", "check", "uninstall"} {
+		var out bytes.Buffer
+		code := Run(context.Background(), []string{command}, &out, &out, "test")
+		want, said := ExitOK, 1
+		switch command {
+		case "check":
+			want = ExitFailed
+		case "uninstall":
+			said = 0
+		}
+		if code != want || strings.Count(out.String(), record) != said {
+			t.Errorf("%s: exit %d\n%s", command, code, out.String())
 		}
 	}
 }

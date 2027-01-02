@@ -248,8 +248,8 @@ func (in *Installer) available(ctx context.Context, old manifest.Manifest) {
 func (in *Installer) databaseProblems(ctx context.Context, old manifest.Manifest) (problems []string, kept int) {
 	problems, kept = in.configuredProblems(ctx, old)
 	// What was not searched is not called sound.
-	for _, folder := range in.Unread {
-		problems, kept = append(problems, unsearched(folder)), kept+1
+	for _, said := range in.unsearched() {
+		problems, kept = append(problems, said), kept+1
 	}
 	program, home := in.path("bin", "centurion"), in.path("centurion")
 	configured, err := service.Database(home)
@@ -261,8 +261,17 @@ func (in *Installer) databaseProblems(ctx context.Context, old manifest.Manifest
 			continue
 		}
 		r, err := rejoin.Check(ctx, program, home, database)
+		if errors.Is(err, rejoin.ErrNotEngine) {
+			continue
+		}
+		if left, why := in.notTheMoves(database, r, err); left {
+			// Said, and no problem of the setup.
+			if why != "" {
+				in.say("%s", why)
+			}
+			continue
+		}
 		switch {
-		case errors.Is(err, rejoin.ErrNotEngine) || in.notTheMoves(database, r, err):
 		case err != nil:
 			problems = append(problems, "could not ask whether Centurion's store belongs to "+database+": "+err.Error())
 		default:

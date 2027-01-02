@@ -27,8 +27,8 @@ const listedRuns = 20
 // install stands either way.
 func (in *Installer) joinStores(ctx context.Context, further []string) (closing []string) {
 	home := in.path("centurion")
-	for _, folder := range in.Unread {
-		closing = append(closing, unsearched(folder)+"; run 'lgs update' again once it can be read")
+	for _, said := range in.unsearched() {
+		closing = append(closing, said+"; run 'lgs update' again once it can be read")
 	}
 	configured, err := service.Database(home)
 	if err != nil {
@@ -59,8 +59,16 @@ func (in *Installer) joinStores(ctx context.Context, further []string) (closing 
 			continue
 		}
 		r, err := rejoin.Check(ctx, program, home, database)
-		if errors.Is(err, rejoin.ErrNotEngine) || database != configured && in.notTheMoves(database, r, err) {
+		if errors.Is(err, rejoin.ErrNotEngine) {
 			continue
+		}
+		if database != configured {
+			if left, why := in.notTheMoves(database, r, err); left {
+				if why != "" {
+					closing = append(closing, why)
+				}
+				continue
+			}
 		}
 		if err == nil && r.State == rejoin.Elsewhere && r.Refusal == nil {
 			var declined bool
@@ -344,22 +352,28 @@ func within(path, dir string) bool {
 	return err == nil && filepath.IsLocal(rel)
 }
 
-// notTheMoves says of a database that was only found whether it is left alone:
-// one the move brought names its own place in the old home, until it is joined
-// and names this one. Any other is a person's copy or nothing of lgs's.
-func (in *Installer) notTheMoves(database string, r rejoin.Report, err error) bool {
+// notTheMoves says of a database that was only found whether it is left alone,
+// and the line that says so: one the move brought names its own place in the
+// old home, until it is joined and names this one. Any other is a person's copy
+// or nothing of lgs's. A store that names nothing is not worth a line.
+func (in *Installer) notTheMoves(database string, r rejoin.Report, err error) (left bool, why string) {
 	if !slices.Contains(in.Found, database) {
-		return false
+		return false, ""
 	}
 	if err != nil {
-		return true
+		return true, "left alone: " + database + ", as Centurion could not be asked about it: " + tool.Line(err.Error(), saidBytes)
 	}
 	if r.State == rejoin.Belongs {
-		return false
+		return false, ""
+	}
+	if r.State != rejoin.Elsewhere || r.Remembered == "" {
+		return true, ""
 	}
 	rel, err := filepath.Rel(in.path("centurion"), database)
-	return err != nil || r.State != rejoin.Elsewhere || in.MovedFrom == "" ||
-		resolvedPath(r.Remembered) != resolvedPath(filepath.Join(in.MovedFrom, rel))
+	if err == nil && in.MovedFrom != "" && resolvedPath(r.Remembered) == resolvedPath(filepath.Join(in.MovedFrom, rel)) {
+		return false, ""
+	}
+	return true, "left alone: " + database + ", as its store names the database " + tool.Line(r.Remembered, saidBytes)
 }
 
 // noService says that no daemon starts, of the setup or of one further
@@ -371,10 +385,17 @@ func (in *Installer) noService(database string) string {
 	return noDaemon
 }
 
-// unsearched is what is said of a folder that could not be searched for
-// databases.
-func unsearched(folder string) string {
-	return "could not read " + tool.Line(folder, saidBytes) + ", so a further Centurion database there would not be seen"
+// unsearched is what is said of what could not be read in the search for
+// further databases: a folder, or the record of the move.
+func (in *Installer) unsearched() (said []string) {
+	const unseen = ", so a further Centurion database would not be seen"
+	if in.Unrecorded != nil {
+		said = append(said, "could not read the record of the move ("+tool.Line(in.Unrecorded.Error(), saidBytes)+")"+unseen)
+	}
+	for _, folder := range in.Unread {
+		said = append(said, "could not read "+tool.Line(folder, saidBytes)+unseen)
+	}
+	return said
 }
 
 // behind says whether the installed Centurion has migrations to apply to a

@@ -85,6 +85,8 @@ type Installer struct {
 	// taken only where its store names its place in the old home, or this one.
 	// Unread are the folders that could not be searched for them, with why.
 	Found, Unread []string
+	// Unrecorded is why the record of a move could not be read, or nil.
+	Unrecorded error
 	// MovedFrom is the old home an earlier run copied, or "".
 	MovedFrom string
 	// warnedBack says that the person has been told that a store which cannot
