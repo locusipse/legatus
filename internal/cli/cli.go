@@ -308,12 +308,12 @@ func (a *app) installer() (*install.Installer, error) {
 	if err != nil {
 		return nil, err
 	}
-	moved, err := migrate.Moved(dir)
-	if err != nil {
-		a.say("%v", err)
-	}
+	// A record that cannot be read stops nothing: update and check say it.
+	moved, unrecorded := migrate.Moved(dir)
 	from, _ := migrate.MovedFrom(dir)
-	return &install.Installer{Home: dir, Platform: platform, Self: self, Log: a.say, Moved: moved, MovedFrom: from}, nil
+	found, unread, _ := migrate.Found(dir) // fails only on the record
+	return &install.Installer{Home: dir, Platform: platform, Self: self, Log: a.say, Moved: moved, MovedFrom: from,
+		Found: found, Unread: unread, Unrecorded: unrecorded}, nil
 }
 
 func (a *app) install(ctx context.Context, args *installArgs) error {

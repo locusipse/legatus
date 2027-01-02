@@ -795,9 +795,10 @@ func MovedFrom(home string) (string, error) {
 
 // Tell says the last words of a copy whose run was cut off before it said them.
 func Tell(old Old, home string, say func(format string, args ...any)) error {
+	// A record that cannot be read is said by the install itself.
 	r, err := ReadRecord(home)
 	if err != nil || r == nil || !r.Untold {
-		return err
+		return nil
 	}
 	m := &Import{Old: old, Home: home, Say: say, needs: r.Needs}
 	return m.lastWords()

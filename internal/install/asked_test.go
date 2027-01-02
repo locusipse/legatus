@@ -41,8 +41,8 @@ func TestTheNoticesAreShort(t *testing.T) {
 		runs("legatus/assess", `{"run":"R-3","status":"waiting"}`))
 	said, _ := f.update(t, func(*Installer) {})
 	for _, want := range []string{
-		"  legatus/build@1, which may not go on as it is: R-1 (waiting), R-2 (running)\n",
-		"  legatus/assess@1, which may not go on as it is: R-3 (waiting)\n",
+		"  legatus/build@1 (Centurion does not say whether these go on): R-1 (waiting), R-2 (running)\n",
+		"  legatus/assess@1 (Centurion does not say whether these go on): R-3 (waiting)\n",
 		"  legatus/build@1, legatus/assess@1",
 	} {
 		if !strings.Contains(said+"\n", want) {

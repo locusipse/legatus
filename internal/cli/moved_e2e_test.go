@@ -471,7 +471,8 @@ func TestARealUpdateAsksBeforeItKeepsRunsItCannotCompare(t *testing.T) {
 
 			// With no terminal nothing is joined.
 			said, err := w.lgs(nil, "install", "--from-dir", after)
-			if err != nil || !strings.Contains(said, "would act again") || strings.Contains(said, "joined Centurion's store") {
+			if err != nil || !strings.Contains(said, "would act again") || strings.Contains(said, "joined Centurion's store to "+
+				filepath.Join(w.home, "centurion", "data", "centurion.db")) {
 				t.Fatal(err, said)
 			}
 			if out, err := approve(); err == nil || !strings.Contains(out, "store_mismatch") {
@@ -518,6 +519,100 @@ func TestARealUpdateAsksBeforeItKeepsRunsItCannotCompare(t *testing.T) {
 				t.Fatal(err, said)
 			}
 			w.runs("")
+		})
+	}
+}
+
+// A home moved by the published lgs with two databases: the update joins the
+// second one too, asks where a run of it is unfinished, and check is not sound
+// until it is joined.
+func TestARealUpdateJoinsTheSecondDatabaseOfASetupMovedBefore(t *testing.T) {
+	published := os.Getenv("LGS_E2E_PUBLISHED")
+	if published == "" {
+		t.Skip("set LGS_E2E_PUBLISHED to the lgs of release 2027.1.1")
+	}
+	old, err := os.ReadFile(published)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, waits := range map[string]bool{"nothing unfinished": false, "a run waits": true} {
+		t.Run(name, func(t *testing.T) {
+			w := newMoved(t)
+			if waits {
+				w.must(w.inOld("second.db", "run", "start", "wait"))
+				time.Sleep(time.Second)
+				w.must(w.inOld("", serveStop(w.old, "second.db")...))
+			}
+			self := w.program
+			w.program = old
+			before := w.release("0.4.0", w.was, "")
+			w.program = self
+			move := exec.Command(published, "install", "--from-dir", before, "--copy-from-centurion")
+			move.Env = append(os.Environ(), "LGS_GO_ON=1")
+			w.must(move)
+			second := filepath.Join(w.home, "centurion", "data", "second.db")
+			if err := os.RemoveAll(w.old); err != nil {
+				t.Fatal(err)
+			}
+			// A person's copy of the data, and a folder nobody can read.
+			mine := filepath.Join(w.home, "centurion", "data-mine")
+			copied := map[string]string{}
+			for _, file := range []string{"second.db", "second-store.db"} {
+				content, err := os.ReadFile(filepath.Join(w.home, "centurion", "data", file))
+				if err != nil {
+					t.Fatal(err)
+				}
+				copied[file] = string(content)
+				w.write(filepath.Join(mine, file), string(content))
+			}
+			closed := filepath.Join(w.home, "centurion", "closed")
+			if err := os.Mkdir(closed, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+
+			after := w.release("0.5.0", w.next, "")
+			said, err := w.lgs(nil, "install", "--from-dir", after)
+			if err != nil {
+				t.Fatal(err, said)
+			}
+			if waits {
+				if !strings.Contains(said, second+" is not joined") {
+					t.Fatal(said)
+				}
+				if out, err := w.lgs(nil, "check"); err == nil || !strings.Contains(out, "not "+second) {
+					t.Fatal(err, out)
+				}
+				cmd := exec.Command(w.self, "install", "--from-dir", after)
+				cmd.Env = append(os.Environ(), commandEnv+"=1", "LGS_GO_ON=1", noSelfUpdate+"=1", "TERM=xterm")
+				term := faketerm.Start(t, cmd)
+				term.Wait("[y/N]")
+				term.Send("y\r")
+				if code := term.Exit(); code != 0 {
+					t.Fatal(code, term.Text())
+				}
+				said = term.Text()
+			}
+			if !strings.Contains(said, "joined Centurion's store to "+second) {
+				t.Fatal(said)
+			}
+			if out, err := w.lgs(nil, "check"); err == nil || !strings.Contains(out, closed) {
+				t.Fatal("sound with a folder unread:", err, out)
+			}
+			if err := os.Remove(closed); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := w.lgs(nil, "check"); err != nil {
+				t.Fatal(err, out)
+			}
+			for file, content := range copied {
+				if now, err := os.ReadFile(filepath.Join(mine, file)); err != nil || string(now) != content {
+					t.Fatal("the copy was written:", file, err)
+				}
+			}
+			// As printed, and then its runs are listed and a new one ends.
+			w.follow(strings.ReplaceAll(said, "\r", ""), `(?m)To do that: (.+ db backup && .+ db migrate)\s*$`)
+			w.runs("second.db")
 		})
 	}
 }

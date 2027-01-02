@@ -27,9 +27,12 @@ const listedRuns = 20
 // install stands either way.
 func (in *Installer) joinStores(ctx context.Context, further []string) (closing []string) {
 	home := in.path("centurion")
+	for _, said := range in.unsearched() {
+		closing = append(closing, said+"; run 'lgs update' again once it can be read")
+	}
 	configured, err := service.Database(home)
 	if err != nil {
-		return nil
+		return closing
 	}
 	program := in.path("current", "centurion", "bin", "centurion")
 	// A move that copied: a second database is joined and no more.
@@ -51,7 +54,7 @@ func (in *Installer) joinStores(ctx context.Context, further []string) (closing 
 		}
 		return closing
 	}
-	for _, database := range unique(append([]string{configured}, further...)) {
+	for _, database := range unique(slices.Concat([]string{configured}, further, in.Found)) {
 		if !isFile(database) {
 			continue
 		}
@@ -59,11 +62,19 @@ func (in *Installer) joinStores(ctx context.Context, further []string) (closing 
 		if errors.Is(err, rejoin.ErrNotEngine) {
 			continue
 		}
+		if database != configured {
+			if left, why := in.notTheMoves(database, r, err); left {
+				if why != "" {
+					closing = append(closing, why)
+				}
+				continue
+			}
+		}
 		if err == nil && r.State == rejoin.Elsewhere && r.Refusal == nil {
 			var declined bool
 			if r, declined, err = in.mayJoin(ctx, program, database, r); declined {
 				in.unjoined = in.unjoined || database == configured
-				closing = append(closing, database+" is not joined, as its unfinished runs were not kept: "+noDaemon+
+				closing = append(closing, database+" is not joined, as its unfinished runs were not kept: "+in.noService(database)+
 					". Cancel those that must not go on, with the commands above, then run 'lgs update'; or run 'lgs update' "+
 					"at a terminal and answer yes to keep them")
 				continue
@@ -81,7 +92,7 @@ func (in *Installer) joinStores(ctx context.Context, further []string) (closing 
 					continue
 				}
 			}
-		} else if err == nil && moving && database != configured && r.Refusal == nil {
+		} else if err == nil && database != configured && r.Refusal == nil && (moving || in.behind(ctx, database)) {
 			closing = append(closing, in.onlyJoined(database))
 		}
 		if err == nil {
@@ -94,7 +105,7 @@ func (in *Installer) joinStores(ctx context.Context, further []string) (closing 
 		case r.State == rejoin.Elsewhere:
 			in.unjoined = in.unjoined || database == configured
 			in.saidRefusal = true
-			closing = append(closing, noDaemon+" until its store is joined to "+database+", and Centurion refuses:\n  "+
+			closing = append(closing, in.noService(database)+" until its store is joined to "+database+", and Centurion refuses:\n  "+
 				in.why(r, database)+"\nThen run 'lgs update'")
 		}
 	}
@@ -211,7 +222,7 @@ func (in *Installer) unproven(database string, r rejoin.Report) string {
 	}
 	return fmt.Sprintf("%d unfinished run(s) of %s %s. A run that was finished elsewhere would act again here. Until you "+
 		"keep them nothing is joined, and %s. Do not use --local on this database until this is settled. The runs:%s",
-		len(r.Unfinished), database, found, noDaemon, in.runCommands(database, r.Unfinished))
+		len(r.Unfinished), database, found, in.noService(database), in.runCommands(database, r.Unfinished))
 }
 
 // runCommands names runs with the commands that show and cancel each, which
@@ -323,21 +334,74 @@ func (in *Installer) oldCommand(remembered string) string {
 	return ""
 }
 
+// resolvedPath is path with its links followed, also where the file itself, or
+// folders above it, are gone.
+func resolvedPath(path string) string {
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		return r
+	}
+	if up := filepath.Dir(path); up != path {
+		return filepath.Join(resolvedPath(up), filepath.Base(path))
+	}
+	return path
+}
+
 // within says whether path is under dir, also through links.
 func within(path, dir string) bool {
-	// The file itself, and folders above it, may be gone.
-	var resolved func(string) string
-	resolved = func(p string) string {
-		if r, err := filepath.EvalSymlinks(p); err == nil {
-			return r
-		}
-		if up := filepath.Dir(p); up != p {
-			return filepath.Join(resolved(up), filepath.Base(p))
-		}
-		return p
-	}
-	rel, err := filepath.Rel(resolved(dir), resolved(path))
+	rel, err := filepath.Rel(resolvedPath(dir), resolvedPath(path))
 	return err == nil && filepath.IsLocal(rel)
+}
+
+// notTheMoves says of a database that was only found whether it is left alone,
+// and the line that says so: one the move brought names its own place in the
+// old home, until it is joined and names this one. Any other is a person's copy
+// or nothing of lgs's. A store that names nothing is not worth a line.
+func (in *Installer) notTheMoves(database string, r rejoin.Report, err error) (left bool, why string) {
+	if !slices.Contains(in.Found, database) {
+		return false, ""
+	}
+	if err != nil {
+		return true, "left alone: " + database + ", as Centurion could not be asked about it: " + tool.Line(err.Error(), saidBytes)
+	}
+	if r.State == rejoin.Belongs {
+		return false, ""
+	}
+	if r.State != rejoin.Elsewhere || r.Remembered == "" {
+		return true, ""
+	}
+	rel, err := filepath.Rel(in.path("centurion"), database)
+	if err == nil && in.MovedFrom != "" && resolvedPath(r.Remembered) == resolvedPath(filepath.Join(in.MovedFrom, rel)) {
+		return false, ""
+	}
+	return true, "left alone: " + database + ", as its store names the database " + tool.Line(r.Remembered, saidBytes)
+}
+
+// noService says that no daemon starts, of the setup or of one further
+// database.
+func (in *Installer) noService(database string) string {
+	if configured, err := service.Database(in.path("centurion")); err == nil && database != configured {
+		return "no Centurion background service starts for " + database
+	}
+	return noDaemon
+}
+
+// unsearched is what is said of what could not be read in the search for
+// further databases: a folder, or the record of the move.
+func (in *Installer) unsearched() (said []string) {
+	const unseen = ", so a further Centurion database would not be seen"
+	if in.Unrecorded != nil {
+		said = append(said, "could not read the record of the move ("+tool.Line(in.Unrecorded.Error(), saidBytes)+")"+unseen)
+	}
+	for _, folder := range in.Unread {
+		said = append(said, "could not read "+tool.Line(folder, saidBytes)+unseen)
+	}
+	return said
+}
+
+// behind says whether the installed Centurion has migrations to apply to a
+// second database, which no update applies.
+func (in *Installer) behind(ctx context.Context, database string) bool {
+	return unapplied(in.installedCenturion(ctx, databases{Name: database}, "--json", "db", "status"))
 }
 
 // onlyJoined says of a second database that nothing more was done to it, and
@@ -345,7 +409,8 @@ func within(path, dir string) bool {
 func (in *Installer) onlyJoined(database string) string {
 	command := quoted(in.path("bin", "centurion")) + " --database " + quoted(database) + " --daemon never db "
 	return database + " is not backed up or brought up to date, so its runs may not be listed yet. To do that: " +
-		command + "backup && " + command + "migrate"
+		command + "backup && " + command + "migrate\n  An older Centurion cannot open a database that a newer one has brought " +
+		"up to date: before going back to an earlier release, put that backup back with this one."
 }
 
 // uncompared warns of open runs that Centurion could compare with no other
@@ -372,8 +437,11 @@ func (in *Installer) joinProblem(r rejoin.Report, database string) (problems []s
 	if r.State != rejoin.Elsewhere {
 		return nil, 0
 	}
-	said := "Centurion's daemon cannot start: the store belongs to the database " + r.Remembered + ", not " + database +
-		". Runs can still be listed. "
+	cannot := "Centurion's daemon cannot start"
+	if configured, err := service.Database(in.path("centurion")); err == nil && database != configured {
+		cannot = in.noService(database)
+	}
+	said := cannot + ": the store belongs to the database " + r.Remembered + ", not " + database + ". Runs can still be listed. "
 	if r.Refusal == nil && len(r.Unfinished) > 0 {
 		return []string{said + fmt.Sprintf("%d unfinished run(s) may have ended elsewhere: 'lgs update' at a terminal shows "+
 			"them and asks whether to keep them before it joins", len(r.Unfinished))}, 1

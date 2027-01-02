@@ -319,24 +319,22 @@ databases. Where the installed Centurion has `db rejoin`, every install and
 update joins the store to the database beside it; when Centurion refuses, the
 install still ends well and says why. An update to another Centurion joins it
 before the backup, so that the backup says which Centurion used the database
-and going back can use it; so does an install of the same release. Only the
-configured database is backed up: a second one is joined, and the commands
-that back it up and bring it up to date are printed. Where that is refused, it
-says before the backup that `lgs` will not go back to the earlier release, and
-after the update where the backup lies; the way on is to settle the two homes
-as printed. For runs that are open in the old home too, and for a program that
-holds the old database, `lgs` words the way out itself: the old home is
-reached with its own program alone, as the new one would bring its database up
-to date. A run that is open in both is cancelled in the new home; it can still
-be finished in the old one. A run that is unfinished here may have been
-finished elsewhere, in the old home or a copy of it, and would then act again.
-A run that the other database holds too is a refusal. With any other
-unfinished run, whether nothing is at the other database's path or a database
-there does not hold it, `lgs` asks before it joins: it names the runs with the
-commands that show and cancel them, which work while the store is not joined,
-and asks whether to keep them. Only a line of `y` or `yes` typed at the
-terminal after the question joins, and only for the runs shown; `--go-on` does
-not answer it. With no terminal, no answer or a no, nothing is joined, no
+and going back can use it; so does an install of the same release. Where that
+is refused, it says before the backup that `lgs` will not go back to the
+earlier release, and after the update where the backup lies; the way on is to
+settle the two homes as printed. For runs that are open in the old home too,
+and for a program that holds the old database, `lgs` words the way out itself:
+the old home is reached with its own program alone, as the new one would bring
+its database up to date. A run that is open in both is cancelled in the new
+home; it can still be finished in the old one. A run that is unfinished here
+may have been finished elsewhere, in the old home or a copy of it, and would
+then act again. A run that the other database holds too is a refusal. With any
+other unfinished run, whether nothing is at the other database's path or a
+database there does not hold it, `lgs` asks before it joins: it names the runs
+with the commands that show and cancel them, which work while the store is not
+joined, and asks whether to keep them. Only a line of `y` or `yes` typed at
+the terminal after the question joins, and only for the runs shown; `--go-on`
+does not answer it. With no terminal, no answer or a no, nothing is joined, no
 daemon starts, the update goes on as after a refused join, and `check` does
 not call the setup sound. Cancel the runs that must not go on and run `lgs
 update` again, or run it again and answer yes. Until they are joined, do not
@@ -347,6 +345,19 @@ database has no join to hold: `lgs` warns of the same and prints the same
 commands. With an older Centurion nothing mends it. `check` does not try
 whether the daemon starts for any other reason: Centurion has no command that
 says so without starting one.
+
+In a setup that was moved, a second database is one the move recorded, or one
+in the home's `centurion` folder whose store beside it names its place in the
+old home, or this one once it is joined. Any other, such as a copy you made
+there, is left alone: `update` and `check` say so in one line where its store
+names another database or Centurion cannot be asked about it. Backups, eval
+databases and links are passed over. Every update joins a second database by
+the same rules, and `check` is not sound until it is joined, or while a folder
+there, or the record of the move, cannot be read. Only the configured database
+is backed up and brought up to date: for a second one the commands are printed
+when it is joined, and at every update while it is behind. An older Centurion
+cannot open a database that a newer one has brought up to date, so before
+going back to an earlier release, put that backup back with the newer one.
 
 After an update or a going back that replaced only `lgs`, `check` verifies the
 release's files, `share/`, `bin/lgs` and the homes, but not the launchers'

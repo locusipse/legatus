@@ -564,3 +564,189 @@ func TestASecondDatabaseIsJoinedOnlyWithAYesToo(t *testing.T) {
 		t.Fatalf("asked %d times, %q:\n%s", asked, order, said)
 	}
 }
+
+// A second database of a moved home is joined by an update without a question
+// where nothing of it is unfinished, and check is not sound until then.
+func TestAnUpdateJoinsASecondDatabaseAndCheckNamesItUntilThen(t *testing.T) {
+	f, db := unproven(t)
+	if err := os.Remove(db + ".unfinished"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, db+".remembered", db+"\n")
+	second := f.path("centurion/data/second.db")
+	write(t, second, "a database")
+	write(t, second+".remembered", "/old/data/second.db\n")
+	in := f.installer(releaseDir(t, "1", full("1")))
+	in.Moved = []string{second}
+	r, err := in.Check(t.Context())
+	if err != nil || len(r.Problems) != 1 || !strings.Contains(r.Problems[0], "not "+second) ||
+		!strings.Contains(r.Problems[0], "'lgs update'") {
+		t.Fatal(err, r.Problems)
+	}
+	said := f.updated(t, func(in *Installer) {
+		in.Moved = []string{second}
+		in.KeepRuns = func(context.Context) bool { t.Error("asked"); return false }
+	})
+	if !strings.Contains(read(t, f.path("centurion/order")), "rejoin "+second+"\n") ||
+		!strings.Contains(said, second+"' --daemon never db backup && ") {
+		t.Fatal(said)
+	}
+}
+
+// One that is joined and behind the release's Centurion is left for the person,
+// with the command, at every update.
+func TestAnUpdateSaysHowToBringASecondDatabaseUpToDate(t *testing.T) {
+	f, db := unproven(t)
+	write(t, db+".remembered", db+"\n")
+	second := f.path("centurion/data/second.db")
+	write(t, second, "a database")
+	write(t, second+".remembered", second+"\n")
+	release := releaseDir(t, "2", full("2"))
+	updated := func() string {
+		t.Helper()
+		*f.said = nil
+		in := f.installer(release)
+		in.Moved = []string{second}
+		res, err := in.Install(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(append(*f.said, res.Closing...), "\n")
+	}
+	if said := updated(); strings.Contains(said, second) {
+		t.Fatal("up to date:", said)
+	}
+	write(t, second+".unapplied", "")
+	if said := updated(); !strings.Contains(said, second+"' --daemon never db backup && ") {
+		t.Fatal(said)
+	}
+}
+
+// movedHome is a home a move from /old filled, joined, with a database found in
+// its Centurion folder, which is returned.
+func movedHome(t *testing.T, rel string) (f fixture, database string, release string) {
+	t.Helper()
+	f, db := unproven(t)
+	if err := os.Remove(db + ".unfinished"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, db+".remembered", db+"\n")
+	database = f.path("centurion/" + rel)
+	write(t, database, "a database")
+	return f, database, releaseDir(t, "2", full("2"))
+}
+
+// updatedFound updates with the found databases and returns everything said,
+// and what check then finds.
+func (f fixture) updatedFound(t *testing.T, release string, found ...string) (said, checked string, problems []string) {
+	t.Helper()
+	*f.said = nil
+	in := f.installer(release)
+	in.Found, in.MovedFrom = found, "/old"
+	res, err := in.Install(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	said = strings.Join(append(*f.said, res.Closing...), "\n")
+	*f.said = nil
+	r, err := in.Check(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return said, strings.Join(*f.said, "\n"), r.Problems
+}
+
+// A found database is the move's only where its store names its own place in
+// the old home. Anything else is left alone, with one line that says so.
+func TestAFoundStoreThatIsNotTheMovesIsLeftAlone(t *testing.T) {
+	const unasked, named = ", as Centurion could not be asked about it: ", ", as its store names the database "
+	for name, is := range map[string]struct {
+		files map[string]string
+		why   string
+	}{
+		"a copy made before it was joined": {map[string]string{".remembered": "/old/data/second.db\n"}, named + "/old/data/second.db"},
+		"a copy made after it was joined":  {map[string]string{".remembered": "HOME/centurion/data/second.db\n"}, named + "HOME/centurion/data/second.db"},
+		"another home's":                   {map[string]string{".remembered": "/another/data-mine/second.db\n"}, named},
+		"a store that names nothing":       {},
+		"one that cannot be asked about":   {map[string]string{".fails": ""}, unasked},
+		"one that is refused":              {map[string]string{".remembered": "/old/data/second.db\n", ".refuse": "shared_runs\n"}, named},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, database, release := movedHome(t, "data-mine/second.db")
+			for end, content := range is.files {
+				write(t, database+end, strings.ReplaceAll(content, "HOME", f.home))
+			}
+			write(t, database+".unfinished", `[{"id":"run-m","state":"waiting_user","principal":"local"}]`)
+			said, checked, problems := f.updatedFound(t, release, database)
+			if strings.Contains(read(t, f.path("centurion/order")), "rejoin "+database) || len(problems) != 0 {
+				t.Fatalf("%q:\n%s", problems, said)
+			}
+			for _, out := range []string{said, checked} {
+				want := 0
+				if is.why != "" {
+					want = 1
+				}
+				line := "left alone: " + database + strings.ReplaceAll(is.why, "HOME", f.home)
+				if strings.Count(out, database) < want || strings.Count(out, "left alone: ") != want ||
+					want == 1 && !strings.Contains(out, line) || want == 0 && strings.Contains(out, database) {
+					t.Errorf("want %q in:\n%s", line, out)
+				}
+			}
+		})
+	}
+}
+
+// The move's own is joined, and one already joined only has its command.
+func TestAFoundStoreOfTheMoveIsJoined(t *testing.T) {
+	f, database, release := movedHome(t, "data/second.db")
+	write(t, database+".remembered", "/old/data/second.db\n")
+	said, _, problems := f.updatedFound(t, release, database)
+	for _, want := range []string{"joined Centurion's store to " + database, database + "' --daemon never db backup && ",
+		"An older Centurion cannot open"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("no %q in:\n%s", want, said)
+		}
+	}
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	write(t, database+".unapplied", "")
+	if said, _, _ = f.updatedFound(t, release, database); !strings.Contains(said, database+"' --daemon never db backup && ") {
+		t.Fatal(said)
+	}
+}
+
+// What is said of a second database speaks of that database alone.
+func TestASecondDatabaseIsNotSaidToStopEveryService(t *testing.T) {
+	f, database, release := movedHome(t, "data/second.db")
+	write(t, database+".remembered", "/old/data/second.db\n")
+	write(t, database+".unfinished", `[{"id":"run-s","state":"waiting_user","principal":"local"}]`)
+	said, _, problems := f.updatedFound(t, release, database)
+	all := said + "\n" + strings.Join(problems, "\n")
+	if !strings.Contains(all, "no Centurion background service starts for "+database) || len(problems) != 1 ||
+		strings.Contains(all, "background service cannot start") || strings.Contains(all, "daemon cannot start") {
+		t.Fatalf("%q:\n%s", problems, said)
+	}
+}
+
+// A folder that could not be searched is said, and the setup is not called
+// sound for what was not seen.
+func TestAFolderThatCouldNotBeSearchedIsSaid(t *testing.T) {
+	f, _, release := movedHome(t, "data/second.db")
+	*f.said = nil
+	in := f.installer(release)
+	in.Unread = []string{"/x/closed: permission denied"}
+	res, err := in.Install(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := in.Check(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, said := range []string{strings.Join(res.Closing, "\n"), strings.Join(r.Problems, "\n")} {
+		if !strings.Contains(said, "/x/closed: permission denied") {
+			t.Error(said)
+		}
+	}
+}
