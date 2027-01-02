@@ -313,7 +313,12 @@ func (a *app) installer() (*install.Installer, error) {
 		a.say("%v", err)
 	}
 	from, _ := migrate.MovedFrom(dir)
-	return &install.Installer{Home: dir, Platform: platform, Self: self, Log: a.say, Moved: moved, MovedFrom: from}, nil
+	found, unread, err := migrate.Found(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &install.Installer{Home: dir, Platform: platform, Self: self, Log: a.say, Moved: moved, MovedFrom: from,
+		Found: found, Unread: unread}, nil
 }
 
 func (a *app) install(ctx context.Context, args *installArgs) error {

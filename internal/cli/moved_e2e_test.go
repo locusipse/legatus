@@ -554,6 +554,22 @@ func TestARealUpdateJoinsTheSecondDatabaseOfASetupMovedBefore(t *testing.T) {
 			if err := os.RemoveAll(w.old); err != nil {
 				t.Fatal(err)
 			}
+			// A person's copy of the data, and a folder nobody can read.
+			mine := filepath.Join(w.home, "centurion", "data-mine")
+			copied := map[string]string{}
+			for _, file := range []string{"second.db", "second-store.db"} {
+				content, err := os.ReadFile(filepath.Join(w.home, "centurion", "data", file))
+				if err != nil {
+					t.Fatal(err)
+				}
+				copied[file] = string(content)
+				w.write(filepath.Join(mine, file), string(content))
+			}
+			closed := filepath.Join(w.home, "centurion", "closed")
+			if err := os.Mkdir(closed, 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
 
 			after := w.release("0.5.0", w.next, "")
 			said, err := w.lgs(nil, "install", "--from-dir", after)
@@ -580,8 +596,19 @@ func TestARealUpdateJoinsTheSecondDatabaseOfASetupMovedBefore(t *testing.T) {
 			if !strings.Contains(said, "joined Centurion's store to "+second) {
 				t.Fatal(said)
 			}
+			if out, err := w.lgs(nil, "check"); err == nil || !strings.Contains(out, closed) {
+				t.Fatal("sound with a folder unread:", err, out)
+			}
+			if err := os.Remove(closed); err != nil {
+				t.Fatal(err)
+			}
 			if out, err := w.lgs(nil, "check"); err != nil {
 				t.Fatal(err, out)
+			}
+			for file, content := range copied {
+				if now, err := os.ReadFile(filepath.Join(mine, file)); err != nil || string(now) != content {
+					t.Fatal("the copy was written:", file, err)
+				}
 			}
 			// As printed, and then its runs are listed and a new one ends.
 			w.follow(strings.ReplaceAll(said, "\r", ""), `(?m)To do that: (.+ db backup && .+ db migrate)\s*$`)

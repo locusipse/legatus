@@ -621,3 +621,117 @@ func TestAnUpdateSaysHowToBringASecondDatabaseUpToDate(t *testing.T) {
 		t.Fatal(said)
 	}
 }
+
+// movedHome is a home a move from /old filled, joined, with a database found in
+// its Centurion folder, which is returned.
+func movedHome(t *testing.T, rel string) (f fixture, database string, release string) {
+	t.Helper()
+	f, db := unproven(t)
+	if err := os.Remove(db + ".unfinished"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, db+".remembered", db+"\n")
+	database = f.path("centurion/" + rel)
+	write(t, database, "a database")
+	return f, database, releaseDir(t, "2", full("2"))
+}
+
+// updatedFound updates with the found databases and returns everything said,
+// and what check then finds.
+func (f fixture) updatedFound(t *testing.T, release string, found ...string) (said string, problems []string) {
+	t.Helper()
+	*f.said = nil
+	in := f.installer(release)
+	in.Found, in.MovedFrom = found, "/old"
+	res, err := in.Install(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	said = strings.Join(append(*f.said, res.Closing...), "\n")
+	r, err := in.Check(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return said, r.Problems
+}
+
+// A found database is the move's only where its store names its own place in
+// the old home. Anything else is a person's, and is left alone.
+func TestAFoundStoreThatIsNotTheMovesIsLeftAlone(t *testing.T) {
+	for name, is := range map[string]map[string]string{
+		"a copy made before it was joined": {".remembered": "/old/data/second.db\n"},
+		"a copy made after it was joined":  {".remembered": "HOME/centurion/data/second.db\n"},
+		"another home's":                   {".remembered": "/another/data-mine/second.db\n"},
+		"a store that names nothing":       {},
+		"one that cannot be asked about":   {".fails": ""},
+		"one that is refused":              {".remembered": "/old/data/second.db\n", ".refuse": "shared_runs\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, database, release := movedHome(t, "data-mine/second.db")
+			for end, content := range is {
+				write(t, database+end, strings.ReplaceAll(content, "HOME", f.home))
+			}
+			write(t, database+".unfinished", `[{"id":"run-m","state":"waiting_user","principal":"local"}]`)
+			said, problems := f.updatedFound(t, release, database)
+			if strings.Contains(read(t, f.path("centurion/order")), "rejoin "+database) ||
+				strings.Contains(said, database) || len(problems) != 0 {
+				t.Fatalf("%q:\n%s", problems, said)
+			}
+		})
+	}
+}
+
+// The move's own is joined, and one already joined only has its command.
+func TestAFoundStoreOfTheMoveIsJoined(t *testing.T) {
+	f, database, release := movedHome(t, "data/second.db")
+	write(t, database+".remembered", "/old/data/second.db\n")
+	said, problems := f.updatedFound(t, release, database)
+	for _, want := range []string{"joined Centurion's store to " + database, database + "' --daemon never db backup && ",
+		"An older Centurion cannot open"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("no %q in:\n%s", want, said)
+		}
+	}
+	if len(problems) != 0 {
+		t.Fatal(problems)
+	}
+	write(t, database+".unapplied", "")
+	if said, _ = f.updatedFound(t, release, database); !strings.Contains(said, database+"' --daemon never db backup && ") {
+		t.Fatal(said)
+	}
+}
+
+// What is said of a second database speaks of that database alone.
+func TestASecondDatabaseIsNotSaidToStopEveryService(t *testing.T) {
+	f, database, release := movedHome(t, "data/second.db")
+	write(t, database+".remembered", "/old/data/second.db\n")
+	write(t, database+".unfinished", `[{"id":"run-s","state":"waiting_user","principal":"local"}]`)
+	said, problems := f.updatedFound(t, release, database)
+	all := said + "\n" + strings.Join(problems, "\n")
+	if !strings.Contains(all, "no Centurion background service starts for "+database) || len(problems) != 1 ||
+		strings.Contains(all, "background service cannot start") || strings.Contains(all, "daemon cannot start") {
+		t.Fatalf("%q:\n%s", problems, said)
+	}
+}
+
+// A folder that could not be searched is said, and the setup is not called
+// sound for what was not seen.
+func TestAFolderThatCouldNotBeSearchedIsSaid(t *testing.T) {
+	f, _, release := movedHome(t, "data/second.db")
+	*f.said = nil
+	in := f.installer(release)
+	in.Unread = []string{"/x/closed: permission denied"}
+	res, err := in.Install(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := in.Check(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, said := range []string{strings.Join(res.Closing, "\n"), strings.Join(r.Problems, "\n")} {
+		if !strings.Contains(said, "/x/closed: permission denied") {
+			t.Error(said)
+		}
+	}
+}

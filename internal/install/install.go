@@ -81,6 +81,10 @@ type Installer struct {
 	// Moved are the databases an earlier run copied into this home, whose
 	// stores are joined to them if that run did not get so far.
 	Moved []string
+	// Found are further databases of such a home that no record names: one is
+	// taken only where its store names its place in the old home, or this one.
+	// Unread are the folders that could not be searched for them, with why.
+	Found, Unread []string
 	// MovedFrom is the old home an earlier run copied, or "".
 	MovedFrom string
 	// warnedBack says that the person has been told that a store which cannot

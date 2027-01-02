@@ -775,24 +775,13 @@ func placed(home string, rel []string) []string {
 }
 
 // Moved are the databases a copy put into the Legatus home, as its record holds
-// them and as they are found there, so that every later install joins what a
-// cut run or an earlier lgs did not.
+// them, so that every later install joins what a cut run did not.
 func Moved(home string) ([]string, error) {
 	r, err := ReadRecord(home)
 	if err != nil || r == nil || !r.Copied {
 		return nil, err
 	}
-	found, err := storedDatabases(home)
-	if err != nil {
-		return nil, fmt.Errorf("look for the databases of %s: %w", filepath.Join(home, "centurion"), err)
-	}
-	out := placed(home, r.Joins)
-	for _, database := range found {
-		if !slices.Contains(out, database) {
-			out = append(out, database)
-		}
-	}
-	return out, nil
+	return placed(home, r.Joins), nil
 }
 
 // MovedFrom is the old home an earlier run copied into home, or "".

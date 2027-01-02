@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -246,18 +247,22 @@ func (in *Installer) available(ctx context.Context, old manifest.Manifest) {
 // its database, and of it joining the further databases of a moved home.
 func (in *Installer) databaseProblems(ctx context.Context, old manifest.Manifest) (problems []string, kept int) {
 	problems, kept = in.configuredProblems(ctx, old)
+	// What was not searched is not called sound.
+	for _, folder := range in.Unread {
+		problems, kept = append(problems, unsearched(folder)), kept+1
+	}
 	program, home := in.path("bin", "centurion"), in.path("centurion")
 	configured, err := service.Database(home)
-	if err != nil || len(in.Moved) == 0 || !rejoin.Offered(ctx, program, home) {
+	if err != nil || len(in.Moved)+len(in.Found) == 0 || !rejoin.Offered(ctx, program, home) {
 		return problems, kept
 	}
-	for _, database := range unique(in.Moved) {
+	for _, database := range unique(slices.Concat(in.Moved, in.Found)) {
 		if database == configured || !isFile(database) {
 			continue
 		}
 		r, err := rejoin.Check(ctx, program, home, database)
 		switch {
-		case errors.Is(err, rejoin.ErrNotEngine):
+		case errors.Is(err, rejoin.ErrNotEngine) || in.notTheMoves(database, r, err):
 		case err != nil:
 			problems = append(problems, "could not ask whether Centurion's store belongs to "+database+": "+err.Error())
 		default:

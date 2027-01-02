@@ -27,6 +27,9 @@ var ErrNotEngine = errors.New("not a database of the engine")
 // Elsewhere is the state of a store that names another database.
 const Elsewhere = "other_database"
 
+// Belongs is the state of a store that names the database beside it.
+const Belongs = "belongs"
+
 // HeldElsewhere is the refusal of a database that something holds at the place
 // the store remembers.
 const HeldElsewhere = "old_in_use"

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -52,22 +53,36 @@ func TestMovedFindsTheDatabasesARecordDoesNotName(t *testing.T) {
 	link(filepath.Join(outside, "out-store.db"), filepath.Join(folder, "data/mine-store.db"))
 	link(outside, filepath.Join(folder, "out"))
 
-	if got, err := Moved(home); err != nil || got != nil {
-		t.Fatal("no move filled this home:", got, err)
+	if got, unread, err := Found(home); err != nil || got != nil || unread != nil {
+		t.Fatal("no move filled this home:", got, unread, err)
 	}
 	if err := writeRecord(home, Record{From: "/old", Copied: true}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := Moved(home)
+	got, unread, err := Found(home)
 	want := []string{filepath.Join(folder, "data/second.db"), filepath.Join(folder, "elsewhere/third.sqlite")}
-	if err != nil || !slices.Equal(got, want) {
-		t.Fatalf("%v %q", err, got)
+	if err != nil || unread != nil || !slices.Equal(got, want) {
+		t.Fatalf("%v %q %q", err, unread, got)
 	}
-	// One that the record names too is there once.
+	// One that the record names is not found a second time.
 	if err := writeRecord(home, Record{From: "/old", Copied: true, Joins: []string{"data/second.db"}}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err = Moved(home); err != nil || !slices.Equal(got, want) {
+	if got, _, err = Found(home); err != nil || !slices.Equal(got, want[1:]) {
 		t.Fatalf("%v %q", err, got)
+	}
+	// A folder that cannot be read is named, and the rest is still found.
+	closed := filepath.Join(folder, "data/closed")
+	if err := os.Mkdir(closed, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+	got, unread, err = Found(home)
+	if err != nil || !slices.Equal(got, want[1:]) || len(unread) != 1 || !strings.Contains(unread[0], closed) {
+		t.Fatalf("%v %q %q", err, unread, got)
+	}
+	// And what the record names stays.
+	if moved, err := Moved(home); err != nil || !slices.Equal(moved, want[:1]) {
+		t.Fatalf("%v %q", err, moved)
 	}
 }
