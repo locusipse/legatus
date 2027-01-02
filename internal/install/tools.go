@@ -410,7 +410,7 @@ func (in *Installer) reportOf(a checkAnswer, rel string, set theSet) report {
 		}
 		on := tool.Line(name, saidBytes)
 		if *w.Asks {
-			on += ", which may not go on as it is"
+			on += ", which Centurion's check flags without saying whether these runs go on"
 		}
 		for _, r := range w.Waiting {
 			if runs[on] == nil {

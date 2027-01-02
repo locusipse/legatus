@@ -110,7 +110,7 @@ func TestAnUpdateGoesOnWhereNothingOfThePersonsAsks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err, said)
 	}
-	for _, want := range []string{"legatus/build@1, which may not go on as it is: R-9 (waiting)",
+	for _, want := range []string{"legatus/build@1, which Centurion's check flags without saying whether these runs go on: R-9 (waiting)",
 		"mine/old@1 in /srv/flows/old: y@1 goes in 9.0"} {
 		if !strings.Contains(said, want) {
 			t.Error(want, "is not said:\n"+said)
