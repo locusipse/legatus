@@ -31,6 +31,10 @@ func TestMain(m *testing.M) {
 	if os.Getenv(fakeforma.Env) != "" {
 		os.Exit(fakeforma.Main())
 	}
+	if os.Getenv(askEnv) != "" {
+		askLater()
+		os.Exit(0)
+	}
 	if os.Getenv(commandEnv) != "" {
 		os.Exit(Run(context.Background(), os.Args[1:], os.Stdout, os.Stderr, "test"))
 	}

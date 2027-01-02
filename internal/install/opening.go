@@ -53,8 +53,11 @@ func (in *Installer) waitingRuns(ctx context.Context, d databases) []string {
 	if len(runs) == 0 {
 		return nil
 	}
-	return append(append([]string{"runs that have not ended:"}, runs...),
-		"lgs started none of them. They go on when Centurion's daemon next starts, such as with 'lgs follow <run>' or 'lgs build'")
+	next := "They go on when Centurion's daemon next starts, such as with 'lgs follow <run>' or 'lgs build'"
+	if in.unjoined {
+		next = "Centurion's background service cannot start, so none of them goes on until the store is joined, as said above"
+	}
+	return append(append([]string{"runs that have not ended:"}, runs...), "lgs started none of them. "+next)
 }
 
 // installedCenturion runs a command of the installed Centurion on the databases,

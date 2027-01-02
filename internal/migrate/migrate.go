@@ -6,6 +6,7 @@
 package migrate
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -847,13 +848,25 @@ func (m *Import) sayProjects() {
 	for _, name := range slices.Sorted(maps.Keys(list.Projects)) {
 		dir := list.Projects[name]
 		if textual.Plain(name) && textual.Plain(dir) {
-			commands = append(commands, "  lgs forma project new --name "+textual.ShellWord(name)+" "+textual.ShellWord(dir))
+			// Forma takes a repository's name from its folder, and not every
+			// folder's name is one: it is given.
+			commands = append(commands, "  lgs forma project new --name "+textual.ShellWord(name)+
+				" --as "+textual.ShellWord(repositoryName(filepath.Base(dir)))+" "+textual.ShellWord(dir))
 		}
 	}
 	if len(commands) > 0 {
 		m.say("Forma's projects did not come along. For each, run this; its project starts with a new graph, and a graph/ folder in the repository stays as it is:\n%s", strings.Join(commands, "\n"))
 	}
 }
+
+// repositoryName is folder as a name Forma takes: letters, digits, dots,
+// dashes and underscores, and not starting with a dot or dash.
+func repositoryName(folder string) string {
+	name := strings.TrimLeft(unnameable.ReplaceAllString(folder, "-"), ".-")
+	return cmp.Or(name, "repository")
+}
+
+var unnameable = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
 // clean removes what an interrupted run left. It runs under the home's lock.
 func (m *Import) clean() error {

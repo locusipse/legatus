@@ -240,7 +240,8 @@ keeps no copy or note of its own.
   that made a backup, `lgs` has the new Centurion bring the database up to date
   (`db migrate`). That starts no daemon and no run. The update ends by naming
   the runs that have not ended; they go on when a daemon next starts, such as
-  with `lgs follow <run>`. If the database cannot be opened, the update says
+  with `lgs follow <run>`, and not before a store that
+  [could not be joined](#check) is. If the database cannot be opened, the update says
   where the backup is and how to go back, and `lgs update` run again tries
   again. That also holds when it was cut off after Centurion had written its
   version: `db status` still names what is to be applied, and `lgs check` says
@@ -312,24 +313,38 @@ of its own that is missing or is not of the installed release, and, from `centur
 folder is printed and is not a broken install. `centuriond` and the two web pages are
 not run. A release source it cannot reach is reported and is not an error.
 
-`check` also says when Centurion's daemon cannot start because the store belongs
-to another engine database, which happens to a copied pair of databases. Where
-the installed Centurion has `db rejoin`, every install and update joins the
-store to the database beside it; when Centurion refuses, the install still ends
-well and says why. An update to another Centurion joins it before the backup,
-so that the backup says which Centurion used the database and going back can
-use it; so does an install of the same release. Only the configured database is
-backed up: a second one is joined, and the commands that back it up and bring it
-up to date are printed. Where that is refused, it says before the backup that `lgs` will not go back
-to the earlier release, and after the update where the backup lies; the way on
-is to settle the two homes as printed. For runs that are open in the old home
-too, and for a program that holds the old database, `lgs` words the way out
-itself: the old home is reached with its own program alone, as the new one
-would bring its database up to date. A run that is open in both is cancelled
-in the new home; it can still be finished in the old one. Where nothing is at
-the other database's path, unfinished runs cannot be compared with it: they
-are counted and the path is named, as no other copy of this home may go on
-with them. With an older Centurion nothing mends it. `check` does not try
+`check` also says when Centurion's daemon cannot start because the store
+belongs to another engine database, which happens to a copied pair of
+databases. Where the installed Centurion has `db rejoin`, every install and
+update joins the store to the database beside it; when Centurion refuses, the
+install still ends well and says why. An update to another Centurion joins it
+before the backup, so that the backup says which Centurion used the database
+and going back can use it; so does an install of the same release. Only the
+configured database is backed up: a second one is joined, and the commands
+that back it up and bring it up to date are printed. Where that is refused, it
+says before the backup that `lgs` will not go back to the earlier release, and
+after the update where the backup lies; the way on is to settle the two homes
+as printed. For runs that are open in the old home too, and for a program that
+holds the old database, `lgs` words the way out itself: the old home is
+reached with its own program alone, as the new one would bring its database up
+to date. A run that is open in both is cancelled in the new home; it can still
+be finished in the old one. A run that is unfinished here may have been
+finished elsewhere, in the old home or a copy of it, and would then act again.
+A run that the other database holds too is a refusal. With any other
+unfinished run, whether nothing is at the other database's path or a database
+there does not hold it, `lgs` asks before it joins: it names the runs with the
+commands that show and cancel them, which work while the store is not joined,
+and asks whether to keep them. Only a line of `y` or `yes` typed at the
+terminal after the question joins, and only for the runs shown; `--go-on` does
+not answer it. With no terminal, no answer or a no, nothing is joined, no
+daemon starts, the update goes on as after a refused join, and `check` does
+not call the setup sound. Cancel the runs that must not go on and run `lgs
+update` again, or run it again and answer yes. Until they are joined, do not
+run anything with `--local` on this database with an older Centurion, which
+would carry these runs out; the release's Centurion refuses that, unless
+`CENTURION_STORE` names another store. A store that is missing or names no
+database has no join to hold: `lgs` warns of the same and prints the same
+commands. With an older Centurion nothing mends it. `check` does not try
 whether the daemon starts for any other reason: Centurion has no command that
 says so without starting one.
 

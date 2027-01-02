@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -26,6 +27,7 @@ import (
 	"github.com/locusipse/legatus/internal/route"
 	"github.com/locusipse/legatus/internal/run"
 	"github.com/locusipse/legatus/internal/standin"
+	"github.com/locusipse/legatus/internal/tool"
 )
 
 // Exit codes. A command passed to a tool exits with the tool's own.
@@ -264,7 +266,8 @@ func (a *app) ended(err error, w io.Writer) int {
 }
 
 func (a *app) say(format string, args ...any) {
-	fmt.Fprintf(a.stderr, "lgs: "+format+"\n", args...)
+	// What the installer says of lgs itself starts with its name already.
+	fmt.Fprintf(a.stderr, "lgs: %s\n", strings.TrimPrefix(fmt.Sprintf(format, args...), "lgs: "))
 }
 
 func (a *app) pass(name string, args []string) int {
@@ -375,24 +378,45 @@ func (a *app) mayGoOn(in *install.Installer, goOn bool) {
 	if !onTerminal(a.stdout) {
 		return
 	}
+	// --go-on answers the check of the workflows and not this.
+	in.KeepRuns = func(ctx context.Context) bool {
+		return a.yes(ctx, "keep these runs, and join the store?")
+	}
 	in.Ask = func(ctx context.Context, does string) bool {
 		if does != "" {
 			does += " "
 		}
-		fmt.Fprintf(a.stderr, "lgs: go on all the same? %s[y/N] ", does)
-		answered := make(chan string, 1)
-		go func() {
-			var answer string
-			_, _ = fmt.Fscanln(os.Stdin, &answer)
-			answered <- answer
-		}()
-		select {
-		case answer := <-answered:
-			return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes")
-		case <-ctx.Done():
-			fmt.Fprintln(a.stderr)
-			return false
+		return a.yes(ctx, "go on all the same? "+does)
+	}
+}
+
+// yes asks a person at the terminal. Only a line of y or yes, typed in answer,
+// is a yes.
+func (a *app) yes(ctx context.Context, question string) bool {
+	if !strings.HasSuffix(question, " ") {
+		question += " "
+	}
+	// What was typed before the question does not answer it.
+	if err := tool.FlushInput(os.Stdin.Fd()); err != nil {
+		fmt.Fprintf(a.stderr, "lgs: %sThis counts as no, as what was typed before the question could not be thrown away (%v). "+
+			"Run this again in another terminal.\n", question, err)
+		return false
+	}
+	fmt.Fprintf(a.stderr, "lgs: %s[y/N] ", question)
+	answered := make(chan string, 1)
+	go func() {
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil {
+			line = ""
 		}
+		answered <- strings.TrimSpace(line)
+	}()
+	select {
+	case answer := <-answered:
+		return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes")
+	case <-ctx.Done():
+		fmt.Fprintln(a.stderr)
+		return false
 	}
 }
 

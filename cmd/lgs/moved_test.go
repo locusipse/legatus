@@ -36,7 +36,7 @@ func TestTheNextUpdateSaysTheLastWordsOfACutCopy(t *testing.T) {
 	m.publish("1", fake.Standard("1"))
 	expect(t, m.bootstrap("--from-dir", m.release, "--copy-from-centurion"), 0, "you may delete it")
 	m.cutOff()
-	expect(t, m.lgs("update"), 0, "lgs forma project new --name app /src/app", "you may delete it")
+	expect(t, m.lgs("update"), 0, "lgs forma project new --name app --as app /src/app", "you may delete it")
 	if r := m.lgs("update"); strings.Contains(r.err, "forma project new") {
 		t.Fatal(r.err)
 	}

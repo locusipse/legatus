@@ -17,6 +17,7 @@ import (
 	"time"
 
 	fake "github.com/locusipse/legatus/internal/fakerelease"
+	"github.com/locusipse/legatus/internal/faketerm"
 )
 
 type movedWorld struct {
@@ -240,6 +241,30 @@ func TestARealMoveIsRefusedUntilEveryRunHasEnded(t *testing.T) {
 	w.runs("second.db")
 }
 
+// A waiting run of another principal: what is printed for it works as printed.
+func TestARealMoveWithAnotherPrincipalsRun(t *testing.T) {
+	w := newMoved(t)
+	// The old daemon takes the run up to its gate.
+	w.must(w.inOld("", "--principal", "alice", "run", "start", "wait"))
+	time.Sleep(time.Second)
+	w.must(w.inOld("", serveStop(w.old, "")...))
+	release := w.release("1", w.next, "")
+
+	said, err := w.lgs(nil, "install", "--from-dir", release, "--copy-from-centurion")
+	if err == nil || !strings.Contains(said, "cannot tell whether it maps alice to one") || strings.Contains(said, "gate approve") {
+		t.Fatal(err, said)
+	}
+	w.follow(said, `see what it asks: +(.+)`)
+	w.follow(said, `if it is no gate: +(.+)`)
+	w.follow(said, `or cancel it: +(.+)`)
+	said, err = w.lgs(nil, "install", "--from-dir", release, "--copy-from-centurion")
+	if err != nil {
+		w.follow(said, `stop its daemon with '(.+)' and`)
+		w.move(release)
+	}
+	w.runs("")
+}
+
 func TestARealMoveWithoutTheOldCenturion(t *testing.T) {
 	w := newMoved(t)
 	if err := os.RemoveAll(filepath.Join(w.old, "bin")); err != nil {
@@ -383,4 +408,116 @@ func TestARealMoveWithAStoreElsewhere(t *testing.T) {
 	}
 	w.move(release)
 	w.runs("")
+}
+
+// A home moved by the published lgs, whose waiting run was then finished in
+// the old home, which is gone: the run does not act again without a yes.
+func TestARealUpdateAsksBeforeItKeepsRunsItCannotCompare(t *testing.T) {
+	published := os.Getenv("LGS_E2E_PUBLISHED")
+	if published == "" {
+		t.Skip("set LGS_E2E_PUBLISHED to the lgs of release 2027.1.1")
+	}
+	old, err := os.ReadFile(published)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The old folder gone, or another database of Centurion at its path.
+	for _, c := range []struct{ name, answer string }{{"y", "y"}, {"n", "n"}, {"another database", "n"}} {
+		answer := c.answer
+		t.Run(c.name, func(t *testing.T) {
+			w := newMoved(t)
+			w.must(w.inOld("", "run", "start", "wait"))
+			time.Sleep(time.Second)
+			w.must(w.inOld("", serveStop(w.old, "")...))
+			self := w.program
+			w.program = old
+			before := w.release("0.4.0", w.was, "")
+			w.program = self
+			move := exec.Command(published, "install", "--from-dir", before, "--copy-from-centurion")
+			move.Env = append(os.Environ(), "LGS_GO_ON=1")
+			w.must(move)
+			listed := w.must(w.inOld("", "--daemon", "never", "run", "list"))
+			var id string
+			for _, l := range strings.Split(listed, "\n") {
+				if strings.Contains(l, "waiting_user") {
+					id = regexp.MustCompile(`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}`).FindString(l)
+				}
+			}
+			if id == "" {
+				t.Fatal("no run waits in the old home:", listed)
+			}
+			// Finished there, and the folder removed.
+			w.must(w.inOld("", "gate", "approve", id))
+			time.Sleep(time.Second)
+			w.must(w.inOld("", serveStop(w.old, "")...))
+			if c.name != "another database" {
+				if err := os.RemoveAll(w.old); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := os.RemoveAll(filepath.Join(w.old, "data")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.MkdirAll(filepath.Join(w.old, "data"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				w.must(w.inOld("", "--daemon", "never", "run", "list"))
+			}
+			after := w.release("0.5.0", w.next, "")
+			approve := func() (string, error) {
+				out, err := exec.Command(filepath.Join(w.home, "bin", "centurion"), "gate", "approve", id).CombinedOutput()
+				return string(out), err
+			}
+
+			// With no terminal nothing is joined.
+			said, err := w.lgs(nil, "install", "--from-dir", after)
+			if err != nil || !strings.Contains(said, "would act again") || strings.Contains(said, "joined Centurion's store") {
+				t.Fatal(err, said)
+			}
+			if out, err := approve(); err == nil || !strings.Contains(out, "store_mismatch") {
+				t.Fatal("not refused:", err, out)
+			}
+			w.follow(said, `(?m)^ +('.+/bin/centurion' --database .+ run show \S+)$`)
+			w.follow(said, `(?m)^ +('.+/bin/centurion' --database .+ gate list \S+)$`)
+			if out, err := w.lgs(nil, "check"); err == nil || !strings.Contains(out, "asks whether to keep them") {
+				t.Fatal(err, out)
+			}
+
+			cmd := exec.Command(w.self, "install", "--from-dir", after)
+			cmd.Env = append(os.Environ(), commandEnv+"=1", "LGS_GO_ON=1", noSelfUpdate+"=1", "TERM=xterm")
+			term := faketerm.Start(t, cmd)
+			term.Wait("[y/N]")
+			term.Send(answer + "\r")
+			if code := term.Exit(); code != 0 {
+				t.Fatal(code, term.Text())
+			}
+			if answer == "y" {
+				if out, err := approve(); err != nil {
+					t.Fatal(out, term.Text())
+				}
+				return
+			}
+			if out, err := approve(); err == nil {
+				t.Fatal("the run acted:", out)
+			}
+			// Nor does unrelated work in its own process carry the run out.
+			script := filepath.Join(w.root, "other.lua")
+			w.write(script, "return workflow.complete([[{}]])\n")
+			program := filepath.Join(w.home, "bin", "centurion")
+			out, err := exec.Command(program, "script", "run", script, "--local", "--wait").CombinedOutput()
+			if err == nil || !strings.Contains(string(out), "store_mismatch") {
+				t.Fatal("not refused:", err, string(out))
+			}
+			if listed := w.must(exec.Command(program, "--daemon", "never", "run", "list")); !regexp.MustCompile(
+				`(?m)^.*` + id + `.*waiting_user|^.*waiting_user.*` + id).MatchString(listed) {
+				t.Fatal("the run acted:", listed)
+			}
+			// Cancelled, there is nothing left to ask about.
+			w.follow(said, `(?m)^ +('.+/bin/centurion' --database .+ run cancel \S+)$`)
+			if said, err = w.lgs(nil, "install", "--from-dir", after); err != nil || !strings.Contains(said, "joined Centurion's store") {
+				t.Fatal(err, said)
+			}
+			w.runs("")
+		})
+	}
 }

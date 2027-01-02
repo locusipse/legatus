@@ -69,10 +69,13 @@ func (m *Import) storeNamed(configured string) error {
 	beside := filepath.Join(m.Old.Path, strings.TrimSuffix(configured, filepath.Ext(configured))+"-store.db")
 	way := "unset CENTURION_STORE"
 	if configured == "" {
-		way = "put what you want to keep of it beside the database yourself, and unset CENTURION_STORE"
+		way = "put what you want to keep of it, with its -wal and -shm files, beside the database yourself, where none of " +
+			"these lie already, and unset CENTURION_STORE"
 	} else if !sameFolder(store, beside) {
-		way = "with nothing at work on it, copy it, and its -wal file if there is one, to " + beside +
-			" (where there is a store already, keep the one with your records), then unset CENTURION_STORE"
+		// A -wal left beside the place would be read as part of the copy.
+		way = "with nothing at work on either, copy it to " + beside + " with its -wal and -shm files where it has them; " +
+			"first move away " + beside + ", " + beside + "-wal and " + beside + "-shm where there are any (where there is a " +
+			"store already, keep the one with your records). Then unset CENTURION_STORE"
 	}
 	return fmt.Errorf("CENTURION_STORE names Centurion's store, %s, which the copy does not take with it; %s and run this again. "+
 		"Nothing was copied", env, way)
@@ -216,7 +219,8 @@ func (m *Import) refusal(runs []oldRun) error {
 		"act twice. Answer or cancel each with the old Centurion, then run this again. %s", m.Old.Path, len(runs), m.oldAlone())
 	for i, r := range runs {
 		command := old
-		if r.principal != "" && r.principal != "local" {
+		another := r.principal != "" && r.principal != "local"
+		if another {
 			command += " --principal " + textual.ShellWord(textual.Line(r.principal, 80))
 		}
 		if r.database != "" {
@@ -233,8 +237,15 @@ func (m *Import) refusal(runs []oldRun) error {
 		// Only a run that waits for a person asks something.
 		if r.Status == "waiting_user" {
 			fmt.Fprintf(&b, "\n    see what it asks: %s gate list %s", command, id)
-			fmt.Fprintf(&b, "\n    answer it:        %s gate approve %s (or gate reject %s --reason TEXT)", command, id, id)
+			if !another {
+				fmt.Fprintf(&b, "\n    answer it:        %s gate approve %s (or gate reject %s --reason TEXT)", command, id, id)
+			}
 			fmt.Fprintf(&b, "\n    if it is no gate: %s interaction list", command)
+			if another {
+				// gate approve refuses a principal that is no person.
+				fmt.Fprintf(&b, "\n    no command to answer it is printed: Centurion answers a gate only for a principal that it maps "+
+					"to a person, and lgs cannot tell whether it maps %s to one", textual.Line(r.principal, 80))
+			}
 		} else {
 			fmt.Fprintf(&b, "\n    see it:           %s run show %s", command, id)
 		}

@@ -162,6 +162,11 @@ func TestBootstrapInstallAndHomes(t *testing.T) {
 	m.publish("1", fake.Standard("1"))
 	r := m.bootstrap("--from-dir", m.release)
 	expect(t, r, 0, "installed release 1", "add "+m.legatus+"/bin to your PATH", "ln -s")
+	// The line of lgs itself does not start with its name twice.
+	expect(t, r, 0, "lgs: not installed -> 1")
+	if strings.Contains(r.out+r.err, "lgs: lgs:") {
+		t.Error(r.err)
+	}
 	for _, own := range []string{".forma", ".planar", ".centurion"} {
 		if _, err := os.Lstat(filepath.Join(m.user, own)); err == nil {
 			t.Errorf("%s was made", own)

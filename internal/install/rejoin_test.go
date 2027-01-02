@@ -1,6 +1,7 @@
 package install
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -98,7 +99,9 @@ func TestAnInstallSaysWhenUnfinishedRunsCouldNotBeCompared(t *testing.T) {
 	write(t, db, "a database")
 	write(t, db+".remembered", "/old/data/centurion.db\n")
 	write(t, db+".unfinished", `[{"id":"run-a","state":"waiting_user","principal":"local"}]`)
-	res, err := f.installer(releaseDir(t, "1", full("1"))).Install(t.Context())
+	in := f.installer(releaseDir(t, "1", full("1")))
+	in.KeepRuns = func(context.Context) bool { return true }
+	res, err := in.Install(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,8 +127,12 @@ func TestAnInstallPassesOnTheWarningWithoutAStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if said := strings.Join(res.Closing, "\n"); !strings.Contains(said, "1 unfinished run(s)") || !strings.Contains(said, "no other copy of this home") {
-		t.Fatal(said)
+	said := strings.Join(res.Closing, "\n")
+	for _, want := range []string{"1 unfinished run(s)", "would act again", "--daemon never run show run-a", "Do not let another copy",
+		"before Centurion's background service next starts", "--daemon never run cancel run-a"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("no %q in:\n%s", want, said)
+		}
 	}
 }
 
@@ -322,5 +329,238 @@ func TestTheSameReleaseAgainJoinsTheStoreBeforeItBacksUp(t *testing.T) {
 	order, _ := os.ReadFile(f.path("centurion/order"))
 	if said := strings.Join(*f.said, "\n"); strings.Contains(string(order), "backup") || strings.Contains(said, "will not go back") {
 		t.Fatalf("%q\n%s", order, said)
+	}
+}
+
+// While the store is not joined the daemon cannot start, so waiting runs are
+// not said to go on with it.
+func TestWaitingRunsAreNotSaidToGoOnWhileTheStoreIsNotJoined(t *testing.T) {
+	t.Setenv("FAKE_REJOIN", "2")
+	f := newFixture(t)
+	f.install(t, "1", full("1"))
+	db := f.path("centurion/data/centurion.db")
+	write(t, db, "a database")
+	write(t, db+".remembered", "/old/data/centurion.db\n")
+	write(t, db+".refuse", "shared_runs\n")
+	write(t, f.path("centurion/runs.txt"), "R-1  wait  waiting\n")
+	*f.said = nil
+	said := f.closing(t, "2")
+	if !strings.Contains(said, "R-1 wait waiting") || !strings.Contains(said, "lgs started none of them") {
+		t.Fatal(said)
+	}
+	if strings.Contains(said, "next starts") || !strings.Contains(said, "none of them goes on until the store is joined") {
+		t.Error(said)
+	}
+}
+
+// unproven is a setup of release 1 whose store names a database that is gone,
+// with an unfinished run.
+func unproven(t *testing.T) (f fixture, db string) {
+	t.Helper()
+	t.Setenv("FAKE_REJOIN", "1 2")
+	f = newFixture(t)
+	f.install(t, "1", full("1"))
+	db = f.path("centurion/data/centurion.db")
+	write(t, db, "a database")
+	write(t, db+".remembered", "/old/data/centurion.db\n")
+	write(t, db+".unfinished", `[{"id":"run-a","state":"waiting_user","principal":"local"}]`)
+	*f.said = nil
+	return f, db
+}
+
+// updated updates to release 2 and returns everything said.
+func (f fixture) updated(t *testing.T, set func(*Installer)) string {
+	t.Helper()
+	*f.said = nil
+	in := f.installer(releaseDir(t, "2", full("2")))
+	set(in)
+	res, err := in.Install(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(append(*f.said, res.Closing...), "\n")
+}
+
+func (f fixture) joins(t *testing.T) int {
+	t.Helper()
+	order, _ := os.ReadFile(f.path("centurion/order"))
+	return strings.Count(string(order), "rejoin ")
+}
+
+// Runs that can be compared with nothing are kept only on a yes. Without one
+// nothing is joined, and the update goes on.
+func TestRunsThatNothingComparesWithAreNotJoinedWithoutAYes(t *testing.T) {
+	for name, set := range map[string]func(*Installer){
+		"no terminal": func(*Installer) {},
+		"no":          func(in *Installer) { in.KeepRuns = func(context.Context) bool { return false } },
+		"go on":       func(in *Installer) { in.GoOn, in.Ask = true, func(context.Context, string) bool { return true } },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, db := unproven(t)
+			said := f.updated(t, set)
+			if n := f.joins(t); n != 0 {
+				t.Fatal("joined:\n" + said)
+			}
+			run := f.path("bin/centurion") + "' --database '" + db + "' --daemon never "
+			for _, want := range []string{"1 unfinished run(s)", "would act again", run + "run show run-a", run + "gate list run-a",
+				run + "run cancel run-a", "'lgs update'", "lgs will not go back to release 1", "lgs: 1 -> 2"} {
+				if !strings.Contains(said, want) {
+					t.Errorf("no %q in:\n%s", want, said)
+				}
+			}
+			if strings.Contains(said, "settle the two homes") {
+				t.Error(said)
+			}
+			dir := releaseDir(t, "2", full("2"))
+			r, _ := f.check(t, dir)
+			if len(r.Problems) != 1 || !strings.Contains(r.Problems[0], "asks whether to keep them") ||
+				strings.Contains(r.Broken().Error(), "writes it again") {
+				t.Fatal(r.Problems)
+			}
+		})
+	}
+}
+
+// A yes joins, and is asked once, after the runs were shown.
+func TestAYesKeepsTheRunsThatWereShown(t *testing.T) {
+	f, _ := unproven(t)
+	asked := 0
+	said := f.updated(t, func(in *Installer) {
+		in.KeepRuns = func(context.Context) bool {
+			asked++
+			if !strings.Contains(strings.Join(*f.said, "\n"), "run cancel run-a") || f.joins(t) != 0 {
+				t.Error("asked before the runs were shown, or joined before asking")
+			}
+			return true
+		}
+	})
+	if asked != 1 || f.joins(t) != 1 {
+		t.Fatalf("asked %d times, joined %d times:\n%s", asked, f.joins(t), said)
+	}
+}
+
+// A yes holds for the runs shown: with another one it is asked again.
+func TestRunsThatChangeAfterAYesAreAskedAbout(t *testing.T) {
+	f, db := unproven(t)
+	asked := 0
+	said := f.updated(t, func(in *Installer) {
+		in.KeepRuns = func(context.Context) bool {
+			asked++
+			if asked > 1 {
+				return false
+			}
+			write(t, db+".unfinished", `[{"id":"run-a","state":"waiting_user","principal":"local"},{"id":"run-b","state":"pending","principal":"alice"}]`)
+			return true
+		}
+	})
+	if asked != 2 || f.joins(t) != 0 || !strings.Contains(said, "--principal alice --daemon never run cancel run-b") {
+		t.Fatalf("asked %d times, joined %d times:\n%s", asked, f.joins(t), said)
+	}
+}
+
+// Nothing is asked where nothing is left unfinished, or where the other
+// database holds a run, which is a refusal.
+func TestNothingIsAskedWithoutUnfinishedRunsOrWithARefusal(t *testing.T) {
+	for name, set := range map[string]func(db string){
+		"none unfinished": func(db string) { _ = os.Remove(db + ".unfinished") },
+		"refused":         func(db string) { write(t, db+".refuse", "shared_runs\n") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, db := unproven(t)
+			set(db)
+			f.updated(t, func(in *Installer) {
+				in.KeepRuns = func(context.Context) bool { t.Error("asked"); return false }
+			})
+		})
+	}
+}
+
+// Another database at the old path says nothing of a run that it does not
+// hold.
+func TestAnotherDatabaseAtTheOldPathIsAskedAboutToo(t *testing.T) {
+	f, db := unproven(t)
+	other := filepath.Join(t.TempDir(), "centurion.db")
+	write(t, other, "a database")
+	write(t, db+".remembered", other+"\n")
+	said := f.updated(t, func(*Installer) {})
+	if f.joins(t) != 0 || !strings.Contains(said, "the database at "+other+" does not hold them") ||
+		!strings.Contains(said, "Do not use --local on this database until this is settled.") || strings.Contains(said, "refuses that") || !strings.Contains(said, "run cancel run-a") {
+		t.Fatal(said)
+	}
+	r, _ := f.check(t, releaseDir(t, "2", full("2")))
+	if len(r.Problems) != 1 || !strings.Contains(r.Problems[0], "asks whether to keep them") {
+		t.Fatal(r.Problems)
+	}
+}
+
+// Where Centurion refuses, or cannot be asked, after a yes, that is what is
+// said.
+func TestAFailureAfterAYesIsNotCalledANo(t *testing.T) {
+	for file, want := range map[string]string{".refuse": "Centurion refuses", ".fails": "could not ask whether"} {
+		t.Run(file, func(t *testing.T) {
+			f, db := unproven(t)
+			said := f.updated(t, func(in *Installer) {
+				in.KeepRuns = func(context.Context) bool { write(t, db+file, "busy\n"); return true }
+			})
+			if f.joins(t) != 0 || !strings.Contains(said, want) || strings.Contains(said, "were not kept") {
+				t.Fatal(said)
+			}
+		})
+	}
+}
+
+// A join that fails after a yes leaves the backup one of a store that is not
+// joined, which is said before it is made.
+func TestAJoinThatFailsAfterAYesIsSaid(t *testing.T) {
+	f, db := unproven(t)
+	yes := func(in *Installer) {
+		in.KeepRuns = func(context.Context) bool { write(t, db+".nojoin", ""); return true }
+	}
+	said := f.updated(t, yes)
+	const line = "so a backup made now would be of a store that is not joined"
+	warned, backed := strings.Index(said, line), strings.Index(said, "backed up")
+	if warned < 0 || backed < warned || !strings.Contains(said, "the fake cannot join") || strings.Contains(said, "as printed above") {
+		t.Fatal(said)
+	}
+	// The same release again backs nothing up, and the line stays true.
+	said = f.updated(t, yes)
+	// The fake's database is no SQLite file, so the backups are only counted.
+	got, err := filepath.Glob(f.path("centurion/data/backups/*/" + backedUpKind))
+	if err != nil || len(got) != 1 || !strings.Contains(said, line) ||
+		strings.Contains(said, "the backup made now") {
+		t.Fatalf("%v %q:\n%s", err, got, said)
+	}
+}
+
+// The end speaks of steps above only where some were printed.
+func TestTheEndNamesNoStepsThatWereNotPrinted(t *testing.T) {
+	f, db := unproven(t)
+	said := f.updated(t, func(in *Installer) {
+		in.KeepRuns = func(context.Context) bool { write(t, db+".fails", ""); return true }
+	})
+	if !strings.Contains(said, "cannot go back to release 1") || strings.Contains(said, "above") {
+		t.Fatal(said)
+	}
+}
+
+// A second database of a moved home follows the same rule.
+func TestASecondDatabaseIsJoinedOnlyWithAYesToo(t *testing.T) {
+	f, db := unproven(t)
+	if err := os.Remove(db + ".unfinished"); err != nil {
+		t.Fatal(err)
+	}
+	second := f.path("centurion/data/second.db")
+	write(t, second, "a database")
+	write(t, second+".remembered", "/old/data/second.db\n")
+	write(t, second+".unfinished", `[{"id":"run-s","state":"waiting_user","principal":"local"}]`)
+	asked := 0
+	said := f.updated(t, func(in *Installer) {
+		in.Moved = []string{second}
+		in.KeepRuns = func(context.Context) bool { asked++; return false }
+	})
+	order := read(t, f.path("centurion/order"))
+	if asked != 1 || strings.Contains(order, "rejoin "+second) || !strings.Contains(order, "rejoin "+db) ||
+		!strings.Contains(said, second+"' --daemon never run cancel run-s") {
+		t.Fatalf("asked %d times, %q:\n%s", asked, order, said)
 	}
 }
